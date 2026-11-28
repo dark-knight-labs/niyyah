@@ -129,7 +129,7 @@
         if (state.disabled.has(option.value)) { item.classList.add('dd-disabled'); item.setAttribute('aria-disabled', 'true'); }
         if (index === state.active) item.classList.add('dd-active');
         item.append(el('span', 'dd-check ic ic-check'), el('span', 'dd-label', option.label));
-        item.onpointerdown = event => event.preventDefault(); // keep focus where it is
+        item.onmousedown = event => event.preventDefault(); // keep focus where it is (mousedown: fires whatever other button the system reports as held)
         item.onclick = () => pick(index);
         return item;
       }));
@@ -191,9 +191,12 @@
       drawList();
       place();
       reveal();
-      document.addEventListener('pointerdown', outside, true);
+      document.addEventListener('mousedown', outside, true);
       for (const listener of openListeners) listener(true);
+      // WebKit does not focus a button on a mouse click: take the focus here, so the keys (Escape first) go to
+      // this menu and not to whatever is behind it.
       if (!search.hidden) search.focus();
+      else if (!wrap.contains(document.activeElement)) trigger.focus();
     }
 
     function close(refocus) {
@@ -204,7 +207,7 @@
       wrap.classList.remove('dd-open', 'dd-up');
       trigger.setAttribute('aria-expanded', 'false');
       trigger.removeAttribute('aria-activedescendant');
-      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('mousedown', outside, true);
       for (const listener of openListeners) listener(false);
       if (refocus) trigger.focus();
     }
