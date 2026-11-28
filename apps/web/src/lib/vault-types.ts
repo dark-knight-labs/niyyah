@@ -450,7 +450,7 @@ export interface WeeklyLogEntry { id: number; text: string; stream: string | nul
 /** `stream` null is "Unfiled": captures that named no stream. */
 export interface WeeklyLogStream { stream: string | null; name: string; color: string; done: number; total: number; }
 export interface WeeklyLogData {
-  week: string; start: string; end: string; prev_week: string; next_week: string;
+  week: string; start: string; end: string; prev_week: string | null; next_week: string | null;
   streams: WeeklyLogStream[];
   days: { day: string; entries: WeeklyLogEntry[] }[];
 }

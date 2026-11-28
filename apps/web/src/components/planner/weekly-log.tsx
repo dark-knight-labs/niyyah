@@ -34,9 +34,9 @@ export function WeeklyLog({ reloadKey }: { reloadKey?: unknown }) {
   return (
     <div data-testid="weekly-log">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--border)] px-4 py-2.5">
-        <button type="button" aria-label="Previous week" onClick={() => setWeek(log.prev_week)} className="grid h-8 w-8 place-items-center border border-[var(--rule)] hover:bg-[var(--muted)]"><ChevronLeft size={14} /></button>
+        <button type="button" aria-label="Previous week" disabled={log.prev_week === null} onClick={() => { if (log.prev_week) setWeek(log.prev_week); }} className="grid h-8 w-8 place-items-center border border-[var(--rule)] hover:bg-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft size={14} /></button>
         <p className="mono tabular-nums" aria-live="polite">{log.week} · {fmtDay(log.start, { day: "numeric", month: "short" })} to {fmtDay(log.end, { day: "numeric", month: "short" })}</p>
-        <button type="button" aria-label="Next week" onClick={() => setWeek(log.next_week)} className="grid h-8 w-8 place-items-center border border-[var(--rule)] hover:bg-[var(--muted)]"><ChevronRight size={14} /></button>
+        <button type="button" aria-label="Next week" disabled={log.next_week === null} onClick={() => { if (log.next_week) setWeek(log.next_week); }} className="grid h-8 w-8 place-items-center border border-[var(--rule)] hover:bg-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-40"><ChevronRight size={14} /></button>
         {week !== undefined && <button type="button" onClick={() => setWeek(undefined)} className="mono text-[var(--accent)] hover:underline">This week</button>}
       </div>
       {log.streams.length === 0 ? (
@@ -54,16 +54,16 @@ export function WeeklyLog({ reloadKey }: { reloadKey?: unknown }) {
       )}
       <ol className="divide-y divide-[var(--border)]">
         {days.map((d) => (
-          <li key={d.day} className="grid gap-x-6 gap-y-1 px-4 py-2.5 sm:grid-cols-[7rem_1fr]">
+          <li key={d.day} className="grid min-w-0 gap-x-6 gap-y-1 px-4 py-2.5 sm:grid-cols-[7rem_minmax(0,1fr)]">
             <p className="mono text-[var(--muted-foreground)]">{fmtDay(d.day, { weekday: "short", day: "numeric", month: "short" })}</p>
             {d.count === 0 ? <p className="text-sm text-[var(--muted-foreground)]">·</p> : (
-              <div className="grid gap-2">
+              <div className="grid min-w-0 gap-2">
                 {d.groups.map((g) => (
-                  <div key={g.stream.stream ?? "unfiled"}>
+                  <div key={g.stream.stream ?? "unfiled"} className="min-w-0">
                     <p className="mono flex items-center gap-2"><span className="h-2 w-2" style={{ background: colorVar(g.stream.color) }} aria-hidden="true" />{g.stream.name}</p>
-                    <ul className="mt-0.5">
+                    <ul className="mt-0.5 min-w-0">
                       {g.entries.map((e) => (
-                        <li key={e.id} className={`text-sm ${e.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
+                        <li key={e.id} className={`max-w-full overflow-x-auto whitespace-nowrap text-sm ${e.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
                           <span aria-hidden="true" className="mono mr-2">{e.done ? "✓" : "○"}</span>
                           <span className="sr-only">{e.done ? "Finished: " : "Open: "}</span>{e.text}
                         </li>
