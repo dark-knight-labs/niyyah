@@ -119,7 +119,7 @@ fn classify(primary: &Target, allowed: &[Target]) -> Observation {
 mod platform {
     use std::ffi::{c_char, c_void, CString};
 
-    use niyyah_capture_core::focus::Observation;
+    use niyyah_capture_core::focus::{observe_target, Observation, Screen};
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 
@@ -291,6 +291,10 @@ mod platform {
     }
 
     pub fn list() -> WindowList {
+        #[cfg(feature = "e2e")]
+        if let Some(fake) = crate::e2e::fake_screen() {
+            return fake.list();
+        }
         let trusted = trusted();
         let mut windows = Vec::new();
         autoreleasepool(|_| {
@@ -311,39 +315,41 @@ mod platform {
         WindowList { trusted, windows }
     }
 
-    pub fn observe(target: &Target) -> Observation {
-        autoreleasepool(|_| {
-            let workspace = NSWorkspace::sharedWorkspace();
-            let running: Vec<i32> = workspace
+    /// The real screen: NSWorkspace for apps, Accessibility for titles.
+    struct Mac;
+
+    impl Screen for Mac {
+        fn running(&self, bundle_id: &str) -> Vec<i32> {
+            NSWorkspace::sharedWorkspace()
                 .runningApplications()
                 .iter()
-                .filter(|a| bundle_of(a).as_deref() == Some(target.bundle_id.as_str()))
+                .filter(|a| bundle_of(a).as_deref() == Some(bundle_id))
                 .map(|a| a.processIdentifier())
-                .collect();
-            if running.is_empty() {
-                return Observation::Gone;
-            }
-            let Some(front) = workspace.frontmostApplication() else { return Observation::Other };
-            let front_pid = front.processIdentifier();
-            if front_pid as u32 == std::process::id() {
-                return Observation::Own;
-            }
-            let by_title = !target.title.is_empty() && trusted();
-            if running.contains(&front_pid) {
-                if !by_title {
-                    return Observation::Primary;
-                }
-                if focused_title(front_pid).as_deref() == Some(target.title.as_str()) {
-                    return Observation::Primary;
-                }
-                // Another window of the same app is in front: away, unless the chosen one was closed.
-                return if titles(front_pid).contains(&target.title) { Observation::Other } else { Observation::Gone };
-            }
-            if by_title && !running.iter().any(|pid| titles(*pid).contains(&target.title)) {
-                return Observation::Gone;
-            }
-            Observation::Other
-        })
+                .collect()
+        }
+        fn front(&self) -> Option<i32> {
+            NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier())
+        }
+        fn is_own(&self, pid: i32) -> bool {
+            pid as u32 == std::process::id()
+        }
+        fn trusted(&self) -> bool {
+            trusted()
+        }
+        fn focused_title(&self, pid: i32) -> Option<String> {
+            focused_title(pid)
+        }
+        fn titles(&self, pid: i32) -> Vec<String> {
+            titles(pid)
+        }
+    }
+
+    pub fn observe(target: &Target) -> Observation {
+        #[cfg(feature = "e2e")]
+        if let Some(fake) = crate::e2e::fake_screen() {
+            return observe_target(&fake, &target.bundle_id, &target.title);
+        }
+        autoreleasepool(|_| observe_target(&Mac, &target.bundle_id, &target.title))
     }
 }
 

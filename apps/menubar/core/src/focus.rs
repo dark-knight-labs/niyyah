@@ -61,6 +61,50 @@ pub enum Observation {
     Gone,
 }
 
+/// What the watcher needs to know about the screen. The macOS shell answers from NSWorkspace and Accessibility;
+/// tests answer from a table.
+pub trait Screen {
+    /// Process ids of the running apps with this bundle id.
+    fn running(&self, bundle_id: &str) -> Vec<i32>;
+    /// Process id of the frontmost app.
+    fn front(&self) -> Option<i32>;
+    /// Is this process the Niyyah app itself?
+    fn is_own(&self, pid: i32) -> bool;
+    /// Accessibility granted: window titles can be read.
+    fn trusted(&self) -> bool;
+    /// Title of the app's focused window.
+    fn focused_title(&self, pid: i32) -> Option<String>;
+    /// Titles of all the app's windows.
+    fn titles(&self, pid: i32) -> Vec<String>;
+}
+
+/// Is the target window (app `bundle_id`, window `title`; empty title = any window of the app) in front?
+pub fn observe_target(screen: &dyn Screen, bundle_id: &str, title: &str) -> Observation {
+    let running = screen.running(bundle_id);
+    if running.is_empty() {
+        return Observation::Gone;
+    }
+    let Some(front) = screen.front() else { return Observation::Other };
+    if screen.is_own(front) {
+        return Observation::Own;
+    }
+    let by_title = !title.is_empty() && screen.trusted();
+    if running.contains(&front) {
+        if !by_title {
+            return Observation::Primary;
+        }
+        if screen.focused_title(front).as_deref() == Some(title) {
+            return Observation::Primary;
+        }
+        // Another window of the same app is in front: away, unless the chosen one was closed.
+        return if screen.titles(front).iter().any(|t| t == title) { Observation::Other } else { Observation::Gone };
+    }
+    if by_title && !running.iter().any(|pid| screen.titles(*pid).iter().any(|t| t == title)) {
+        return Observation::Gone;
+    }
+    Observation::Other
+}
+
 /// Where the user is relative to the focus session's windows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

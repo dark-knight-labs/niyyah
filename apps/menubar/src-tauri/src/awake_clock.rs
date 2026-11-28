@@ -33,6 +33,12 @@ impl AwakeClock {
         });
     }
 
+    /// Test builds only: add awake time, as if that long had passed with the display on.
+    #[cfg(feature = "e2e")]
+    pub fn advance(&self, millis: u64) {
+        self.0.fetch_add(millis, Ordering::Relaxed);
+    }
+
     pub fn millis(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }

@@ -233,6 +233,10 @@ pub async fn set_task_shortcut(
     if shortcut == capture_shortcut() {
         return Err("Option+Command+N opens the quick capture popover.".into());
     }
+    // A test build registers no global shortcut: the keys stay with the installed app.
+    if cfg!(feature = "e2e") {
+        return Ok(false);
+    }
     let previous = previous.map(|value| value.parse::<Shortcut>()).transpose().map_err(|e| e.to_string())?;
     if previous == Some(shortcut) {
         return Ok(true);
@@ -288,6 +292,8 @@ pub fn set_tray_title(app: AppHandle, title: String) {
     // Only a timer such as `12:34` may sit next to the icon: never a window title or task text, whatever
     // the web layer sends.
     let title = niyyah_capture_core::focus::tray_label(&title);
+    #[cfg(feature = "e2e")]
+    crate::e2e::record_tray_title(&title);
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_title(if title.is_empty() { None } else { Some(title) });
     }
@@ -337,6 +343,8 @@ pub fn start_attention(app: AppHandle, attention: Attention) {
                 continue;
             }
             shown = Some(want);
+            #[cfg(feature = "e2e")]
+            crate::e2e::record_tray_look(want);
             if let Some(tray) = app.tray_by_id("main") {
                 let image = match want {
                     1 => alert.clone(),

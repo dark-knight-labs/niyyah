@@ -11,21 +11,26 @@ use std::time::Duration;
 
 use niyyah_capture_core::options::PickerStream;
 use niyyah_capture_core::queue::Entry;
-use niyyah_capture_core::{now_secs, Capture, Capturer, FocusStore, KeychainStore, TaskStore};
+use niyyah_capture_core::{now_secs, Capture, Capturer, FocusStore, TaskStore};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+#[cfg(not(feature = "e2e"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 mod awake_clock;
+#[cfg(feature = "e2e")]
+mod e2e;
 mod focus_switch;
 mod widget;
 mod window_focus;
 
 use awake_clock::AwakeClock;
 
+#[cfg(not(feature = "e2e"))]
 const KEYCHAIN_SERVICE: &str = "bd.burak.niyyah.menubar";
+#[cfg(not(feature = "e2e"))]
 const KEYCHAIN_ACCOUNT: &str = "device-token";
 const POPOVER: &str = "popover";
 const PANEL: &str = "main";
@@ -42,6 +47,23 @@ struct OptionsReply {
 struct SettingsReply {
     server_url: Option<String>,
     has_token: bool,
+}
+
+/// Where the device token lives: the macOS Keychain.
+#[cfg(not(feature = "e2e"))]
+fn token_store() -> Box<dyn niyyah_capture_core::TokenStore> {
+    Box::new(niyyah_capture_core::KeychainStore::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT))
+}
+
+/// Test builds never touch the Keychain: the token is held in memory, seeded from the environment.
+#[cfg(feature = "e2e")]
+fn token_store() -> Box<dyn niyyah_capture_core::TokenStore> {
+    use niyyah_capture_core::TokenStore;
+    let store = niyyah_capture_core::MemoryStore::new();
+    if let Ok(token) = niyyah_capture_core::Token::new(&std::env::var("NIYYAH_E2E_TOKEN").unwrap_or_default()) {
+        let _ = store.set(&token);
+    }
+    Box::new(store)
 }
 
 fn popover(app: &AppHandle) -> Option<WebviewWindow> {
@@ -142,7 +164,10 @@ fn main() {
 
     let clock = AwakeClock::default();
     clock.start();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "e2e")]
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("e2e").js_init_script(e2e::INIT_SCRIPT).build());
+    builder
         .manage(Arc::new(AtomicU64::new(0)))
         .manage(focus_switch::BrowserPreference::default())
         .manage(clock)
@@ -157,8 +182,7 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let dir = app.path().app_data_dir()?;
-            let store = KeychainStore::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
-            let capturer: Shared = Arc::new(Capturer::open(&dir, Box::new(store))?);
+            let capturer: Shared = Arc::new(Capturer::open(&dir, token_store())?);
             app.manage(capturer.clone());
             app.manage(TaskStore::new(&dir));
             app.manage(FocusStore::new(&dir));
@@ -173,7 +197,8 @@ fn main() {
             });
             flush_in_background(&capturer);
 
-            // Option+Command+N: quick capture popover.
+            // Option+Command+N: quick capture popover. (A test build registers no global shortcut.)
+            #[cfg(not(feature = "e2e"))]
             app.global_shortcut().on_shortcut(widget::capture_shortcut(), |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
                     toggle_popover(app);
@@ -215,6 +240,8 @@ fn main() {
             // A monochrome template image: macOS tints it for light, dark and the selected state.
             tray = tray.icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?).icon_as_template(true);
             tray.build(app)?;
+            #[cfg(feature = "e2e")]
+            e2e::start(app.handle().clone());
             Ok(())
         })
         // The popover behaves like a menu: it goes away when it loses focus.

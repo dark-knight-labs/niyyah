@@ -85,6 +85,8 @@ pub fn create_overlay(app: &tauri::App) -> tauri::Result<()> {
 
 #[tauri::command]
 pub fn show_task_reminder(window: WebviewWindow, title: String) -> Result<(), String> {
+    #[cfg(feature = "e2e")]
+    crate::e2e::record_reminder(&title);
     let Some(overlay) = window.get_webview_window("task-reminder") else {
         return Ok(());
     };
