@@ -40,20 +40,28 @@ every open task row (the play icon). There is no separate Focus button, screen o
   task"** to also choose its main window, any extra windows that are fine to use, and a timer (count-up, or a
   countdown of 1 to 240 minutes). **Save** then creates the task, files it in Niyyah and starts the focus on that
   same task, in one step. A quick focus is just a new task with the text you type.
-- **Play on a task row** starts a focus on exactly that task: a small picker opens right under the row (main window,
-  allowed windows, timer, **Start focus**). On the task being focused the same control pauses and resumes.
-- The focused task's row is highlighted and shows the state, the timer and the primary window; the status chip and
-  the window list (below) sit directly under that row, in the same popup list.
+- **Play on a task row** opens a small picker right under the row (main window, allowed windows, timer, **Start
+  focus**, or **Timer only** to time the task without watching a window). It is the row's one play/pause control:
+  it pauses what runs, resumes a paused focus, and on another row while a focus runs it asks **"Switch focus to
+  this task?"**. It never does nothing.
+- The focused task's row is highlighted where it is (starting a task never moves it). The **focus banner** is a
+  strip of its own between the title bar and the list: state, the clock, **Windows** (opens the window list on
+  request), pause/resume and end. The banner's pause button and the row's control are the same control.
+- **One clock.** The task's earned time is the only timer: the row, the banner, the collapsed glance and the menu
+  bar show the same number. A countdown shows the time left and says "left". Time on a window outside the set is
+  not earned; it is shown only as "Away m:ss" while you are away. Pause freezes everything.
+- **Reorder** any open task, the running one too: drag the grip, press Alt+Up / Alt+Down on it, or use Move up /
+  Move down in the row menu. Done tasks stay below.
 
 Starting a focus starts the task's timer.
 
 Three states, shown the same way in the popup's window list, the task row and the tray icon:
 
-| Front window | Popup window list | Task row / chip | Tray icon | Popup shake |
+| Front window | Popup window list | Focus banner | Tray icon | Popup shake |
 |---|---|---|---|---|
-| **Primary** | solid accent fill, "PRIMARY" tag | "Focus · <window> · 12:34" | calm template icon | no |
-| **Allowed** (secondary) | outlined, soft tint, "ALLOWED" tag, "Remove" button | "Focus · allowed window" | subtle blue tint | no |
-| **Other** (outside the set) | neutral, muted, "Allow" button | amber "Back to Safari" | **blinks amber** | **shakes** |
+| **Primary** | solid accent fill, "PRIMARY" tag | task name, the clock | calm template icon | no |
+| **Allowed** (secondary) | outlined, soft tint, "ALLOWED" tag, "Remove" button | "<task> · allowed window" | subtle blue tint | no |
+| **Other** (outside the set) | neutral, muted, "Allow" button | amber "Away · back to Safari", "Away 0:42" | **blinks amber** | **shakes** |
 | Primary closed | "CLOSED" tag | amber "<app> window closed" | blinks amber | shakes |
 
 The timer keeps running on the primary and on allowed windows; only an "other" window nudges (after about
@@ -250,6 +258,18 @@ NIYYAH_E2E_URL=https://<niyyah-api-host> NIYYAH_E2E_TOKEN=nyd_... cargo test -- 
 
 It creates one task named "menubar e2e capture (delete me)". Delete it afterwards.
 
+### On the real Mac: `e2e/run-mac.sh`
+
+From the jump host, `e2e/run-mac.sh` syncs this folder to the Mac (`ssh macbook-air`), builds a **test build**
+(cargo feature `e2e`: its own bundle id `bd.burak.niyyah.menubar.e2e`, its own data folder, an in-memory token, no
+global shortcuts, a control server on 127.0.0.1) and runs `e2e/mac/runner.py` there. The installed app and its data
+are never touched. Tests drive the real WKWebView with native mouse and key events, read the real window, tray and
+files, and use a fake Niyyah API on localhost. `e2e/run-mac.sh fast [id-prefix ...]` to iterate, `all` for the
+release-profile build, the `.dmg` and every test, `test pkg.` for the packaging checks, `test soak.` for the
+30-minute soak. Results (summary, one evidence file per test, pictures) land in `e2e/results/<run>/` (not committed).
+The Mac must be open, unlocked and awake; the popup goes back to its glance when it loses key focus, so someone
+working on the Mac at the same time can make single tests fail.
+
 ## Build on your Mac (Apple Silicon, unsigned)
 
 ```sh
@@ -289,7 +309,10 @@ shows that the token was refused.
 On the Linux jump host: everything in `core/` (unit tests, flow tests, the secrets test, the CSP test), against a
 scripted local HTTP server, and the pure panel logic in `ui-tests/`. On the Mac (Apple Silicon, macOS 26.5): `cargo clippy -D warnings` on `core` and `src-tauri`, the core tests, the
 release build, an ad-hoc signed `.app`/`.dmg`, and a launch that stays up and runs its queue flush without a token.
-Not verified (needs a person at the screen, a token, or both): the Keychain store, tray icon and template
-rendering, the global shortcuts, the focus panel's look and drag, dictation and its permission prompts,
+The real-Mac suite (`e2e/run-mac.sh`, above) covers the timer and its one clock, pause and resume, reorder by
+drag and keys, the focus states with scripted and real windows, the pickers, capture and its queue, settings and
+the token, the tray title and icon states, every layout mode and the release packaging.
+Not verified (needs a person at the screen, a token, or both): the Keychain store, tray template
+rendering by eye, the global shortcuts as real key presses, window titles through a real Accessibility grant, dictation and its permission prompts,
 Automation prompts for the browser-tab reminder, window-switch reminders, and the CSP inside the real webview
 (a blocked script would show as a dead panel). The end-to-end test against the real API needs a real token.
