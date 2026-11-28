@@ -79,6 +79,10 @@ pub trait Screen {
 }
 
 /// Is the target window (app `bundle_id`, window `title`; empty title = any window of the app) in front?
+///
+/// A title is only a label, and labels change (a browser tab, an editor's file). So a missing title never
+/// means "closed": while the app runs, a target whose title is gone is followed at app level. Only the app
+/// quitting is `Gone`.
 pub fn observe_target(screen: &dyn Screen, bundle_id: &str, title: &str) -> Observation {
     let running = screen.running(bundle_id);
     if running.is_empty() {
@@ -88,21 +92,15 @@ pub fn observe_target(screen: &dyn Screen, bundle_id: &str, title: &str) -> Obse
     if screen.is_own(front) {
         return Observation::Own;
     }
-    let by_title = !title.is_empty() && screen.trusted();
-    if running.contains(&front) {
-        if !by_title {
-            return Observation::Primary;
-        }
-        if screen.focused_title(front).as_deref() == Some(title) {
-            return Observation::Primary;
-        }
-        // Another window of the same app is in front: away, unless the chosen one was closed.
-        return if screen.titles(front).iter().any(|t| t == title) { Observation::Other } else { Observation::Gone };
+    if !running.contains(&front) {
+        return Observation::Other;
     }
-    if by_title && !running.iter().any(|pid| screen.titles(*pid).iter().any(|t| t == title)) {
-        return Observation::Gone;
+    if title.is_empty() || !screen.trusted() || screen.focused_title(front).as_deref() == Some(title) {
+        return Observation::Primary;
     }
-    Observation::Other
+    // Another window of the same app is in front. Away if the chosen one still exists under its title;
+    // otherwise it was retitled (or closed): the app in front is the best match left.
+    if screen.titles(front).iter().any(|t| t == title) { Observation::Other } else { Observation::Primary }
 }
 
 /// Where the user is relative to the focus session's windows.
@@ -268,6 +266,74 @@ mod tests {
         assert_eq!(m.observe(Other), None);
         assert_eq!(m.observe(Other), Some(FocusState::Away), "only a window outside the set nudges");
         assert_eq!(m.observe(Allowed), Some(FocusState::Allowed), "back to a secondary clears the nudge");
+    }
+
+    /// A scripted screen: (pid, bundle id, window titles; the first is the focused one).
+    struct Table {
+        apps: Vec<(i32, &'static str, Vec<&'static str>)>,
+        front: Option<i32>,
+        own: i32,
+        trusted: bool,
+    }
+
+    impl Screen for Table {
+        fn running(&self, bundle_id: &str) -> Vec<i32> {
+            self.apps.iter().filter(|a| a.1 == bundle_id).map(|a| a.0).collect()
+        }
+        fn front(&self) -> Option<i32> {
+            self.front
+        }
+        fn is_own(&self, pid: i32) -> bool {
+            pid == self.own
+        }
+        fn trusted(&self) -> bool {
+            self.trusted
+        }
+        fn focused_title(&self, pid: i32) -> Option<String> {
+            self.apps.iter().find(|a| a.0 == pid).and_then(|a| a.2.first()).map(|t| t.to_string())
+        }
+        fn titles(&self, pid: i32) -> Vec<String> {
+            self.apps.iter().find(|a| a.0 == pid).map(|a| a.2.iter().map(|t| t.to_string()).collect()).unwrap_or_default()
+        }
+    }
+
+    fn table(front: i32, editor: Vec<&'static str>, trusted: bool) -> Table {
+        Table { apps: vec![(1, "editor", editor), (2, "chat", vec!["General"]), (9, "niyyah", vec![])], front: Some(front), own: 9, trusted }
+    }
+
+    #[test]
+    fn the_own_app_in_front_is_neutral_whatever_the_target() {
+        assert_eq!(observe_target(&table(9, vec!["Doc 1"], true), "editor", "Doc 1"), Observation::Own);
+        assert_eq!(observe_target(&table(9, vec!["Doc 1"], false), "editor", ""), Observation::Own);
+    }
+
+    #[test]
+    fn without_titles_the_app_is_the_target() {
+        assert_eq!(observe_target(&table(1, vec!["Doc 2", "Doc 1"], false), "editor", "Doc 1"), Observation::Primary);
+        assert_eq!(observe_target(&table(1, vec!["Doc 2"], true), "editor", ""), Observation::Primary);
+        assert_eq!(observe_target(&table(2, vec!["Doc 1"], false), "editor", ""), Observation::Other);
+    }
+
+    #[test]
+    fn with_titles_another_window_of_the_same_app_is_away() {
+        assert_eq!(observe_target(&table(1, vec!["Doc 1", "Doc 2"], true), "editor", "Doc 1"), Observation::Primary);
+        assert_eq!(observe_target(&table(1, vec!["Doc 2", "Doc 1"], true), "editor", "Doc 1"), Observation::Other);
+    }
+
+    #[test]
+    fn a_retitled_window_is_never_reported_closed() {
+        // In front under a new title: still the primary.
+        assert_eq!(observe_target(&table(1, vec!["Doc 1 (edited)", "Doc 2"], true), "editor", "Doc 1"), Observation::Primary);
+        // Retitled in the background while another app is in front: away, not closed.
+        assert_eq!(observe_target(&table(2, vec!["Doc 1 (edited)"], true), "editor", "Doc 1"), Observation::Other);
+    }
+
+    #[test]
+    fn only_the_app_quitting_is_gone() {
+        let mut screen = table(2, vec![], true);
+        screen.apps.remove(0);
+        assert_eq!(observe_target(&screen, "editor", "Doc 1"), Observation::Gone);
+        assert_eq!(observe_target(&screen, "editor", ""), Observation::Gone);
     }
 
     #[test]
