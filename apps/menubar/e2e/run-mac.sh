@@ -27,14 +27,21 @@ sync() {
 
 # $1 = cargo profile (release | e2e-fast)
 build_e2e() {
-  ssh "$MAC" "set -e; source ~/.cargo/env 2>/dev/null || true; cd ~/$REMOTE/src-tauri
-    export CARGO_TARGET_DIR=\$PWD/target-e2e
-    extra=''; dir=release; if [ '$1' != release ]; then extra='-- --profile $1'; dir='$1'; fi
-    cargo tauri build --target $TARGET --features e2e --config tauri.e2e.conf.json --bundles app \$extra 2>&1 | tail -25
-    mkdir -p ~/niyyah-e2e
-    rm -rf ~/niyyah-e2e/'Niyyah Capture E2E.app'
-    cp -R \"target-e2e/$TARGET/\$dir/bundle/macos/Niyyah Capture E2E.app\" ~/niyyah-e2e/
-    codesign --verify --deep --strict ~/niyyah-e2e/'Niyyah Capture E2E.app' && echo 'e2e app signed (ad hoc) and verified'"
+  ssh "$MAC" bash -s -- "$1" "$REMOTE" "$TARGET" <<'EOS'
+set -euo pipefail
+source ~/.cargo/env 2>/dev/null || true
+profile="$1"; cd ~/"$2"/src-tauri; target="$3"
+export CARGO_TARGET_DIR="$PWD/target-e2e"
+extra=()
+[ "$profile" = release ] || extra=(-- --profile "$profile")
+cargo tauri build --target "$target" --features e2e --config tauri.e2e.conf.json --bundles app "${extra[@]}" 2>&1 | tail -25
+mkdir -p ~/niyyah-e2e
+rm -rf ~/niyyah-e2e/"Niyyah Capture E2E.app"
+cp -R "target-e2e/$target/$profile/bundle/macos/Niyyah Capture E2E.app" ~/niyyah-e2e/
+# LaunchServices caches Info.plist per path; a stale entry changed how the app activates in one run.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ~/niyyah-e2e/"Niyyah Capture E2E.app"
+codesign --verify --deep --strict ~/niyyah-e2e/"Niyyah Capture E2E.app" && echo "e2e app: ad-hoc signed, verified"
+EOS
 }
 
 run_tests() {

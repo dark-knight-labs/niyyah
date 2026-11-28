@@ -314,6 +314,13 @@ fn act(app: &AppHandle, name: &str) -> Result<Value, String> {
                 crate::flush_in_background(handle.state::<crate::Shared>().inner());
                 Ok(())
             }
+            // Bring the test app and its panel to the front (takes key focus from whoever is using the Mac).
+            "activate" => {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.set_focus();
+                }
+                Ok(())
+            }
             "quit" => {
                 handle.exit(0);
                 Ok(())
@@ -459,9 +466,38 @@ mod native {
             if event.is_null() {
                 return Err("NSEvent was not created".into());
             }
-            let _: () = msg_send![w, sendEvent: event];
+            // Delivered to the WKWebView itself (its NSResponder methods), not through NSWindow.sendEvent:
+            // a window that is not key spends the first click on becoming key, and a test cannot make the app
+            // active while someone else is using the Mac. From the web view on, the path is the real one
+            // (WebKit hit-testing, real DOM mouse and pointer events).
+            let mut views = Vec::new();
+            collect_views(view, 0, &mut views);
+            let Some(web) = views.into_iter().find(|v| { let n = class_name(*v); n.contains("WebView") && !n.contains("Parent") }) else {
+                return Err("no web view in the window".into());
+            };
+            match kind {
+                1 => { let _: () = msg_send![web, mouseDown: event]; }
+                2 => { let _: () = msg_send![web, mouseUp: event]; }
+                3 => { let _: () = msg_send![web, rightMouseDown: event]; }
+                4 => { let _: () = msg_send![web, rightMouseUp: event]; }
+                5 => { let _: () = msg_send![web, mouseMoved: event]; }
+                _ => { let _: () = msg_send![web, mouseDragged: event]; }
+            }
             Ok(json!({"content_h": bounds.size.h, "content_w": bounds.size.w}))
         })
+    }
+
+    unsafe fn collect_views(view: *mut AnyObject, depth: usize, out: &mut Vec<*mut AnyObject>) {
+        if view.is_null() || depth > 6 {
+            return;
+        }
+        out.push(view);
+        let subviews: *mut AnyObject = msg_send![view, subviews];
+        let count: usize = msg_send![subviews, count];
+        for i in 0..count {
+            let child: *mut AnyObject = msg_send![subviews, objectAtIndex: i];
+            collect_views(child, depth + 1, out);
+        }
     }
 
     #[derive(Deserialize)]
@@ -481,6 +517,10 @@ mod native {
             let window = window;
             let w = window.0;
             let number: isize = msg_send![w, windowNumber];
+            let is_key: Bool = msg_send![w, isKeyWindow];
+            if !is_key.as_bool() {
+                let _: () = msg_send![w, makeKeyWindow];
+            }
             for kind in [10usize, 11usize] {
                 let chars = nsstring(&k.chars);
                 let event: *mut AnyObject = msg_send![class!(NSEvent),
@@ -556,12 +596,13 @@ mod native {
             let app_obj: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let active: Bool = msg_send![app_obj, isActive];
             let policy: isize = msg_send![app_obj, activationPolicy];
+            let pressed: usize = msg_send![class!(NSEvent), pressedMouseButtons];
             Ok(json!({
                 "frame": [frame.origin.x, frame.origin.y, frame.size.w, frame.size.h],
                 "opaque": opaque.as_bool(), "shadow": shadow.as_bool(), "key": key.as_bool(), "visible": visible.as_bool(),
                 "level": level, "background_alpha": alpha,
                 "screen": screen_frame, "screen_visible": visible_frame,
-                "views": views, "app_active": active.as_bool(), "activation_policy": policy,
+                "views": views, "app_active": active.as_bool(), "activation_policy": policy, "pressed_mouse_buttons": pressed,
             }))
         })
     }

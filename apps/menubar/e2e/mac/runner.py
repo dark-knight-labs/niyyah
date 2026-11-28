@@ -20,8 +20,8 @@ TESTS = lib.TESTS
 class Ctx:
     """What a test gets: the app, the fake API, and a place for evidence."""
 
-    def __init__(self, app, api, results):
-        self.app, self.api, self.results = app, api, results
+    def __init__(self, app, api, results, helpers):
+        self.app, self.api, self.results, self.helpers = app, api, results, helpers
         self.evidence = {}
 
     def note(self, **facts):
@@ -37,6 +37,8 @@ def main():
     args = parser.parse_args()
 
     import tests  # noqa: F401  (registers the tests)
+    import tests_matrix  # noqa: F401
+    import tests_pkg  # noqa: F401
     tests.SOAK_MINUTES = args.soak_minutes
 
     chosen = [t for t in TESTS if (any(t["id"].startswith(p) for p in args.prefixes) if args.prefixes else not t["slow"])]
@@ -56,11 +58,12 @@ def main():
 
     api = lib.FakeApi()
     app = lib.App(results)
+    helpers = lib.Helpers()
     summary = []
     started = time.time()
     try:
         for t in chosen:
-            ctx = Ctx(app, api, results)
+            ctx = Ctx(app, api, results, helpers)
             api.reset()
             began = time.time()
             status, error = "PASS", ""
@@ -70,6 +73,10 @@ def main():
                 status, error = "FAIL", str(failure)
             except Exception:
                 status, error = "ERROR", traceback.format_exc()[-1500:]
+            try:
+                helpers.restore()
+            except Exception:
+                pass
             row = {"id": t["id"], "layer": t["layer"], "result": status, "seconds": round(time.time() - began, 1), "error": error}
             summary.append(row)
             with open(os.path.join(results, t["id"] + ".json"), "w") as f:

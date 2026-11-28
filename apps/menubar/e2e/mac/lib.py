@@ -210,7 +210,7 @@ class App:
             assert IDENT in path and path.startswith(HOME + "/Library/"), path
             shutil.rmtree(path, ignore_errors=True)
 
-    def start(self, fresh=True, api=None, env=None, token=True, welcomed=True, settings=True):
+    def start(self, fresh=True, api=None, env=None, token=True, welcomed=True, settings=True, seed=None):
         """Launch through LaunchServices (`open`), like a user would. fresh = wipe the test app's own state."""
         self.stop()
         if fresh:
@@ -219,6 +219,10 @@ class App:
             os.makedirs(DATA_DIR, exist_ok=True)
             with open(os.path.join(DATA_DIR, "settings.json"), "w") as f:
                 json.dump({"server_url": api.url}, f)
+        for name, content in (seed or {}).items():
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(os.path.join(DATA_DIR, name), "w") as f:
+                json.dump(content, f)
         self.launches += 1
         cmd = ["open", "-n", "-g", APP_PATH, "--stdout", self.log_path, "--stderr", self.log_path,
                "--env", "NIYYAH_E2E_PORT=%d" % self.port, "--env", "NIYYAH_E2E_KEY=" + KEY, "--env", "RUST_LOG=info"]
@@ -342,7 +346,11 @@ class App:
     def mouse(self, kind, x, y, w="main"):
         return self.call("/mouse?w=" + w, {"kind": kind, "x": x, "y": y})
 
+    # The characters macOS sends with these key codes (an NSEvent without them arrives in the page as "Dead").
+    KEY_CHARS = {53: "\u001b", 36: "\r", 48: "\t", 49: " ", 126: "\uf700", 125: "\uf701", 123: "\uf702", 124: "\uf703"}
+
     def key(self, code, chars="", mods=0, w="main"):
+        chars = chars or self.KEY_CHARS.get(code, "")
         return self.call("/key?w=" + w, {"code": code, "chars": chars, "mods": mods})
 
     def snap(self, name, w="main"):
@@ -351,18 +359,42 @@ class App:
         return path, info
 
     # -- pointer helpers: real NSEvents at the centre of an element
-    def center(self, selector, w="main"):
+    def center(self, selector, w="main", _retry=True):
         box = self.js("(()=>{const e=document.querySelector(%s);if(!e)return null;e.scrollIntoView({block:'nearest'});"
                       "const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height,"
-                      "hit:(()=>{const h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!h&&(h===e||e.contains(h)||h.contains(e))})()}})()"
+                      "hit:(()=>{const h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!h&&(h===e||e.contains(h)||h.contains(e))})(),"
+                      "top:(()=>{const h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return h?(h.tagName+'#'+h.id+'.'+h.className):null})(),"
+                      "widget:document.getElementById('widget')?document.getElementById('widget').className:null,inner:[innerWidth,innerHeight]}})()"
                       % json.dumps(selector), w)
         check(box is not None, "no element " + selector)
+        if (box["w"] == 0 or box["h"] == 0) and w == "main" and _retry:
+            # The popup collapses to its glance whenever it loses key focus (someone clicked another app):
+            # open it again and look once more.
+            self.js("(typeof expandFromGlance==='function'&&expandFromGlance(),1)", w)
+            time.sleep(0.5)
+            return self.center(selector, w, _retry=False)
         check(box["w"] > 0 and box["h"] > 0, "element has no size: " + selector, box=box)
         return box
 
-    def click(self, selector, w="main"):
-        """A native click: NSEvent mouse down + up through AppKit into the WKWebView."""
+    def settled(self, selector, w="main"):
+        """The element's centre once the layout stopped moving (the window resizes to its content)."""
         box = self.center(selector, w)
+        for _ in range(12):
+            time.sleep(0.12)
+            again = self.center(selector, w)
+            if abs(again["x"] - box["x"]) < 0.5 and abs(again["y"] - box["y"]) < 0.5:
+                return again
+            box = again
+        return box
+
+    def click(self, selector, w="main"):
+        """A native click: NSEvent mouse down + up delivered to the WKWebView."""
+        box = self.settled(selector, w)
+        if not box["hit"] and w == "main" and "hover-expanded" not in (box.get("widget") or "") and self.js("get('expand').getAttribute('aria-pressed')!=='true' && !modalOpen()"):
+            # The popup went back to its glance (it lost key focus to whoever is using the Mac): open it again.
+            self.js("(expandFromGlance(),1)", w)
+            time.sleep(0.5)
+            box = self.settled(selector, w)
         check(box["hit"], "element is covered or outside the window: " + selector, box=box)
         self.mouse("move", box["x"], box["y"], w)
         self.mouse("down", box["x"], box["y"], w)
@@ -372,7 +404,7 @@ class App:
         return box
 
     def drag(self, from_selector, to_selector, dy=0, w="main", steps=8):
-        a, b = self.center(from_selector, w), self.center(to_selector, w)
+        a, b = self.settled(from_selector, w), self.settled(to_selector, w)
         self.mouse("move", a["x"], a["y"], w)
         self.mouse("down", a["x"], a["y"], w)
         time.sleep(0.05)
@@ -425,3 +457,87 @@ def _is_e2e_process(pid):
 def running_e2e_pids():
     out = subprocess.run(["pgrep", "-f", "Niyyah Capture E2E.app/Contents/MacOS"], capture_output=True, text=True).stdout
     return [int(p) for p in out.split()]
+
+
+# ---- real helper windows ---------------------------------------------------------------------------------
+
+class Helpers:
+    """Three tiny real apps (e2e.helper.a/b/c), each with one window, to be the frontmost app for real.
+    Activating one takes key focus from whatever the person at the Mac is using, for a moment; the app that
+    was in front before is activated again by restore()."""
+
+    DIR = os.path.join(E2E_HOME, "helpers")
+    NAMES = {"a": "Helper A", "b": "Helper B", "c": "Helper C"}
+
+    def __init__(self):
+        self.pids = {}
+        self.previous = None
+
+    def bundle_id(self, key):
+        return "e2e.helper." + key
+
+    def window(self, key):
+        return {"app": self.NAMES[key], "bundle_id": self.bundle_id(key), "title": ""}
+
+    def path(self, key):
+        return os.path.join(self.DIR, "Helper%s.app" % key.upper())
+
+    def build(self):
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "helper.swift")
+        binary = os.path.join(self.DIR, "helper-bin")
+        os.makedirs(self.DIR, exist_ok=True)
+        if not os.path.exists(binary) or os.path.getmtime(binary) < os.path.getmtime(source):
+            subprocess.run(["swiftc", "-O", source, "-o", binary], check=True, capture_output=True)
+        for key, name in self.NAMES.items():
+            macos = os.path.join(self.path(key), "Contents", "MacOS")
+            os.makedirs(macos, exist_ok=True)
+            shutil.copy2(binary, os.path.join(macos, "helper"))
+            with open(os.path.join(self.path(key), "Contents", "Info.plist"), "w") as f:
+                f.write('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+                        '<key>CFBundleIdentifier</key><string>%s</string><key>CFBundleName</key><string>%s</string>'
+                        '<key>CFBundleExecutable</key><string>helper</string><key>CFBundlePackageType</key><string>APPL</string>'
+                        '<key>LSUIElement</key><true/></dict></plist>\n' % (self.bundle_id(key), name))
+            subprocess.run(["codesign", "--force", "-s", "-", self.path(key)], check=True, capture_output=True)
+
+    def frontmost(self):
+        out = subprocess.run(["lsappinfo", "info", "-only", "bundleID", subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()],
+                             capture_output=True, text=True).stdout
+        return out.split('"')[-2] if '"' in out else None
+
+    def front(self, key):
+        """Launch (first time) or activate the helper: its window becomes the frontmost window."""
+        if self.previous is None:
+            self.previous = self.frontmost()
+        if not os.path.exists(self.path(key)):
+            self.build()
+        subprocess.run(["open", "-a", self.path(key), "--env", "HELPER_SLOT=%d" % "abc".index(key)], check=True)
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            if self.frontmost() == self.bundle_id(key):
+                break
+            time.sleep(0.1)
+        else:
+            raise Fail("helper %s did not come to the front (front is %s)" % (key, self.frontmost()))
+        out = subprocess.run(["pgrep", "-f", "Helper%s.app/Contents/MacOS/helper" % key.upper()], capture_output=True, text=True).stdout.split()
+        self.pids[key] = [int(p) for p in out]
+
+    def quit(self, key):
+        for pid in self.pids.pop(key, []):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        time.sleep(0.4)
+
+    def restore(self):
+        for key in list(self.pids):
+            self.quit(key)
+        out = subprocess.run(["pgrep", "-f", "niyyah-e2e/helpers/Helper"], capture_output=True, text=True).stdout.split()
+        for pid in out:
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except OSError:
+                pass
+        if self.previous and not self.previous.startswith("e2e.helper") and self.previous != IDENT:
+            subprocess.run(["open", "-b", self.previous], capture_output=True)
+        self.previous = None
