@@ -390,11 +390,12 @@ class App:
     def click(self, selector, w="main"):
         """A native click: NSEvent mouse down + up delivered to the WKWebView."""
         box = self.settled(selector, w)
-        if not box["hit"] and w == "main" and "hover-expanded" not in (box.get("widget") or "") and self.js("get('expand').getAttribute('aria-pressed')!=='true' && !modalOpen()"):
+        if not box["hit"] and w == "main" and self.js("!modalOpen()"):
             # The popup went back to its glance (it lost key focus to whoever is using the Mac): open it again.
             self.js("(expandFromGlance(),1)", w)
-            time.sleep(0.5)
+            time.sleep(0.8)
             box = self.settled(selector, w)
+            self.retried = getattr(self, "retried", 0) + 1
         check(box["hit"], "element is covered or outside the window: " + selector, box=box)
         self.mouse("move", box["x"], box["y"], w)
         self.mouse("down", box["x"], box["y"], w)

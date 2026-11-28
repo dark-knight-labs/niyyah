@@ -34,7 +34,7 @@ profile="$1"; cd ~/"$2"/src-tauri; target="$3"
 export CARGO_TARGET_DIR="$PWD/target-e2e"
 extra=()
 [ "$profile" = release ] || extra=(-- --profile "$profile")
-cargo tauri build --target "$target" --features e2e --config tauri.e2e.conf.json --bundles app "${extra[@]}" 2>&1 | tail -25
+cargo tauri build --target "$target" --features e2e --config tauri.e2e.conf.json --bundles app ${extra[@]+"${extra[@]}"} 2>&1 | tail -25
 mkdir -p ~/niyyah-e2e
 rm -rf ~/niyyah-e2e/"Niyyah Capture E2E.app"
 cp -R "target-e2e/$target/$profile/bundle/macos/Niyyah Capture E2E.app" ~/niyyah-e2e/

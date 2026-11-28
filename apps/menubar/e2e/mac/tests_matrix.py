@@ -900,3 +900,77 @@ def layout_reopen(c):
     a.act("tray_click")
     time.sleep(0.6)
     check(not a.state()["windows"]["main"]["visible"], "the tray icon closes an open popup")
+
+
+# ---- soak -----------------------------------------------------------------------------------------------
+
+@test("soak.thirty_minutes_one_clock_no_drift", "native", slow=True)
+def soak(c):
+    """Real time, popup closed (the normal case), one focus session. Every 15 s: the earned time against the
+    wall clock, and every surface against the earned time. In the middle: one minute away and one minute
+    paused, which must earn nothing. Memory of the app at the start and the end."""
+    import subprocess
+    import tests as owner
+    minutes = owner.SOAK_MINUTES
+    a = launch(c, [task(TA), task(TB)])
+    start_focus_ui(a, TA)
+    a.js("(changePin(false),1)")
+    a.act("tray_click")
+    a.wait("panelOpen === false", 4)
+
+    def rss():
+        return int(subprocess.run(["ps", "-o", "rss=", "-p", str(a.pid)], capture_output=True, text=True).stdout.strip() or 0)
+
+    samples, problems = [], []
+    rss0 = rss()
+    time.sleep(2.0)
+    w0, t0 = time.time(), tracked(a, TA)
+    unearned = 0.0          # wall seconds that must not be earned (away, paused, and the moments around them)
+    slack = 0.0             # how far those moments may be off: a switch is noticed within a few seconds
+    total = minutes * 60
+    events = {int(total * 0.4): "away", int(total * 0.7): "pause"}
+    done = set()
+    while time.time() - w0 < total:
+        time.sleep(15.0)
+        at = int(time.time() - w0)
+        for when, what in events.items():
+            if at >= when and what not in done:
+                done.add(what)
+                before_wall, before = time.time(), tracked(a, TA)
+                if what == "away":
+                    a.fake(screen(WIN_C)); a.wait("focus.state==='away'", 8)
+                else:
+                    a.js("(window.dispatchEvent(new CustomEvent('desktop-shortcut',{detail:'pause'})),1)"); a.wait("focus.paused===true", 4)
+                held = tracked(a, TA)
+                time.sleep(60.0)
+                if tracked(a, TA) != held:
+                    problems.append("%s: earned %d ms while it must earn nothing" % (what, tracked(a, TA) - held))
+                if what == "away":
+                    a.fake(screen(WIN_A)); a.wait("focus.state==='primary'", 6)
+                else:
+                    a.js("(window.dispatchEvent(new CustomEvent('desktop-shortcut',{detail:'pause'})),1)"); a.wait("focus.paused===false", 4)
+                gap = time.time() - before_wall
+                earned_in_gap = (tracked(a, TA) - before) / 1000
+                unearned += gap - earned_in_gap
+                slack += 0.0 if earned_in_gap <= 6 else earned_in_gap - 6
+                if earned_in_gap > 6:
+                    problems.append("%s: %.1f s earned around a minute that earns nothing" % (what, earned_in_gap))
+        s = clocks(a)
+        wall = time.time() - w0
+        earned = (s["tracked"] - t0) / 1000
+        drift = earned - (wall - unearned)
+        samples.append({"wall": round(wall, 1), "earned": round(earned, 1), "drift": round(drift, 2), "row": s["row"], "banner": s["banner"], "glance": s["glance"], "tray": s["tray"], "state": s["state"]})
+        if abs(drift) > 2.0:
+            problems.append("at %.0f s: drift %.2f s" % (wall, drift))
+        if not (s["row"] == s["banner"] == s["glance"]) or abs(secs(s["row"]) - s["tracked"] // 1000) > 0:
+            problems.append("at %.0f s: surfaces %r vs earned %d ms" % (wall, (s["row"], s["banner"], s["glance"]), s["tracked"]))
+        if abs(secs(s["tray"]) - secs(s["row"])) > 1:
+            problems.append("at %.0f s: menu bar %r vs %r" % (wall, s["tray"], s["row"]))
+    rss1 = rss()
+    saved = [t for t in a.data_file("tasks.json") if t["id"] == TA][0]
+    c.note(minutes=minutes, samples=samples, problems=problems, rss_kb=[rss0, rss1], unearned=round(unearned, 1), final_drift=samples[-1]["drift"], saved=saved)
+    print("soak: %d samples, final drift %.2f s, rss %d -> %d kB" % (len(samples), samples[-1]["drift"], rss0, rss1))
+    check(not problems, "%d problems in %d samples" % (len(problems), len(samples)), problems=problems[:10])
+    check(done == {"away", "pause"}, "both pauses in the middle ran", done=sorted(done))
+    check(abs(saved["trackedMs"] - clocks(a)["tracked"]) <= 2500, "the time is on disk")
+    check(rss1 < rss0 * 1.5 + 20000, "memory grew a lot over the soak", rss_kb=[rss0, rss1])

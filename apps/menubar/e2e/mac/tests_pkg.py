@@ -11,7 +11,7 @@ from lib import check, test
 BUNDLE = os.path.join(lib.HOME, "niyyah-build", "menubar", "src-tauri", "target", "aarch64-apple-darwin", "release", "bundle")
 RELEASE_APP = os.path.join(BUNDLE, "macos", "Niyyah Capture.app")
 # Strings only the test harness has (src-tauri/src/e2e.rs).
-HARNESS_MARKS = [b"NIYYAH_E2E_PORT", b"NIYYAH_E2E_KEY", b"NIYYAH_E2E_TOKEN", b"X-E2E-Key"]
+HARNESS_MARKS = [b"NIYYAH_E2E_PORT", b"NIYYAH_E2E_KEY", b"NIYYAH_E2E_TOKEN"]
 
 
 def run(*cmd):

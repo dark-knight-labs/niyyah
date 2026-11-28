@@ -73,6 +73,17 @@ def main():
                 status, error = "FAIL", str(failure)
             except Exception:
                 status, error = "ERROR", traceback.format_exc()[-1500:]
+            if status != "PASS" and app.pid:
+                # What the popup looked like when it failed: a picture and its layout.
+                try:
+                    app.snap("FAILED-" + t["id"])
+                    ctx.note(failed_layout=app.js(tests.LAYOUT), failed_state=app.js(
+                        "({panelOpen,pinned,focus:focus&&{state:focus.state,paused:focus.paused},picker:pickerTaskId,sizeLocked,"
+                        "body:[document.querySelector('.widget-body').scrollTop,document.querySelector('.widget-body').clientHeight,document.querySelector('.widget-body').scrollHeight],"
+                        "scroll:[scrollY,document.documentElement.scrollTop,document.body.scrollTop,get('widget').scrollTop,document.querySelector('main').scrollTop]})"),
+                        failed_native=app.native()["frame"])
+                except Exception as error:
+                    ctx.note(failed_snapshot_error=str(error)[:300])
             try:
                 helpers.restore()
             except Exception:
