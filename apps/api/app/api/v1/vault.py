@@ -692,12 +692,14 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
 
     A device token may send `client_id` (a UUID): a repeat with the same `client_id` from the same token returns the item the
     first call made (200) instead of adding another, so a capture client can retry safely. The repeat's other fields are ignored."""
+    token_id = getattr(request.state, "device_token_id", None)  # set only when a device token made the call
+    if token_id is None and data.day is not None and data.lane is not None:  # a device's `lane` is ignored below, so only a login is refused
+        raise HTTPException(status_code=422, detail="send exactly one of `day` and `lane`")  # neither is refused later (create_item)
     if data.day is not None:
         _check_task_day(data.day)
     fields = _item_fields(data)
     fields.pop("client_id", None)
     user_id = user.id  # read now: a rollback below expires the user object
-    token_id = getattr(request.state, "device_token_id", None)  # set only when a device token made the call
     if token_id is not None:  # a device capture is a task on a day with an optional stream: no lane, never a pipeline item
         data_day, fields = capture_tasks.capture_target(data.day, fields, _local_now().date())
         data = data.model_copy(update={"day": data_day, "lane": None})

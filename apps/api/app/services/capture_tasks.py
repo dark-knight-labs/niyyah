@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.planner import QuarterStream, Task
 from app.models.user import DeviceCapture
-from app.models.user import DeviceCapture
 from app.services import device_tokens, planner_items, planner_products, planner_work
 from app.services.rules import quarter_for, week_for
 
@@ -88,8 +87,9 @@ async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | No
     """The tasks of one week (Sunday to Saturday, as the Plan page counts weeks) under the stream each belongs to.
 
     A task sits on the day it was finished (`done_on`) or, while it is open, on the day it is for (`scheduled_on`, else the day it
-    was added). Skipped tasks, week objectives and tasks without a stream are left out. Per stream: `done` finished this week,
-    `total` listed this week (finished + still open)."""
+    was added). Skipped tasks and week objectives are left out. A device capture with no stream is listed under "Unfiled" (last);
+    other tasks without a stream are left out. Per stream: `done` finished this week, `total` listed this week (finished + still open).
+    `prev_week` / `next_week` are None at the edges of the years the route accepts (2000-W01, 2100-W52)."""
     start, end, label = _week(today, week)
     captured = select(DeviceCapture.task_id)  # a capture without a stream is shown too, as "Unfiled": nothing a capture makes is invisible
     rows = (await db.execute(select(Task).where(
@@ -113,9 +113,15 @@ async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | No
                                            "color": info.color if info else "slate", "done": 0, "total": 0})
         row["total"] += 1
         row["done"] += 1 if t.done else 0
-    return {"week": label, "start": start, "end": end, "prev_week": week_for(start - timedelta(days=1))[2],
-            "next_week": week_for(end + timedelta(days=1))[2], "streams": sorted(totals.values(), key=lambda r: r["stream"] is None),  # Unfiled last
+    return {"week": label, "start": start, "end": end, "prev_week": _neighbour(start - timedelta(days=1)),
+            "next_week": _neighbour(end + timedelta(days=1)), "streams": sorted(totals.values(), key=lambda r: r["stream"] is None),  # Unfiled last
             "days": [{"day": d, "entries": days[d]} for d in sorted(days)]}
+
+
+def _neighbour(day: date) -> str | None:
+    """The label of the week holding `day`, or None when `_week` would refuse it (outside the years 2000 to 2100)."""
+    label = week_for(day)[2]
+    return label if 2000 <= int(label[:4]) <= 2100 else None
 
 
 def _week(today: date, week: str | None) -> tuple[date, date, str]:

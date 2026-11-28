@@ -344,8 +344,28 @@ async def test_a_capture_is_a_day_task_with_a_stream_and_never_a_pipeline_item(d
 async def test_a_login_keeps_the_day_or_lane_rule(db_client):
     client, today = db_client
     assert (await client.post(ITEMS, json={"text": "x"})).status_code == 422
+    assert (await client.post(ITEMS, json={"text": "x", "day": today.isoformat(), "lane": "now", "stream": "studio"})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_device_that_sends_both_day_and_lane_gets_a_day_task(db_client):
+    """docs/capture-api.md: a device's `lane` is ignored, also next to a `day` (the login rule is exactly one of the two)."""
+    client, today = db_client
     as_device = await device(client)
-    assert (await client.post(ITEMS, headers=as_device, json={"text": "x", "day": today.isoformat(), "lane": "now", "stream": "studio"})).status_code == 422
+    await add_streams(("kahf", "Kahf", False, "committed"))
+    res = await client.post(ITEMS, headers=as_device, json={"text": "both", "day": today.isoformat(), "lane": "now", "stream": "kahf", "client_id": cid()})
+    assert res.status_code == 201, res.text
+    assert res.json()["lane"] is None and res.json()["day"] == today.isoformat() and res.json()["stream"] == "kahf"
+
+
+@pytest.mark.asyncio
+async def test_a_device_cannot_file_under_an_archived_stream(db_client):
+    client, _ = db_client
+    as_device = await device(client)
+    await add_streams(("kahf", "Kahf", False, "committed"), ("old", "Old", False, "archived"))
+    assert (await client.post(ITEMS, headers=as_device, json={"text": "x", "stream": "old", "client_id": cid()})).status_code == 422
+    assert (await client.post(ITEMS, headers=as_device, json={"text": "x", "stream": "nope", "client_id": cid()})).status_code == 422  # same as a missing slug
+    assert (await client.post(ITEMS, headers=as_device, json={"text": "x", "stream": "kahf", "client_id": cid()})).status_code == 201
 
 
 def sunday_of(day):
@@ -468,6 +488,17 @@ async def test_weekly_log_week_is_bounded(db_client, week):
     assert (await client.get(WEEKLY, params={"week": week})).status_code == 422
     assert (await client.get(WEEKLY, params={"week": "2000-W01"})).status_code == 200
     assert (await client.get(WEEKLY, params={"week": "2100-W40"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_weekly_log_has_no_neighbour_past_the_edges_it_accepts(db_client):
+    client, _ = db_client
+    first = (await client.get(WEEKLY, params={"week": "2000-W01"})).json()
+    assert first["prev_week"] is None and first["next_week"] == "2000-W02"
+    last = (await client.get(WEEKLY, params={"week": "2100-W52"})).json()
+    assert last["prev_week"] == "2100-W51" and last["next_week"] is None
+    for week in (first["next_week"], last["prev_week"]):  # every label the log hands out is one it accepts
+        assert (await client.get(WEEKLY, params={"week": week})).status_code == 200
 
 
 @pytest.mark.asyncio

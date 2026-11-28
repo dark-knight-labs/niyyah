@@ -126,7 +126,7 @@ class WeeklyLog(BaseModel):
     week: str  # "2026-W48", Sunday to Saturday
     start: date
     end: date
-    prev_week: str  # for the previous / next buttons
-    next_week: str
+    prev_week: str | None  # for the previous / next buttons; null at the edge of the years the route accepts (2000-W01, 2100-W52)
+    next_week: str | None
     streams: list[WeeklyLogStream]  # only streams with something this week
     days: list[WeeklyLogDay]  # always seven, Sunday first

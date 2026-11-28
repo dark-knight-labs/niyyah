@@ -698,18 +698,12 @@ class ItemFieldsIn(BaseModel):
 
 class ItemCreateIn(ItemFieldsIn, TaskExtrasIn):
     day: date | None = None  # a scheduled item ...
-    lane: Literal["now", "next", "backlog"] | None = None  # ... or an undated one in this lane of its stream's pipeline (send `stream`)
+    lane: Literal["now", "next", "backlog"] | None = None  # ... or an undated one in this lane of its stream's pipeline (send `stream`); a login sends exactly one (the route checks), a device's `lane` is ignored
     parent_id: int | None = None  # makes it a piece of another item (one level)
     client_id: UUID | None = None  # a capture client's retry key: with a device token, a repeat returns the first item (200)
     text: str = Field(min_length=1, max_length=300)
     start_min: int | None = Field(default=None, ge=0, le=1440)  # both omitted = all day
     end_min: int | None = Field(default=None, ge=0, le=1440)
-
-    @model_validator(mode="after")
-    def _day_or_lane(self):
-        if self.day is not None and self.lane is not None:
-            raise ValueError("send exactly one of `day` and `lane`")  # neither is refused later (create_item); a device token always gets a day (capture_target)
-        return self
 
 
 class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):

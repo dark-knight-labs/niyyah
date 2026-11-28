@@ -40,18 +40,18 @@ Window names are not stored or accepted anywhere in Niyyah: an unknown field suc
 
 `POST /vault/items` from a device token is a **task on a day with a stream**:
 
-- `stream` (a slug from `streams`): the one link that matters. Unknown slug: 422. Missing: accepted (older clients); the task shows in the weekly log as **Unfiled**, so send it.
+- `stream` (a slug from `streams`): the one link that matters. Unknown or archived slug: 422. Missing: accepted (older clients); the task shows in the weekly log as **Unfiled**, so send it.
 - `products`: optional tags, e.g. `["cart"]`.
 - `day`: optional, default today (planner timezone).
 - Ignored without an error, so an older client keeps working: `lane`, `parent_id` (a device cannot attach a task to another task), `checklist`, `start_min`, `end_min`, `weight`. Kept: `text`, `day`, `stream`, `products`, `description`, `status` and the extras below.
 - `lane`: **removed from the contract.** No lane is required or defaulted and no pipeline item is made. An older client that still sends `lane` (`now`, `next`, `backlog`) is not refused: the field is ignored and the task is created as a day task. (`lane: "done"` is a 422 as before.)
 - `status: "done"`: born done; `client_id`, `link`, `deadline_at`, `tracked_seconds`, `timer_started_at` as below.
 
-Logins keep the old rule (exactly one of `day` and `lane`).
+Logins keep the old rule (exactly one of `day` and `lane`; both is a 422). A device that sends both gets a day task: the `lane` is ignored.
 
 ## Weekly log: `GET /vault/weekly-log?week=2026-W48`
 
-Login only (a device token gets 403). `week` is optional (default: this week), Sunday to Saturday, numbered as the Plan page does; the year must be 2000 to 2100 (else 422). The Plan page's "Weekly log" section reads it.
+Login only (a device token gets 403). `prev_week` / `next_week` are `null` at the edges (2000-W01 has no previous week, 2100-W52 no next). `week` is optional (default: this week), Sunday to Saturday, numbered as the Plan page does; the year must be 2000 to 2100 (else 422). The Plan page's "Weekly log" section reads it.
 
 ```json
 {"week": "2026-W48", "start": "2026-11-22", "end": "2026-11-28", "prev_week": "2026-W47", "next_week": "2026-W49",
@@ -86,7 +86,7 @@ Timestamps: send an ISO 8601 date-time **with a zone** (`2026-12-01T17:30:00Z` o
 
 ## Create: `POST /vault/items`
 
-Body: `text`, `stream`, optional `day`, `products`, `description`, `weight`, `status` (a `lane` is ignored, see above) plus optional, all new:
+Body: `text`, `stream`, optional `day`, `products`, `description`, `status` (`lane` and `weight` are ignored, see above) plus optional, all new:
 
 | Field | Type | Rule |
 |---|---|---|
