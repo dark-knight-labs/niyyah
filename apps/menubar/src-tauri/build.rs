@@ -13,7 +13,6 @@ const COMMANDS: &[&str] = &[
     "get_settings",
     "save_settings",
     "hide_popover",
-    "awake_millis",
     "load_tasks",
     "save_tasks",
     "open_task_link",

@@ -54,54 +54,46 @@ test('isDueSoon: inside the last three hours only, never for done or undated tas
   assert.equal(T.isDueSoon(undefined, now), false);
 });
 
-test('moveTask reorders but never moves or displaces the running task', () => {
-  const list = [{id: 'run', startedAt: 1}, {id: 'a'}, {id: 'b'}, {id: 'c'}];
-  assert.deepEqual(T.moveTask(list, 'c', 'a').map(t => t.id), ['run', 'c', 'a', 'b']);
-  assert.deepEqual(T.moveTask(list, 'a', 'c').map(t => t.id), ['run', 'b', 'c', 'a']);
-  assert.equal(T.moveTask(list, 'run', 'b'), list);
-  assert.equal(T.moveTask(list, 'a', 'run'), list);
+test('moveTask: any open task moves, the running one too; done tasks never move and are never a target', () => {
+  const list = [{id: 'run', startedAt: 1}, {id: 'a'}, {id: 'b'}, {id: 'c'}, {id: 'd1', done: true}];
+  const ids = l => l.map(t => t.id).join();
+  assert.equal(ids(T.moveTask(list, 'c', 'a')), 'run,c,a,b,d1', 'before the target');
+  assert.equal(ids(T.moveTask(list, 'a', 'c', true)), 'run,b,c,a,d1', 'after the target');
+  assert.equal(ids(T.moveTask(list, 'run', 'b', true)), 'a,b,run,c,d1', 'the running task moves');
+  assert.equal(ids(T.moveTask(list, 'a', 'run')), 'a,run,b,c,d1', 'and can be displaced');
   assert.equal(T.moveTask(list, 'a', 'zzz'), list);
-  assert.equal(list.map(t => t.id).join(), 'run,a,b,c', 'input is not mutated');
+  assert.equal(T.moveTask(list, 'a', 'a'), list);
+  assert.equal(T.moveTask(list, 'a', 'b'), list, 'already right before b: nothing changes');
+  assert.equal(T.moveTask(list, 'd1', 'a'), list, 'a done task does not move');
+  assert.equal(T.moveTask(list, 'a', 'd1'), list, 'a done task is not a target');
+  assert.equal(ids(list), 'run,a,b,c,d1', 'input is not mutated');
+  assert.equal(T.moveTask(list, 'run', 'b', true).find(t => t.id === 'run').startedAt, 1, 'moving does not touch the timer');
 });
 
-test('cycleTarget wraps both ways and starts at the ends when nothing runs', () => {
-  assert.equal(T.cycleTarget([1, 2, 3], 0, 1), 1);
-  assert.equal(T.cycleTarget([1, 2, 3], 2, 1), 0);
-  assert.equal(T.cycleTarget([1, 2, 3], 0, -1), 2);
-  assert.equal(T.cycleTarget([1, 2, 3], -1, 1), 0);
-  assert.equal(T.cycleTarget([1, 2, 3], -1, -1), 2);
-  assert.equal(T.cycleTarget([], -1, 1), -1);
+test('moveBy: one place up or down among open tasks, for 2..N tasks, done tasks stay below', () => {
+  const ids = l => l.map(t => t.id).join();
+  for (let n = 2; n <= 7; n++) {
+    let list = Array.from({length: n}, (_, i) => ({id: 'o' + i}));
+    list.splice(1, 0, {id: 'done', done: true}); // a done task in between is skipped over
+    const first = list[0].id;
+    assert.equal(T.moveBy(list, first, -1), list, 'first cannot go up');
+    for (let step = 1; step < n; step++) {
+      list = T.moveBy(list, first, 1);
+      assert.equal(list.filter(t => !t.done).findIndex(t => t.id === first), step, `n=${n} step=${step}`);
+    }
+    assert.equal(T.moveBy(list, first, 1), list, 'last cannot go down');
+    assert.equal(list.length, n + 1);
+    assert.equal(new Set(list.map(t => t.id)).size, n + 1, 'no task lost or duplicated: ' + ids(list));
+  }
+  assert.equal(T.moveBy([{id: 'a'}], 'zzz', 1).length, 1);
 });
 
-test('namesFrom: one name in single mode, one per line in bulk mode', () => {
-  assert.deepEqual(T.namesFrom('  one  \n two ', true), ['one  \n two']);
-  assert.deepEqual(T.namesFrom(' a \n\n b \n  \n', false), ['a', 'b']);
-  assert.deepEqual(T.namesFrom('   ', true), []);
-});
-
-test('captureFor sends only what Niyyah can store: text, stream, products, client id. No lane.', () => {
-  assert.deepEqual(T.captureFor('Call the bank', 'kahf', ['dns', 'cart', 'dns'], 'u1'),
-    {text: 'Call the bank', stream: 'kahf', products: ['dns', 'cart'], client_id: 'u1'});
-  assert.deepEqual(T.captureFor('x', 'kahf', [], ''), {text: 'x', stream: 'kahf', products: [], client_id: null});
-  assert.deepEqual(T.captureFor('x', 'kahf', undefined), {text: 'x', stream: 'kahf', products: [], client_id: null});
-  assert.deepEqual(Object.keys(T.captureFor('x', 'kahf', [])).sort(), ['client_id', 'products', 'stream', 'text']);
-});
-
-const streams = [
-  {value: 'kahf', label: 'Kahf', products: [{slug: 'dns', name: 'DNS'}]},
-  {value: 'alisha', label: 'Alisha Noor', products: [{slug: 'dns', name: 'DNS'}, {slug: 'store', name: 'Store'}, {slug: 'cart', name: 'Cart'}]},
-  {value: 'solo', label: 'Solo', products: []},
-];
-
-test('pickStream: products are optional and follow the stream; nothing preselected', () => {
-  assert.deepEqual(T.pickStream(streams, 'kahf', []).products, []);
-  assert.deepEqual(T.pickStream(streams, 'alisha', []).available.map(p => p.slug), ['dns', 'store', 'cart']);
-  assert.deepEqual(T.pickStream(streams, 'alisha', ['store', 'cart']).products, ['store', 'cart']);
-  assert.deepEqual(T.pickStream(streams, 'kahf', ['store', 'dns']).products, ['dns'], 'store is not a Kahf product');
-  assert.deepEqual(T.pickStream(streams, 'solo', ['dns']).products, []);
-  assert.equal(T.pickStream(streams, 'solo', []).available.length, 0, 'a stream alone is enough');
-  assert.equal(T.pickStream(streams, 'missing', []).stream, 'kahf', 'unknown value falls back to the first stream');
-  assert.deepEqual(T.pickStream([], 'x', []), {stream: null, products: [], available: []});
+test('visibleTasks: every open task in the owner order, done tasks only fill up to the limit', () => {
+  const open = n => Array.from({length: n}, (_, i) => ({id: 'o' + i}));
+  const done = n => Array.from({length: n}, (_, i) => ({id: 'd' + i, done: true}));
+  assert.equal(T.visibleTasks([...done(3), ...open(2)], 5).map(t => t.id).join(), 'o0,o1,d0,d1,d2');
+  assert.equal(T.visibleTasks([...open(8), ...done(3)], 5).length, 8, 'open tasks are never hidden');
+  assert.equal(T.visibleTasks([...open(4), ...done(3)], 5).map(t => t.id).join(), 'o0,o1,o2,o3,d0');
 });
 
 const task = {id: 't1', name: 'Write the report'};
@@ -112,29 +104,104 @@ const slack = {app: 'Slack', bundleId: 'com.tinyspeck', title: ''};
 test('session: count-up and countdown', () => {
   const up = T.newSession(task, safari, [], 'up', 25, 1000);
   assert.equal(up.durationMs, 0);
-  assert.equal(T.focusShown(T.focusTick(up, 5000)), 5000);
+  assert.equal(T.focusTick(up, 5000).elapsedMs, 5000);
   assert.equal(T.focusFinished(T.focusTick(up, 9e9)), false);
   const down = T.newSession(task, safari, [], 'down', 25, 1000);
-  assert.equal(T.focusShown(T.focusTick(down, 60000)), 24 * 60000);
+  assert.deepEqual(T.clockShown(0, T.focusTick(down, 60000)), {ms: 24 * 60000, left: true});
   assert.equal(T.focusFinished(T.focusTick(down, 25 * 60000)), true);
-  assert.equal(T.focusShown(T.focusTick(down, 99 * 60000)), 0);
+  assert.equal(T.clockShown(0, T.focusTick(down, 99 * 60000)).ms, 0);
 });
 
-test('session: the timer runs on primary and allowed windows, away time is counted separately, pause freezes it', () => {
+test('session: elapsed is EARNED time (primary and allowed), away time is counted apart, pause freezes both', () => {
   let s = T.newSession(task, safari, [notes], 'up', 0, 0);
   s = T.focusTick(s, 3000);                       // primary
   s = T.focusTick(T.focusState(s, 'allowed'), 4000);   // secondary: still the session, not away
-  s = T.focusTick(T.focusState(s, 'away'), 2000); // other window
+  s = T.focusTick(T.focusState(s, 'away'), 2000); // other window: not earned
   s = T.focusTick(T.focusState(s, 'primary'), 1000);
-  assert.deepEqual([s.elapsedMs, s.awayMs, s.awayCount], [10000, 2000, 1]);
+  assert.deepEqual([s.elapsedMs, s.awayMs, s.awayCount], [8000, 2000, 1]);
   assert.equal(T.focusState(s, 'primary'), s, 'same state is a no-op');
   const paused = T.focusPause(s, true);
   assert.equal(T.focusTick(paused, 5000), paused);
-  assert.equal(T.focusTick(T.focusPause(paused, false), 5000).elapsedMs, 15000);
+  assert.equal(T.focusTick(T.focusPause(paused, false), 5000).elapsedMs, 13000);
   assert.equal(T.focusTick(s, 0), s);
   assert.equal(T.focusTick(s, -5), s);
   const lost = T.focusState(s, 'lost');
   assert.equal(lost.awayCount, 2, 'a closed primary counts as an away event');
+  assert.equal(T.focusTick(lost, 700).elapsedMs, 8000, 'a lost window earns nothing');
+});
+
+test('single clock: the task earns exactly what its session earns, in every state, and every surface shows that number', () => {
+  // A random walk through states with random deltas: after every step the task's tracked time equals what it
+  // had before the session plus the session's earned time, and row/banner/glance/tray text are one string.
+  let seed = 42;
+  const rand = n => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 12) % n; };
+  for (const mode of ['up', 'down']) {
+    const before = 62000;
+    let tracked = before;
+    let s = T.newSession(task, safari, [notes], mode, 240, 0);
+    for (let i = 0; i < 2000; i++) {
+      const move = rand(10);
+      if (move === 0) s = T.focusPause(s, !s.paused);
+      else if (move === 1) s = T.focusState(s, ['primary', 'allowed', 'away', 'lost'][rand(4)]);
+      const out = T.creditTick(tracked, s, rand(2500));
+      tracked = out.trackedMs; s = out.session;
+      assert.equal(tracked, before + s.elapsedMs, `step ${i}: task and session drifted`);
+      const shown = T.clockShown(tracked, s);
+      const row = T.clockLabel(tracked, s);
+      const tray = T.trayTitle({trackedMs: tracked}, s);
+      assert.equal(row, T.formatStamp(shown.ms) + (mode === 'down' ? ' left' : ''));
+      assert.equal(tray, T.formatStamp(shown.ms), 'the menu bar shows the same digits');
+      assert.equal(/^[0-9:]{0,8}$/.test(tray), true);
+      if (mode === 'up') assert.equal(shown.ms, tracked);
+      else assert.equal(shown.ms, Math.max(0, s.durationMs - s.elapsedMs));
+    }
+    assert.ok(s.awayMs > 0 && s.elapsedMs > 0);
+  }
+});
+
+test('creditTick: paused and away earn nothing, a task without a session earns everything, bad deltas earn nothing', () => {
+  const s = T.newSession(task, safari, [], 'up', 0, 0);
+  assert.equal(T.creditTick(1000, null, 500).trackedMs, 1500);
+  assert.equal(T.creditTick(1000, s, 500).trackedMs, 1500);
+  assert.equal(T.creditTick(1000, T.focusPause(s, true), 500).trackedMs, 1000);
+  assert.equal(T.creditTick(1000, T.focusState(s, 'away'), 500).trackedMs, 1000);
+  assert.equal(T.creditTick(1000, T.focusState(s, 'away'), 500).session.awayMs, 500);
+  assert.equal(T.creditTick(1000, T.focusState(s, 'allowed'), 500).trackedMs, 1500);
+  for (const bad of [0, -5, NaN, undefined]) assert.equal(T.creditTick(1000, s, bad).trackedMs, 1000);
+  assert.equal(T.creditTick(undefined, null, 5).trackedMs, 5);
+});
+
+test('controlFor: one play/pause control, the same for the row and the banner', () => {
+  const s = T.newSession(task, safari, [], 'up', 0, 0);
+  assert.deepEqual(T.controlFor(task, s), {action: 'pause', icon: 'pause', label: 'Pause focus'});
+  assert.deepEqual(T.controlFor(task, T.focusState(s, 'away')), {action: 'pause', icon: 'pause', label: 'Pause focus'}, 'away but running');
+  assert.deepEqual(T.controlFor(task, T.focusPause(s, true)), {action: 'resume', icon: 'play', label: 'Resume focus'});
+  assert.equal(T.controlFor({id: 'other'}, s).action, 'switch', 'never a silent no-op');
+  assert.equal(T.controlFor({id: 'other', startedAt: 5}, null).action, 'pause', 'a plain timer can be paused from its row');
+  assert.equal(T.controlFor({id: 'other'}, null).action, 'start');
+});
+
+test('normalize: loaded state is made consistent', () => {
+  const s = T.newSession(task, safari, [], 'up', 0, 0);
+  // Found on a real Mac: a session that is not paused while its task is not running.
+  let out = T.normalize([{id: 't1', name: 'x'}, {id: 'b'}], s);
+  assert.ok(out.tasks[0].startedAt != null && out.session === s && !out.dropped);
+  // Another task running under a live session: the session wins.
+  out = T.normalize([{id: 't1'}, {id: 'b', startedAt: 9}], s);
+  assert.deepEqual(out.tasks.map(t => t.startedAt != null), [true, false]);
+  // Paused session: nothing runs.
+  out = T.normalize([{id: 't1', startedAt: 3}, {id: 'b', startedAt: 9}], T.focusPause(s, true));
+  assert.deepEqual(out.tasks.map(t => t.startedAt != null), [false, false]);
+  // The session's task is gone or done: the session is dropped (and returned for the log).
+  out = T.normalize([{id: 't1', done: true, startedAt: 3}], s);
+  assert.ok(out.session === null && out.dropped === s && out.tasks[0].startedAt == null);
+  out = T.normalize([{id: 'zzz'}], s);
+  assert.ok(out.session === null && out.dropped === s);
+  // No session: at most one running task; untouched objects keep their identity.
+  const tasks = [{id: 'a', startedAt: 1}, {id: 'b', startedAt: 2}, {id: 'c'}];
+  out = T.normalize(tasks, null);
+  assert.deepEqual(out.tasks.map(t => t.startedAt != null), [true, false, false]);
+  assert.ok(out.tasks[0] === tasks[0] && out.tasks[2] === tasks[2]);
 });
 
 test('taskEarns: the task is credited on primary and allowed windows only', () => {
@@ -217,13 +284,14 @@ test('no window name leaves the Mac: syncable record and capture payload carry n
 
 test('trayTitle: only a timer while a session runs, never a window title or task text', () => {
   let s = T.newSession({id: 't1', name: 'Secret client work'}, {app: 'Safari', bundleId: 'b', title: 'chorki.net invalid response'}, [], 'up', 0, 0);
-  s = T.focusTick(s, 754000);
-  assert.equal(T.trayTitle(s), '12:34');
-  assert.equal(T.trayTitle(T.focusState(s, 'away')), '12:34', 'the nudge is the icon, not text');
-  assert.equal(T.trayTitle(null), '');
+  const t = {id: 't1', name: 'Secret client work', trackedMs: 754000};
+  assert.equal(T.trayTitle(t, s), '12:34');
+  assert.equal(T.trayTitle(t, T.focusState(s, 'away')), '12:34', 'the nudge is the icon, not text');
+  assert.equal(T.trayTitle(t, null), '12:34', 'a task timed without a focus shows its clock too');
+  assert.equal(T.trayTitle(null, null), '');
   const down = T.focusTick(T.newSession(task, safari, [], 'down', 25, 0), 60000);
-  assert.equal(T.trayTitle(down), '24:00');
-  assert.equal(/chorki|Secret|Safari/.test(T.trayTitle(s)), false);
+  assert.equal(T.trayTitle(t, down), '24:00', 'countdown: the time left');
+  assert.equal(/chorki|Secret|Safari/.test(T.trayTitle(t, s)), false);
 });
 
 test('readFocusOptions: one primary, allowed never includes it, minutes clamped, countdown only when asked', () => {

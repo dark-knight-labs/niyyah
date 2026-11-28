@@ -1,7 +1,7 @@
 const desktop = window.__TAURI__?.core;
-const {webLink, formatStamp, creditDelta, isDueSoon, moveTask, cycleTarget, namesFrom, captureFor,
-  newSession, focusTick, focusState, focusPause, taskEarns, setPrimary, toggleAllowed, windowRows, presentFor, readFocusOptions,
-  focusShown, focusFinished, focusRecord, trayTitle} = window.NiyyahTasks;
+const {webLink, formatStamp, creditDelta, isDueSoon, moveTask, moveBy, visibleTasks, cycleTarget, namesFrom, captureFor,
+  newSession, focusState, focusPause, setPrimary, toggleAllowed, windowRows, presentFor, readFocusOptions,
+  focusFinished, focusRecord, trayTitle, creditTick, clockShown, clockLabel, controlFor, normalize} = window.NiyyahTasks;
 function native(command, args) {
   return desktop?.invoke(command, args).catch(error => console.warn(command, error));
 }
@@ -46,8 +46,7 @@ let editingTask;
 let menuTask;
 let menuTrigger;
 let shortcutOrder;
-let clockSample;
-let clockRequestPending = false;
+let clockSample; // {millis: awake clock, at: performance.now()} at the last sample
 const shortcutDefinitions = {
   previous: {label: 'Previous task', detail: -1, binding: 'Ctrl+Alt+BracketLeft'},
   next: {label: 'Next task', detail: 1, binding: 'Ctrl+Alt+BracketRight'},
@@ -121,7 +120,7 @@ function render() {
   const active = tasks.filter(task => !task.done);
   const completed = tasks.filter(task => task.done);
   get('remaining').textContent = active.length + ' remaining';
-  const glanceTask = currentTask() ?? active[0];
+  const glanceTask = focusedTask() ?? currentTask() ?? active[0];
   get('glance-focus').dataset.id = glanceTask?.id ?? '';
   get('glance-name').textContent = glanceTask?.name ?? 'No upcoming tasks';
   const glanceDescription = get('glance-description');
@@ -152,19 +151,27 @@ function render() {
     row.dataset.id = task.id;
     return row;
   }));
-  const visible = [...active, ...completed].slice(0, 5);
-  const rows = visible.map(task => {
+  const openIds = active.map(task => task.id);
+  const rows = visibleTasks(tasks, 5).map(task => {
     const row = document.createElement('li');
     const running = task.startedAt != null;
     row.className = task.done ? 'task done' : running ? 'task running' : 'task';
     row.dataset.id = task.id;
+    // The reorder handle: drag it, or focus it and press Alt+Up / Alt+Down. Every open task can move.
     const handle = document.createElement('span');
     handle.className = 'drag-handle';
     handle.append(Object.assign(document.createElement('span'), {className: 'ic ic-grip'}));
-    handle.setAttribute('aria-hidden', 'true');
-    const reorderable = !task.done && !running;
+    const reorderable = !task.done;
     handle.classList.toggle('reorderable', reorderable);
-    handle.title = reorderable ? 'Drag to reorder' : running ? 'In-progress task stays first' : 'Completed task';
+    if (reorderable) {
+      handle.tabIndex = 0;
+      handle.setAttribute('role', 'button');
+      handle.setAttribute('aria-label', 'Reorder ' + task.name + '. Press Alt+Up or Alt+Down to move it.');
+      handle.title = 'Drag to reorder (or Alt+Up / Alt+Down)';
+    } else {
+      handle.setAttribute('aria-hidden', 'true');
+      handle.title = 'Completed task';
+    }
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = task.done;
@@ -199,46 +206,55 @@ function render() {
       }
     };
     box.onchange = () => {
+      settle();
       task.done = box.checked;
-      if (task.done && running) stopTask(task);
+      if (task.done && focused) stopFocus(); // ends the session and stops the task
+      else if (task.done && running) stopTask(task);
       if (task.done) tasks = tasks.filter(item => item !== task).concat(task);
+      if (pickerTaskId === task.id) pickerTaskId = null;
       update();
       findRow(task.id)?.querySelector('input').focus();
     };
     if (task.done) return row;
 
-    // The one control on a task row: start a focus on exactly this task (the primary window is chosen inline),
-    // or, on the task being focused, pause and resume that focus.
+    // The one play/pause control of the row (tasklogic.js `controlFor`): pause what runs, resume a paused
+    // focus, offer to switch the focus here, or open the focus picker. It never does nothing.
+    const control = controlFor(task, focus);
     const playback = document.createElement('button');
     playback.type = 'button';
     playback.className = 'task-playback';
-    const action = focused ? (focus.paused ? 'Resume focus' : 'Pause focus') : 'Focus on this task';
-    playback.title = action;
-    playback.setAttribute('aria-label', action + ': ' + task.name);
+    playback.dataset.action = control.action;
+    playback.dataset.icon = control.icon;
+    playback.title = control.label;
+    playback.setAttribute('aria-label', control.label + ': ' + task.name);
     playback.onclick = () => {
-      if (focused) pauseFocus(!focus.paused);
-      else togglePicker(task);
+      useControl(task);
       findRow(task.id)?.querySelector('.task-playback')?.focus();
     };
     row.append(playback);
-    if (reorderable) enableTaskDrag(handle, row, list);
+    enableTaskDrag(handle, row, list);
+    handle.onkeydown = event => {
+      if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      nudgeTask(task, event.key === 'ArrowUp' ? -1 : 1);
+    };
     return row;
   });
+  void openIds;
   if (!rows.length) {
     const empty = document.createElement('li');
     empty.className = 'empty';
     empty.textContent = 'Add a priority to get started.';
     rows.push(empty);
   }
-  // The focus block (chip + window list) sits under the focused task's row; the inline picker under the row
-  // you asked to focus on. Both live in the same popup list: no separate screen.
-  for (const [id, block] of [[focus?.taskId, focusEls.block], [pickerTaskId, pickerEls.block]]) {
-    const at = rows.findIndex(row => row.dataset?.id === id);
-    if (id && at >= 0) rows.splice(at + 1, 0, block);
-  }
+  // The inline picker sits under the row you asked to focus on. (The focus banner is not in the list: it is
+  // its own strip above it, see renderFocus.)
+  const at = rows.findIndex(row => row.dataset?.id === pickerTaskId);
+  if (pickerTaskId && at >= 0) rows.splice(at + 1, 0, pickerEls.block);
   list.replaceChildren(...rows);
-  updateTimes(Date.now());
-  renderTaskFocusLine();
+  paintClocks();
+  sizeDesktop();
   if (previousGlance.size && glanceFocus.getClientRects().length) {
     const glanceRows = [glanceFocus, ...glanceNext.children];
     const positions = glanceRows.map(row => row.getBoundingClientRect().top);
@@ -309,66 +325,98 @@ function currentTask() {
   return tasks.find(task => task.startedAt != null);
 }
 
-function sampleTrackingClock() {
+function focusedTask() {
+  return focus ? tasks.find(task => task.id === focus.taskId) : undefined;
+}
+
+// ---- THE clock --------------------------------------------------------------------------------------------
+// One source (the shell's awake clock, pushed once a second as `desktop-tick`), one place where time is
+// credited (`credit`), one function that writes it to every surface (`paintClocks`). The running task earns
+// awake time; with a focus session it earns only on the primary or an allowed window and not while paused
+// (tasklogic.js `creditTick`). Row, banner, glance and menu bar all show that same number.
+
+// Apply `delta` awake ms to whatever is running now.
+function credit(delta) {
   const task = currentTask();
-  if (!task) {
-    clockSample = undefined;
-    return;
-  }
-  function checkpoint(millis) {
-    if (currentTask() !== task || !Number.isFinite(millis)) return;
-    const previous = clockSample;
-    clockSample = {task, millis};
-    if (previous?.task !== task) return;
-    if (!taskEarns(focus)) return; // away from the focus windows, or paused: the task earns nothing
-    const delta = creditDelta(previous.millis, millis, desktop);
-    if (!delta) return;
-    task.trackedMs = (task.trackedMs ?? 0) + delta;
+  if (!task || !(delta > 0)) return false;
+  const session = focus && focus.taskId === task.id ? focus : null;
+  const out = creditTick(task.trackedMs, session, delta);
+  const moved = out.trackedMs !== (task.trackedMs ?? 0) || out.session !== session;
+  task.trackedMs = out.trackedMs;
+  if (session) focus = out.session;
+  return moved;
+}
+
+// Before anything changes who earns (start, pause, resume, stop, a window switch): account for the time
+// since the last sample under the OLD state. The gap is at most about a second; it is capped so a stalled
+// page can never invent time.
+function settle() {
+  if (!clockSample) return;
+  const now = performance.now();
+  const gap = Math.min(Math.max(0, now - clockSample.at), 3000);
+  if (credit(gap)) persist();
+  clockSample = {millis: clockSample.millis + gap, at: now};
+}
+
+// A new reading of the awake clock (ms the Mac was awake with the display on).
+function onClock(millis) {
+  if (!Number.isFinite(millis)) return;
+  const previous = clockSample;
+  clockSample = {millis: Math.max(millis, previous?.millis ?? 0), at: performance.now()};
+  if (previous && credit(creditDelta(previous.millis, millis, Boolean(desktop)))) {
     persist();
-    updateTimes(Date.now());
+    persistFocus();
   }
-  if (!desktop) {
-    checkpoint(Date.now());
-  } else if (!clockRequestPending) {
-    clockRequestPending = true;
-    native('awake_millis').then(checkpoint).finally(() => {
-      clockRequestPending = false;
-      if (currentTask() !== task) sampleTrackingClock();
-    });
-  }
+  if (focus && focusFinished(focus)) finishCountdown();
 }
 
 function stopTask(task) {
-  if (!task) return;
-  if (!desktop) sampleTrackingClock();
+  if (!task || task.startedAt == null) return;
+  settle();
   delete task.startedAt;
-  clockSample = undefined;
 }
 
+// Start timing `task`. Only one task runs. While a focus session exists only its own task may run. The
+// owner's order is never changed here: the active task is highlighted where it is.
 function startTask(task, fromShortcut = false) {
   if (!fromShortcut) shortcutOrder = undefined;
+  if (focus && focus.taskId !== task.id) return false;
   const previous = currentTask();
-  if (previous === task) return;
-  stopTask(previous);
+  if (previous === task) return true;
+  settle();
+  if (previous) delete previous.startedAt;
   task.startedAt = Date.now();
-  tasks = [task, ...tasks.filter(item => item !== task)];
   update();
-  sampleTrackingClock();
   get('announcement').textContent = 'Tracking time on ' + task.name + '.';
+  return true;
 }
 
-function updateTimes(now) {
-  const focus = currentTask() ?? tasks.find(task => !task.done);
+function sessionOf(task) {
+  return task && focus && focus.taskId === task.id ? focus : null;
+}
+
+// Write the clock to every surface in one pass, from one number per task.
+function paintClocks() {
+  const now = Date.now();
+  const shownTask = focusedTask() ?? currentTask();
   function writeTime(time, task) {
     if (!time || !task) return;
-    const stamp = formatStamp(task.trackedMs);
+    const stamp = clockLabel(task.trackedMs, sessionOf(task));
     if (time.textContent !== stamp) time.textContent = stamp;
   }
-  get('glance-time').hidden = !focus;
+  get('glance-time').hidden = !(shownTask ?? tasks.find(task => !task.done));
   for (const row of [get('glance-focus'), ...get('tasks').children, ...get('glance-next').children]) {
     const task = tasks.find(task => task.id === row.dataset.id);
     writeTime(row.querySelector('#glance-time, .task-time, .glance-time'), task);
     row.querySelector('.task-deadline')?.classList.toggle('due-soon', isDueSoon(task, now));
+  }
+  const banner = focusedTask();
+  if (banner) writeTime(focusEls.time, banner);
+  // Menu bar: an icon, and at most the clock. Never a window title or task text.
+  const title = trayTitle(shownTask ?? null, sessionOf(shownTask));
+  if (desktop && title !== lastTrayTitle) {
+    lastTrayTitle = title;
+    native('set_tray_title', {title});
   }
 }
 
@@ -443,46 +491,70 @@ async function loadTasks() {
   }
 }
 
+// Reorder by dragging the handle. Mouse events, on purpose: they fire per button, whatever else the system
+// reports as held. (With pointer events WebKit turns the left-button release into a `pointermove` when it
+// believes another button is down, and the drop was never seen.) The drop line shows where the task lands.
 function enableTaskDrag(handle, row, list) {
-  let origin;
-  let target;
-  handle.onpointerdown = event => {
-    if (event.button !== 0 || !event.isPrimary) return;
+  handle.onmousedown = event => {
+    if (event.button !== 0) return;
     event.preventDefault();
-    handle.setPointerCapture(event.pointerId);
-    origin = {x: event.clientX, y: event.clientY};
-  };
-  handle.onpointermove = event => {
-    if (!origin || !handle.hasPointerCapture(event.pointerId)) return;
-    if (!row.classList.contains('dragging') &&
-        Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4) return;
-    row.classList.add('dragging');
-    const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('.task');
-    const next = hit && hit !== row && list.contains(hit) && !hit.matches('.running, .done') ? hit : null;
-    if (next === target) return;
-    target?.classList.remove('over');
-    target = next;
-    target?.classList.add('over');
-  };
-  handle.onpointerup = event => {
-    if (handle.hasPointerCapture(event.pointerId) && target) reorder(row.dataset.id, target.dataset.id);
-  };
-  handle.onlostpointercapture = () => {
-    origin = undefined;
-    row.classList.remove('dragging');
-    target?.classList.remove('over');
-    target = undefined;
+    handle.focus();
+    const origin = {x: event.clientX, y: event.clientY};
+    let target = null;
+    let after = false;
+    const mark = (next, below) => {
+      if (next === target && below === after) return;
+      target?.classList.remove('over', 'over-before', 'over-after');
+      target = next;
+      after = below;
+      target?.classList.add('over', after ? 'over-after' : 'over-before');
+    };
+    const move = moveEvent => {
+      if (!row.classList.contains('dragging') &&
+          Math.hypot(moveEvent.clientX - origin.x, moveEvent.clientY - origin.y) < 4) return;
+      row.classList.add('dragging');
+      const hit = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest('.task');
+      const next = hit && hit !== row && list.contains(hit) && !hit.matches('.done') ? hit : null;
+      const box = next?.getBoundingClientRect();
+      mark(next, Boolean(box) && moveEvent.clientY > box.top + box.height / 2);
+    };
+    const finish = commit => {
+      document.removeEventListener('mousemove', move, true);
+      document.removeEventListener('mouseup', up, true);
+      window.removeEventListener('blur', cancel);
+      const drop = commit && target ? {from: row.dataset.id, to: target.dataset.id, after} : null;
+      row.classList.remove('dragging');
+      mark(null, false);
+      if (drop) reorder(drop.from, drop.to, drop.after);
+    };
+    const up = upEvent => { if (upEvent.button === 0) finish(true); };
+    const cancel = () => finish(false);
+    document.addEventListener('mousemove', move, true);
+    document.addEventListener('mouseup', up, true);
+    window.addEventListener('blur', cancel);
   };
 }
 
-function reorder(fromId, toId) {
-  const moved = moveTask(tasks, fromId, toId);
-  if (moved === tasks) return;
-  const item = tasks.find(task => task.id === fromId);
+function afterMove(moved, item) {
+  if (moved === tasks) return false;
   tasks = moved;
   shortcutOrder = undefined;
   update();
-  get('announcement').textContent = item.name + ' moved.';
+  get('announcement').textContent = item.name + ' moved to position ' + (tasks.filter(task => !task.done).indexOf(item) + 1) + '.';
+  return true;
+}
+
+function reorder(fromId, toId, after = false) {
+  const item = tasks.find(task => task.id === fromId);
+  return Boolean(item) && afterMove(moveTask(tasks, fromId, toId, after), item);
+}
+
+// Keyboard and menu reorder: one place up or down among the open tasks; focus stays on the task's handle.
+function nudgeTask(task, delta) {
+  if (!afterMove(moveBy(tasks, task.id, delta), task)) {
+    get('announcement').textContent = task.name + ' is already ' + (delta < 0 ? 'first.' : 'last.');
+  }
+  findRow(task.id)?.querySelector('.drag-handle')?.focus();
 }
 
 let panelOpen = false;
@@ -511,6 +583,7 @@ function show(focus = false) {
 function expandFromGlance() {
   get('expand').setAttribute('aria-pressed', 'true');
   get('expand').focus();
+  sizeDesktop();
 }
 
 function setPinned(value) {
@@ -526,6 +599,7 @@ function collapse() {
   get('expand').setAttribute('aria-pressed', 'false');
   closeTaskMenu();
   if (get('widget').contains(document.activeElement)) document.activeElement.blur();
+  sizeDesktop();
 }
 
 let nativeHideTimer;
@@ -578,12 +652,14 @@ function checkIn(now = Date.now()) {
   get('announcement').textContent = 'Time for a focus check-in.';
 }
 
-function tick() {
+// Once a second. On the desktop the shell drives it (`desktop-tick`, with the awake clock): a hidden WKWebView
+// throttles its own timers, and the menu-bar clock must not stutter while the popup is closed.
+function tick(millis) {
   const now = Date.now();
-  sampleTrackingClock();
-  tickFocus();
+  onClock(desktop ? millis : now);
+  if (focus) renderFocus();
   if (desktop) void flushTasks();
-  updateTimes(now);
+  paintClocks();
   if (!desktop && preferences.minutes && now >= next) checkIn(now);
   const seconds = Math.max(0, Math.ceil((next - now) / 1000));
   get('countdown').textContent = preferences.minutes ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : 'Off';
@@ -601,7 +677,11 @@ function openTaskMenu(event, task, trigger) {
   const y = ((event.clientY || anchor.bottom) - widget.top) / scale;
   taskMenu.style.left = `${Math.max(6, Math.min(x, widget.width / scale - taskMenu.offsetWidth - 6))}px`;
   taskMenu.style.top = `${Math.max(6, Math.min(y, widget.height / scale - taskMenu.offsetHeight - 6))}px`;
-  get('edit-task').focus();
+  const open = tasks.filter(item => !item.done);
+  get('move-up').hidden = get('move-down').hidden = task.done;
+  get('move-up').disabled = open[0] === task;
+  get('move-down').disabled = open.at(-1) === task;
+  (taskMenu.querySelector('button:not([hidden]):not(:disabled)') ?? get('edit-task')).focus();
 }
 
 function closeTaskMenu(restoreFocus = false) {
@@ -742,15 +822,17 @@ get('widget').onclick = event => {
 let hoverExpandTimer;
 get('widget').onpointerenter = event => {
   if (event.pointerType !== 'mouse') return;
-  hoverExpandTimer = setTimeout(() => get('widget').classList.add('hover-expanded'), 300);
+  hoverExpandTimer = setTimeout(() => { get('widget').classList.add('hover-expanded'); sizeDesktop(); }, 300);
 };
 get('widget').onpointerleave = () => {
   clearTimeout(hoverExpandTimer);
   get('widget').classList.remove('hover-expanded');
+  sizeDesktop();
 };
 get('expand').onclick = event => {
   const button = event.currentTarget;
   button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+  sizeDesktop();
 };
 get('close').onclick = dismiss;
 function changePin(value) {
@@ -781,7 +863,7 @@ function scheduleCheckIn() {
   next = Date.now() + interval();
   get('settings-shake').disabled = !preferences.minutes;
   native('schedule_checkin', {seconds: interval() / 1000});
-  tick();
+  paintClocks();
 }
 get('checkin-minutes').onchange = event => {
   preferences.minutes = Number(event.target.value);
@@ -849,7 +931,15 @@ window.addEventListener(desktop ? 'desktop-blur' : 'blur', () => {
 get('capture').onclick = () => openVoice(false);
 get('different').onclick = () => openVoice(true);
 get('edit-task').onclick = () => openVoice(true, menuTask);
-document.addEventListener('pointerdown', event => {
+for (const [id, delta] of [['move-up', -1], ['move-down', 1]]) {
+  get(id).onclick = () => {
+    const task = menuTask;
+    closeTaskMenu();
+    if (task) nudgeTask(task, delta);
+  };
+}
+// mousedown, not pointerdown: it fires for the left button whatever other button the system reports as held.
+document.addEventListener('mousedown', event => {
   if (!taskMenu.contains(event.target)) closeTaskMenu();
 });
 function eventBinding(event) {
@@ -961,6 +1051,11 @@ window.addEventListener('desktop-shortcut', event => useShortcut(event.detail));
 function useShortcut(direction) {
   if (modalOpen()) return;
   if (direction === 'pause') {
+    // One play/pause: with a focus session the shortcut pauses and resumes the session (and so its task).
+    if (focus) {
+      pauseFocus(!focus.paused);
+      return;
+    }
     const running = currentTask();
     if (running) {
       stopTask(running);
@@ -980,10 +1075,30 @@ function useShortcut(direction) {
   if (!active.length) return;
   if (!shortcutOrder || active.some(task => !shortcutOrder.includes(task))) shortcutOrder = active;
   const order = shortcutOrder.filter(task => active.includes(task));
-  const index = order.indexOf(currentTask());
-  const target = cycleTarget(order, index, direction);
-  startTask(order[target], true);
-  show();
+  const index = order.indexOf(focusedTask() ?? currentTask());
+  const target = order[cycleTarget(order, index, direction)];
+  show(true);
+  // While a focus session runs, moving to another task is a visible question, never a silent switch.
+  if (focus) {
+    if (target.id !== focus.taskId) openSwitch(target);
+    return;
+  }
+  startTask(target, true);
+}
+
+// The row's play/pause control, and the banner's.
+function useControl(task) {
+  const {action} = controlFor(task, focus);
+  if (action === 'pause') {
+    if (sessionOf(task)) pauseFocus(true);
+    else {
+      stopTask(task);
+      update();
+      get('announcement').textContent = 'Timer paused.';
+    }
+  } else if (action === 'resume') pauseFocus(false);
+  else if (action === 'switch') openSwitch(task);
+  else togglePicker(task);
 }
 voice.onclick = event => {
   if (event.target !== voice) return;
@@ -1026,17 +1141,18 @@ get('voice-form').onsubmit = event => {
     return;
   }
   const added = names.map(name => ({id: crypto.randomUUID(), name, done: false, deadlineAt, link: link || null}));
-  const current = currentTask();
   const wantFocus = get('focus-toggle').checked && !get('composer-focus').hidden;
   const focusChoice = wantFocus ? composerFocus.read() : null;
   if (wantFocus && !focusChoice) {
     get('voice-status').textContent = 'Pick a main window, or turn Focus off.';
     return;
   }
-  tasks.splice(current ? 1 : 0, 0, ...added);
+  tasks.splice(0, 0, ...added);
   // One step: the task is created, filed in Niyyah, and (with Focus on) its focus starts on that same task.
+  // Without Focus a single new task starts its timer, unless a focus session is running: that session keeps
+  // the clock, and the new task simply joins the list.
   if (focusChoice) startFocus(added[0], focusChoice);
-  else if (captureCurrent) startTask(added[0]);
+  else if (captureCurrent && !focus) startTask(added[0]);
   else update();
   void fileInNiyyah(added.map(task => ({name: task.name, id: task.id})));
   voice.close();
@@ -1044,8 +1160,10 @@ get('voice-form').onsubmit = event => {
   get('announcement').textContent = names.length + ' priorities added.';
 };
 
-// How tall the window would like to be: the content's natural height, not the (possibly capped) current one.
-// Rust caps the real window to the screen's usable height; the dialogs and the task list scroll inside.
+// How tall the window would like to be: the content's natural height. The page never caps itself to the
+// window it happens to have (that was a loop: a short window kept the content short, so the window never
+// grew). The cap is the screen: `--avail` is the tallest the shell allows (work area minus a margin), which
+// the shell returns from `resize_widget`; the list and the dialogs scroll inside only beyond that.
 function naturalHeight() {
   const widget = get('widget');
   const body = widget.querySelector('.widget-body');
@@ -1056,21 +1174,36 @@ function naturalHeight() {
   return height;
 }
 
-// The usable window height, in the unzoomed px the zoomed boxes use: dialogs and the list cap themselves to it.
-function applyAvail() {
+function applyAvail(capPx) {
   const scale = appSizes[preferences.appSize];
-  document.documentElement.style.setProperty('--avail', (window.innerHeight / scale) + 'px');
+  if (Number.isFinite(capPx) && capPx > 0) screenCap = capPx;
+  document.documentElement.style.setProperty('--avail', ((screenCap ?? 2000) / scale) + 'px');
 }
-window.addEventListener('resize', applyAvail);
+let screenCap; // tallest window the shell allows on this screen, in px
 
 let sizeLocked = false; // an open dropdown menu must not resize the window under it
-function sizeDesktop() {
+let sizeAgain = false;
+let sizing = false;
+async function sizeDesktop() {
   if (!desktop || sizeLocked) return;
-  const scale = appSizes[preferences.appSize];
-  return native('resize_widget', {
-    width: Math.round(420 * scale),
-    height: Math.ceil((naturalHeight() + 24) * scale),
-  });
+  if (sizing) { sizeAgain = true; return; }
+  sizing = true;
+  try {
+    do {
+      sizeAgain = false;
+      const scale = appSizes[preferences.appSize];
+      const cap = await desktop.invoke('resize_widget', {
+        width: Math.round(420 * scale),
+        height: Math.ceil((naturalHeight() + 24) * scale),
+      }).catch(error => console.warn('resize_widget', error));
+      if (cap !== screenCap && Number.isFinite(cap)) {
+        applyAvail(cap);
+        sizeAgain = true; // the cap changed what fits: measure once more
+      }
+    } while (sizeAgain);
+  } finally {
+    sizing = false;
+  }
 }
 if (window.NiyyahDropdown) {
   window.NiyyahDropdown.onOpenChange(open => { sizeLocked = open; if (!open) sizeDesktop(); });
@@ -1104,16 +1237,20 @@ window.addEventListener('desktop-focus-switch', () => {
 // `focus-state` events: primary, allowed, away, lost. The session lives here, is saved to focus.json, and each
 // finished session is appended to sessions.jsonl. Window names stay in this app: never in a capture or a
 // syncable record.
+//
+// Invariants (tasklogic.js `normalize` restores them at load; every path below keeps them):
+//   - a session belongs to one open task; while it is not paused that task is THE running task;
+//   - while it is paused nothing runs; no other task can be started without ending or switching the session;
+//   - there is one clock (see `credit`): the session never shows a number of its own.
 let focus = null;
 let focusTarget = null;     // the last primary window, to preselect next time
-let focusSample;
-let focusClockPending = false;
 let focusSavedAt = 0;
 let lastTrayTitle;
 let focusWindows = [];
 let focusTrusted = false;
 let windowsPolledAt = 0;
 let pickerTaskId = null;
+let pickerSwitch = false;   // the inline block under a row asks "switch the focus here?" instead of picking windows
 
 const winLabel = w => (w.title ? w.app + ' — ' + w.title : w.app);
 const toShell = w => ({app: w.app, bundle_id: w.bundleId ?? w.bundle_id, title: w.title || ''});
@@ -1124,20 +1261,19 @@ const el = (tag, className, text) => {
   return node;
 };
 
-function focusTask() {
-  return currentTask() ?? tasks.find(task => !task.done);
-}
-
 function pushTargets() {
   native('set_focus_targets', focus ? {primary: toShell(focus.primary), allowed: focus.allowed.map(toShell)} : {primary: null, allowed: []});
 }
 
-// The focus block under the focused task: status chip + the window list (primary / allowed / other).
+// The focus banner: a strip of its own between the title bar and the task list (never inside the list).
+// State, THE clock, pause/resume, end, and a "Windows" switch that opens the window list on request.
 const focusEls = (() => {
-  const block = el('li', 'task-focus-block');
+  const block = get('focus-banner');
   const chip = el('div', 'focus-chip');
   const label = el('span');
   label.id = 'focus-label';
+  const away = el('span', 'focus-away');
+  away.id = 'focus-away';
   const time = el('strong');
   time.id = 'focus-time';
   const pause = el('button', 'icon');
@@ -1147,18 +1283,32 @@ const focusEls = (() => {
   stop.id = 'focus-stop'; stop.type = 'button';
   stop.setAttribute('aria-label', 'End focus'); stop.title = 'End focus';
   stop.append(el('span', 'ic ic-x'));
-  chip.append(el('span', 'ic ic-timer'), label, time, pause, stop);
+  const toggle = el('button', 'focus-windows-toggle', 'Windows');
+  toggle.id = 'focus-windows-toggle'; toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', 'focus-windows');
+  toggle.title = 'Show or change the windows of this focus';
+  chip.append(el('span', 'ic ic-timer'), label, away, time, toggle, pause, stop);
   const windows = el('ul', 'focus-windows');
+  windows.id = 'focus-windows';
   windows.setAttribute('aria-label', 'Focus windows');
+  windows.hidden = true;
   block.append(chip, windows);
-  return {block, chip, label, time, pause, stop, windows};
+  toggle.onclick = () => {
+    windows.hidden = !windows.hidden;
+    toggle.setAttribute('aria-expanded', String(!windows.hidden));
+    if (!windows.hidden) void pollWindows();
+    renderWindowList();
+    sizeDesktop();
+  };
+  return {block, chip, label, away, time, pause, stop, toggle, windows};
 })();
 
 const KIND_TAG = {primary: 'Primary', allowed: 'Allowed', other: ''};
 
 function renderWindowList() {
   const list = focusEls.windows;
-  if (!focus) { list.replaceChildren(); return; }
+  if (!focus || list.hidden) { list.replaceChildren(); return; }
   list.replaceChildren(...windowRows(focus, focusWindows).map(row => {
     const item = el('li', 'fw');
     item.dataset.kind = row.kind;
@@ -1167,53 +1317,52 @@ function renderWindowList() {
     main.title = row.kind === 'primary' ? 'Primary window' : 'Make this the primary window';
     main.disabled = row.kind === 'primary';
     main.append(el('span', 'fw-name', winLabel(row)), el('span', 'fw-tag', row.closed ? 'Closed' : KIND_TAG[row.kind]));
-    main.onclick = () => { focus = setPrimary(focus, row); focusChanged(); };
+    main.onclick = () => { settle(); focus = setPrimary(focus, row); focusChanged(); };
     item.append(main);
     if (row.kind !== 'primary') {
       const allow = el('button', 'fw-allow', row.kind === 'allowed' ? 'Remove' : 'Allow');
       allow.type = 'button';
       allow.title = row.kind === 'allowed' ? 'Stop treating this window as fine to use' : 'Mark this window as fine to use';
       allow.setAttribute('aria-pressed', String(row.kind === 'allowed'));
-      allow.onclick = () => { focus = toggleAllowed(focus, row); focusChanged(); };
+      allow.onclick = () => { settle(); focus = toggleAllowed(focus, row); focusChanged(); };
       item.append(allow);
     }
     return item;
   }));
 }
 
-// The task's own row shows the focus: state, time, primary window.
-function renderTaskFocusLine() {
-  for (const old of document.querySelectorAll('#tasks .task-focus')) old.remove();
-  if (!focus) return;
-  const description = findRow(focus.taskId)?.querySelector('.task-description');
-  if (!description) return;
-  const line = el('span', 'task-focus', (focus.paused ? 'Focus paused' : focus.state === 'allowed' ? 'Focus · allowed window'
-    : focus.state === 'away' ? 'Focus · away' : focus.state === 'lost' ? 'Focus · window closed' : 'Focus')
-    + ' · ' + winLabel(focus.primary) + ' · ' + formatStamp(focusShown(focus)) + (focus.mode === 'down' ? ' left' : ''));
-  line.dataset.state = focus.paused ? 'paused' : focus.state;
-  description.append(line);
-}
-
+let bannerShown = null;
 function renderFocus() {
-  focusEls.block.hidden = !focus;
-  focusEls.chip.dataset.state = focus ? (focus.paused ? 'paused' : focus.state) : '';
+  const shown = Boolean(focus);
+  focusEls.block.hidden = !shown;
+  const state = focus ? (focus.paused ? 'paused' : focus.state) : '';
+  focusEls.chip.dataset.state = state;
   if (focus) {
-    focusEls.label.textContent = focus.paused ? 'Focus paused' : focus.state === 'primary' ? focus.taskName
+    focusEls.label.textContent = focus.paused ? 'Paused · ' + focus.taskName : focus.state === 'primary' ? focus.taskName
       : focus.state === 'allowed' ? focus.taskName + ' · allowed window'
-      : focus.state === 'away' ? 'Back to ' + focus.primary.app : focus.primary.app + ' window closed';
-    focusEls.time.textContent = formatStamp(focusShown(focus)) + (focus.mode === 'down' ? ' left' : '');
+      : focus.state === 'away' ? 'Away · back to ' + focus.primary.app : focus.primary.app + ' window closed';
+    // Away time is a labelled extra, shown only while you are away. It is never the clock.
+    const away = !focus.paused && (focus.state === 'away' || focus.state === 'lost');
+    focusEls.away.hidden = !away;
+    focusEls.away.textContent = away ? 'Away ' + formatStamp(focus.awayMs) : '';
     focusEls.chip.title = winLabel(focus.primary);
-    focusEls.pause.setAttribute('aria-label', focus.paused ? 'Resume focus' : 'Pause focus');
-    focusEls.pause.title = focusEls.pause.getAttribute('aria-label');
-    focusEls.pause.firstElementChild.className = 'ic ' + (focus.paused ? 'ic-play' : 'ic-pause');
+    // The same state, label and icon as the focused task's row control.
+    const task = focusedTask();
+    const control = task ? controlFor(task, focus) : {label: 'Pause focus', icon: 'pause'};
+    focusEls.pause.setAttribute('aria-label', control.label);
+    focusEls.pause.title = control.label;
+    focusEls.pause.firstElementChild.className = 'ic ic-' + control.icon;
+    if (desktop && panelOpen && !focusEls.windows.hidden && Date.now() - windowsPolledAt > 4000) void pollWindows();
+  } else if (!focusEls.windows.hidden) {
+    focusEls.windows.hidden = true;
+    focusEls.toggle.setAttribute('aria-expanded', 'false');
   }
   renderWindowList();
-  renderTaskFocusLine();
-  // Menu bar: an icon, and at most the timer. Never a window title or task text.
-  const title = trayTitle(focus);
-  if (desktop && title !== lastTrayTitle) {
-    lastTrayTitle = title;
-    native('set_tray_title', {title});
+  paintClocks();
+  const key = shown + '|' + state + '|' + focusEls.windows.hidden;
+  if (key !== bannerShown) {
+    bannerShown = key;
+    sizeDesktop();
   }
 }
 
@@ -1234,62 +1383,88 @@ function focusChanged() {
 }
 
 async function loadFocus() {
-  if (!desktop) return;
-  try {
-    const saved = await desktop.invoke('load_focus_state');
-    if (saved?.primary) focusTarget = saved.primary;
-    if (saved?.session?.primary) {
-      focus = {...saved.session, state: 'primary'};
-      pushTargets();
+  let saved;
+  if (desktop) {
+    try {
+      saved = await desktop.invoke('load_focus_state');
+    } catch (error) {
+      console.warn('load_focus_state', error);
     }
-  } catch (error) {
-    console.warn('load_focus_state', error);
+  }
+  if (saved?.primary) focusTarget = saved.primary;
+  // The app restarts on the primary; whatever was saved is made consistent with the task list.
+  const restored = saved?.session?.primary ? {...saved.session, state: 'primary'} : null;
+  const fixed = normalize(tasks, restored);
+  const changed = fixed.tasks.some((task, index) => task !== tasks[index]) || Boolean(fixed.dropped);
+  tasks = fixed.tasks;
+  focus = fixed.session;
+  if (fixed.dropped) native('log_focus_session', {session: focusRecord(fixed.dropped, Date.now())});
+  if (focus) pushTargets();
+  if (changed) {
+    persist();
+    persistFocus(true);
   }
   renderFocus();
 }
 
 function startFocus(task, options) {
-  if (currentTask() !== task) startTask(task);
+  settle();
+  if (focus) endSession();
+  for (const other of tasks) if (other !== task) delete other.startedAt;
+  if (task.startedAt == null) task.startedAt = Date.now();
   focus = newSession(task, options.primary, options.allowed, options.mode, options.minutes, Date.now());
-  focusSample = undefined;
   pickerTaskId = null;
+  shortcutOrder = undefined;
   focusChanged();
   update();
   get('announcement').textContent = 'Focus started on ' + task.name + ', primary window ' + options.primary.app + '.';
 }
 
-function stopFocus() {
+// Log the session and stop its task. Callers settle first and redraw after.
+function endSession() {
   if (!focus) return;
-  const task = tasks.find(item => item.id === focus.taskId);
+  const task = focusedTask();
   native('log_focus_session', {session: focusRecord(focus, Date.now())});
   focus = null;
-  focusSample = undefined;
-  if (task && currentTask() === task) stopTask(task); // writes the tracked time to the task
+  if (task) delete task.startedAt;
+}
+
+function stopFocus(message = 'Focus ended.') {
+  if (!focus) return;
+  settle();
+  endSession();
   pushTargets();
   trayAttention('off');
   persistFocus(true);
   update();
   renderFocus();
-  get('announcement').textContent = 'Focus ended.';
+  get('announcement').textContent = message;
 }
 
 function pauseFocus(paused) {
-  if (!focus) return;
+  if (!focus || focus.paused === paused) return;
+  settle(); // credit up to this instant under the old state, then change it
   focus = focusPause(focus, paused);
-  const task = tasks.find(item => item.id === focus.taskId);
-  if (task) {
-    if (paused && currentTask() === task) stopTask(task);
-    else if (!paused && !currentTask()) startTask(task);
-  }
+  const task = focusedTask();
+  for (const other of tasks) if (other !== task || paused) delete other.startedAt;
+  if (task && !paused && task.startedAt == null) task.startedAt = Date.now();
   if (!paused) pushTargets(); // re-read where you are
   trayAttention(sessionTray());
   persistFocus(true);
   update();
   renderFocus();
+  get('announcement').textContent = paused ? 'Focus paused.' : 'Focus resumed.';
 }
 
-focusEls.pause.onclick = () => pauseFocus(!focus.paused);
-focusEls.stop.onclick = stopFocus;
+function finishCountdown() {
+  native('show_task_reminder', {title: 'Focus time is up'});
+  show();
+  stopFocus('Focus time is up.');
+}
+
+// The banner button is the same control as the focused task's row button.
+focusEls.pause.onclick = () => { const task = focusedTask(); if (task) useControl(task); };
+focusEls.stop.onclick = () => stopFocus();
 
 // The switch-away alert: the popup shakes (when it is open) while the tray icon blinks and the full-screen
 // reminder names the window to go back to. Reduce Motion: static highlight, no shake.
@@ -1310,40 +1485,21 @@ async function pollWindows() {
   }
 }
 
-function tickFocus() {
-  if (!focus) return;
-  renderFocus();
-  if (desktop && panelOpen && Date.now() - windowsPolledAt > 4000) void pollWindows();
-  if (!desktop || focusClockPending) return;
-  focusClockPending = true;
-  native('awake_millis').then(ms => {
-    if (!focus || !Number.isFinite(ms)) return;
-    const previous = focusSample;
-    focusSample = ms;
-    if (previous === undefined) return;
-    focus = focusTick(focus, creditDelta(previous, ms, true));
-    persistFocus();
-    if (focusFinished(focus)) {
-      native('show_task_reminder', {title: 'Focus time is up'});
-      show();
-      stopFocus();
-      get('announcement').textContent = 'Focus time is up.';
-    }
-  }).finally(() => { focusClockPending = false; });
-}
-
 window.addEventListener('focus-state', event => {
   if (!focus || focus.paused) return;
   const state = event.detail; // 'primary' | 'allowed' | 'away' | 'lost'
+  if (focus.state === state) return;
+  settle(); // the time up to the switch belongs to the old state
   focus = focusState(focus, state);
   const look = presentFor(state, reduceMotion());
   trayAttention(look.tray);
   if (look.shake) shakePanel();
+  persist();
   persistFocus(true);
   renderFocus();
   if (state === 'away') {
     native('show_task_reminder', {title: 'Back to ' + focus.primary.app});
-    if (panelOpen && !get('widget').classList.contains('closed')) pulseTask(tasks.find(task => task.id === focus.taskId) ?? {id: ''});
+    if (panelOpen && !get('widget').classList.contains('closed')) pulseTask(focusedTask() ?? {id: ''});
     get('announcement').textContent = 'You left your focus windows.';
   } else if (state === 'lost') {
     native('show_task_reminder', {title: focus.primary.app + ' window closed'});
@@ -1424,34 +1580,72 @@ get('focus-toggle').onchange = event => {
   sizeDesktop();
 };
 
-// A task row's play control: an inline picker right under that row.
+// A task row's play control opens this block right under the row. With no focus running it is the window
+// picker (Start focus, or "Timer only" to time the task without watching a window). While another task holds
+// the focus it is one question: switch the focus here?
 const pickerEls = (() => {
   const block = el('li', 'task-focus-block row-picker');
   const options = makeFocusOptions();
   const start = el('button', 'primary', 'Start focus');
   start.type = 'button';
+  const plain = el('button', null, 'Timer only');
+  plain.type = 'button';
+  plain.title = 'Time this task without watching a window';
   const cancel = el('button', null, 'Cancel');
   cancel.type = 'button';
   const status = el('p', 'focus-hint');
-  block.append(options.root, status, el('div', 'row-picker-actions'));
-  block.lastElementChild.append(cancel, start);
+  const question = el('p', 'switch-question');
+  block.append(question, options.root, status, el('div', 'row-picker-actions'));
+  block.lastElementChild.append(cancel, plain, start);
   start.onclick = () => {
     const task = tasks.find(item => item.id === pickerTaskId);
+    if (!task) return;
+    if (pickerSwitch) {
+      if (!focus) return;
+      // Same windows, a fresh count-up session on the new task; the old session is logged.
+      startFocus(task, {primary: focus.primary, allowed: focus.allowed, mode: 'up', minutes: 0});
+      return;
+    }
     const chosen = options.read();
-    if (!task || !chosen) { status.textContent = 'Pick a window first.'; return; }
+    if (!chosen) { status.textContent = 'Pick a window first, or use Timer only.'; return; }
     startFocus(task, chosen);
   };
+  plain.onclick = () => {
+    const task = tasks.find(item => item.id === pickerTaskId);
+    pickerTaskId = null;
+    if (task && !startTask(task)) update();
+  };
   cancel.onclick = () => { pickerTaskId = null; update(); };
-  return {block, options, status};
+  return {block, options, status, question, start, plain};
 })();
 
-async function togglePicker(task) {
-  if (focus || modalOpen()) return; // one focus at a time
-  if (pickerTaskId === task.id) { pickerTaskId = null; update(); return; }
+function showPicker(task, asSwitch) {
   pickerTaskId = task.id;
+  pickerSwitch = asSwitch;
   pickerEls.status.textContent = '';
+  pickerEls.options.root.hidden = asSwitch;
+  pickerEls.plain.hidden = asSwitch;
+  pickerEls.question.hidden = !asSwitch;
+  pickerEls.question.textContent = asSwitch ? 'Focus is on “' + focus.taskName + '”. Switch it to this task? The windows stay the same.' : '';
+  pickerEls.start.textContent = asSwitch ? 'Switch focus' : 'Start focus';
   update();
+  pickerEls.block.scrollIntoView({block: 'nearest'});
+}
+
+async function togglePicker(task) {
+  if (modalOpen()) return;
+  if (pickerTaskId === task.id) { pickerTaskId = null; update(); return; }
+  if (focus) { openSwitch(task); return; }
+  showPicker(task, false);
   await pickerEls.options.load();
+}
+
+// Play on another row while a focus session runs: a visible, one-step question under that row.
+function openSwitch(task) {
+  if (!focus || modalOpen() || task.done || task.id === focus.taskId) return;
+  if (pickerTaskId === task.id && pickerSwitch) { pickerTaskId = null; update(); return; }
+  showPicker(task, true);
+  get('announcement').textContent = 'Switch focus to ' + task.name + '?';
 }
 
 // First run: say what each permission is for, once, before it is asked for.
@@ -1472,8 +1666,8 @@ async function initialize() {
   await loadTasks();
   await loadFocus();
   render();
-  tick();
-  setInterval(tick, 1000);
+  if (desktop) window.addEventListener('desktop-tick', event => tick(event.detail));
+  else { tick(); setInterval(tick, 1000); }
   const initialPin = setPinned(pinned);
   if (desktop) {
     syncBrowserPreference();
@@ -1482,9 +1676,9 @@ async function initialize() {
         if (!registered) get('shortcut-status').textContent = 'Some shortcuts are only available while Niyyah Capture is focused.';
       });
     }
-    window.addEventListener('desktop-show', () => { show(true); showWelcome(); });
+    window.addEventListener('desktop-show', () => { show(true); showWelcome(); sizeDesktop(); });
     window.addEventListener('desktop-hidden', () => { panelOpen = false; collapse(); });
-    const observer = new ResizeObserver(sizeDesktop);
+    const observer = new ResizeObserver(() => { sizeDesktop(); });
     observer.observe(get('widget'));
     observer.observe(voice);
     observer.observe(settings);

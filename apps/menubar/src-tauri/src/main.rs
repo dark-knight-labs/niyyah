@@ -163,7 +163,6 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let clock = AwakeClock::default();
-    clock.start();
     let builder = tauri::Builder::default();
     #[cfg(feature = "e2e")]
     let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("e2e").js_init_script(e2e::INIT_SCRIPT).build());
@@ -213,7 +212,11 @@ fn main() {
             }
             if let Some(window) = app.get_webview_window(PANEL) {
                 window_focus::start(window.clone(), app.state::<window_focus::WatchState>().inner().clone());
-                focus_switch::start(window);
+                focus_switch::start(window.clone());
+                // The panel's one-second tick carries the awake clock: one source of time for every surface.
+                app.state::<AwakeClock>().start(move |millis| {
+                    let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('desktop-tick', {{ detail: {millis} }}))"));
+                });
             }
 
             // Tray icon: click opens the popover; the menu has Quit.
@@ -271,7 +274,6 @@ fn main() {
             get_settings,
             save_settings,
             hide_popover,
-            widget::awake_millis,
             widget::load_tasks,
             widget::save_tasks,
             widget::open_task_link,

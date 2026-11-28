@@ -16,17 +16,11 @@ use tauri::Rect;
 use tauri::{AppHandle, Manager, LogicalSize, PhysicalPosition, State, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use crate::awake_clock::AwakeClock;
 
 /// Reserved for the quick-capture popover (Option+Command+N).
 pub fn capture_shortcut() -> Shortcut {
     use tauri_plugin_global_shortcut::{Code, Modifiers};
     Shortcut::new(Some(Modifiers::ALT | Modifiers::SUPER), Code::KeyN)
-}
-
-#[tauri::command]
-pub fn awake_millis(clock: State<'_, AwakeClock>) -> u64 {
-    clock.millis()
 }
 
 #[tauri::command]
@@ -140,19 +134,24 @@ pub fn open_panel(app: &AppHandle, rect: Option<&Rect>, settings: bool) {
     }
 }
 
+/// Size the panel to its content. Returns the tallest the window may be on this screen (logical px): the
+/// page uses it as the cap for its own scrolling areas, so it never has to guess from the current window.
 #[tauri::command]
-pub fn resize_widget(window: WebviewWindow, width: u32, height: u32) -> Result<(), String> {
+pub fn resize_widget(window: WebviewWindow, width: u32, height: u32) -> Result<u32, String> {
     let position = window.outer_position().ok();
     let monitor = window.current_monitor().ok().flatten();
     let width = width.clamp(336, 420);
     // Never taller than the screen's usable height (work area: menu bar and Dock already out), minus a margin.
-    let height = match &monitor {
-        Some(m) => niyyah_capture_core::layout::fit_height(height, m.work_area().size.height, m.scale_factor()),
-        None => height.clamp(76, 540),
+    let (height, cap) = match &monitor {
+        Some(m) => (
+            niyyah_capture_core::layout::fit_height(height, m.work_area().size.height, m.scale_factor()),
+            niyyah_capture_core::layout::fit_height(u32::MAX, m.work_area().size.height, m.scale_factor()),
+        ),
+        None => (height.clamp(76, 540), 540),
     };
     if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
         if size == LogicalSize::new(width, height).to_physical::<u32>(scale) {
-            return Ok(());
+            return Ok(cap);
         }
     }
     window.set_size(LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
@@ -164,7 +163,7 @@ pub fn resize_widget(window: WebviewWindow, width: u32, height: u32) -> Result<(
         let y = position.y.min(bottom - new_height).max(area.position.y);
         let _ = window.set_position(PhysicalPosition::new(position.x, y));
     }
-    Ok(())
+    Ok(cap)
 }
 
 #[tauri::command]

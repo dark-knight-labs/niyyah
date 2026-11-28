@@ -143,11 +143,12 @@ h1 { font-size: clamp(38px, 5vw, 68px); line-height: 1.03; letter-spacing: -.04e
   padding: 4px;
   border: 1px solid #ffffffc9;
   border-radius: 9px;
-  background: #f8faffed;
-  backdrop-filter: blur(16px);
+  background: #f8faff;
   box-shadow: 0 4px 16px #27396d40;
 }
-#edit-task { display: block; padding: 5px 12px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font-size: 13px; }
+#task-menu button { display: block; width: 100%; padding: 5px 12px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font-size: 13px; text-align: left; }
+#task-menu button[hidden] { display: none; }
+#task-menu button:disabled { color: var(--muted); opacity: .6; cursor: default; }
 #edit-task:is(:hover, :focus-visible) { background: var(--accent); color: white; }
 .widget-top { display: flex; justify-content: space-between; align-items: center; }
 .widget-top { padding: 6px 9px 6px 14px; border-bottom: 1px solid var(--line); background: #f0f3fb; }
@@ -201,7 +202,10 @@ h1 { font-size: clamp(38px, 5vw, 68px); line-height: 1.03; letter-spacing: -.04e
 .drag-handle.reorderable:hover { color: var(--accent); }
 .drag-handle.reorderable:active { cursor: grabbing; }
 .task.dragging { opacity: .45; }
-.task.over { outline: 2px dashed var(--accent); outline-offset: 1px; }
+/* Where a dragged task lands: a line above or below the row under the pointer. */
+.task.over-before { box-shadow: 0 -3px 0 -1px var(--accent); }
+.task.over-after { box-shadow: 0 3px 0 -1px var(--accent); }
+.drag-handle.reorderable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; color: var(--accent); }
 .task-description { flex: 1; min-width: 0; }
 .task-deadline {
   display: block;
@@ -251,13 +255,13 @@ button.task-time { padding: 3px 6px; border-color: transparent; background: tran
   -webkit-mask: url(icons/play-fill.svg) center / contain no-repeat;
   mask: url(icons/play-fill.svg) center / contain no-repeat;
 }
-.task.focused:not(.paused) .task-playback {
+.task-playback[data-icon=pause] {
   background: var(--accent);
   color: white;
   border-color: transparent;
 }
-.task.focused:not(.paused) .task-playback:hover { background: var(--accent-hover); }
-.task.focused:not(.paused) .task-playback::before {
+.task-playback[data-icon=pause]:hover { background: var(--accent-hover); }
+.task-playback[data-icon=pause]::before {
   -webkit-mask-image: url(icons/pause-fill.svg);
   mask-image: url(icons/pause-fill.svg);
 }
@@ -314,7 +318,7 @@ button.task-time { padding: 3px 6px; border-color: transparent; background: tran
   backdrop-filter: var(--desktop-backdrop, blur(24px) saturate(140%));
   box-shadow: inset 0 1px 1px #ffffffc4, 0 12px 32px #27396d28;
 }
-.widget:not(.hover-expanded,:has(#expand[aria-pressed=true], .task :focus-visible, .task-editor, .task.dragging, #task-menu:not([hidden]))) :is(.widget-top, .widget-body) { display: none; }
+.widget:not(.hover-expanded,:has(#expand[aria-pressed=true], .task :focus-visible, .task-editor, .task.dragging, #task-menu:not([hidden]))) :is(.widget-top, .widget-body, .focus-banner) { display: none; }
 .widget:not(.hover-expanded,:has(#expand[aria-pressed=true], .task :focus-visible, .task-editor, .task.dragging, #task-menu:not([hidden]))) .glance { display: block; animation: reveal .22s var(--ease) both; }
 .hover-expanded :is(.widget-top, .widget-body) { animation: reveal .22s var(--ease) both; }
 @media (forced-colors: active) { #glance-next, #glance-next li + li { color: CanvasText; } }
@@ -386,15 +390,20 @@ html.desktop, .desktop body { background: transparent; overflow: hidden; }
   box-shadow: 0 4px 12px #27396d30;
 }
 .desktop .widget {
-  --desktop-glass: linear-gradient(155deg, #f7faffdc, #e9f0ffd2);
+  /* Opaque on purpose: the window is transparent (rounded corners), and CSS cannot blur the desktop behind
+     it, so any alpha here lets the crisp text of the window behind show through. */
+  --desktop-glass: linear-gradient(155deg, #f7faff, #e9f0ff);
   --desktop-backdrop: none;
   background: var(--desktop-glass);
   backdrop-filter: var(--desktop-backdrop);
   transition-property: transform, opacity, visibility, box-shadow, border-color;
 }
-.desktop .widget-top { background: #eaf0fa88; }
+.desktop .widget-top { background: #eaf0fa; }
 .desktop:has(#voice[open]) .widget { visibility: hidden; }
-.desktop #voice { background: #edf3ffb8; }
+.desktop #voice { background: #edf3ff; backdrop-filter: none; }
+.desktop #settings, .desktop #welcome { background: #f4f7ff; }
+.desktop #settings > header { background: #f4f7ff; }
+.desktop #voice .composer-actions { background: #eaf0fd; }
 .desktop #voice::backdrop { background: transparent; backdrop-filter: none; }
 html:not(.desktop) .desktop-capture { display: none; }
 
@@ -552,7 +561,8 @@ html:not(.desktop) .desktop-capture { display: none; }
 .focus-chip { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: #ffffff80; font-size: 12px; }
 .task-focus-block[hidden] { display: none; }
 .focus-chip #focus-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.focus-chip strong { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.focus-chip #focus-label { flex: 1; }
+.focus-chip strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .focus-chip .icon { width: 22px; height: 22px; }
 .focus-chip[data-state=primary] { border-color: var(--accent); }
 .focus-chip[data-state=allowed] { border-color: #8aa2e6; background: #eef2ff; }
@@ -572,14 +582,22 @@ html:not(.desktop) .desktop-capture { display: none; }
 .fw[data-kind=other] .fw-main { border-color: transparent; background: transparent; color: var(--muted); font-weight: 500; }
 .fw[data-kind=other] .fw-name { opacity: .8; }
 .fw-allow[aria-pressed=true] { color: var(--accent); }
-.task-focus { display: block; margin-top: 2px; color: var(--accent); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.task-focus[data-state=allowed] { color: #5b72c3; }
-.task-focus[data-state=away], .task-focus[data-state=lost] { color: #92400e; }
-.task-focus[data-state=paused] { color: var(--muted); }
 
-/* Focus lives inside the task list: the block under the focused row, and the inline picker under a row. */
+/* The focus banner: its own strip between the title bar and the task list. */
+.focus-banner { flex: none; padding: 8px 12px 0; }
+.focus-banner[hidden] { display: none; }
+.focus-banner .focus-chip { margin: 0; }
+.focus-away { flex: none; padding: 1px 6px; border-radius: 5px; background: #fde4b9; color: #92400e; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-away[hidden] { display: none; }
+.focus-windows-toggle { flex: none; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.focus-windows-toggle[aria-expanded=true] { color: var(--accent); border-color: var(--accent); }
+.focus-windows[hidden] { display: none; }
+.switch-question { margin: 0; font-size: 12px; font-weight: 600; }
+.switch-question[hidden] { display: none; }
+/* The inline picker sits in the task list, right under the row it belongs to. */
 .task-focus-block { list-style: none; padding: 0 0 2px 36px; }
 .row-picker { margin: 2px 0 6px; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff80; }
+.row-picker .focus-options[hidden] { display: none; }
 .row-picker .focus-options { display: grid; gap: 6px; }
 .focus-options label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
 .focus-options select, .focus-options input[type=number] { font: inherit; max-width: 210px; }
@@ -594,12 +612,13 @@ html:not(.desktop) .desktop-capture { display: none; }
 #composer-focus-options { display: grid; gap: 6px; margin: 0 0 8px; }
 
 /* ---- Nothing is taller than the screen: dialogs scroll inside, header and footer stay put. ---------------
-   --avail is the usable window height in unzoomed px (set by panel.js from the real window); the 24px keeps
-   a margin. Dialogs scroll as a whole, with the title bar (settings) and the Save row (composer) sticky. */
+   --avail is the tallest window the screen allows, in unzoomed px (the shell returns it from resize_widget;
+   never the current window height, which would make the content cap itself to a short window); the 24px
+   keeps a margin. Dialogs scroll as a whole, with the title bar (settings) and the Save row (composer) sticky. */
 .desktop .widget { max-height: calc(var(--avail, 100vh) - 24px); min-height: 0; }
 .widget-body { min-height: 0; overscroll-behavior: contain; }
 :is(#voice, #settings, #welcome) { max-height: calc(var(--avail, 100vh) - 24px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-#settings > header { position: sticky; top: -14px; z-index: 3; margin: -14px -18px 8px; padding: 14px 18px 4px; background: #f4f7fff5; }
+#settings > header { position: sticky; top: -14px; z-index: 3; margin: -14px -18px 8px; padding: 14px 18px 4px; background: #f4f7ff; }
 #voice .composer-actions { position: sticky; bottom: -12px; z-index: 3; margin: 0 -12px -12px; padding: 8px 12px 12px; border-top: 1px solid var(--line); border-radius: 0 0 15px 15px; background: #eaf0fdf2; }
 html.quick #voice { max-height: calc(100vh - 24px); }
 .pk-row { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; align-items: center; margin: 0 0 8px; font-size: 12px; }

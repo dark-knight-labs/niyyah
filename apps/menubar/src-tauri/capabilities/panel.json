@@ -11,7 +11,6 @@
     "allow-submit-capture",
     "allow-get-settings",
     "allow-save-settings",
-    "allow-awake-millis",
     "allow-load-tasks",
     "allow-save-tasks",
     "allow-open-task-link",

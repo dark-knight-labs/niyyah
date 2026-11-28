@@ -16,7 +16,10 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 pub struct AwakeClock(Arc<AtomicU64>);
 
 impl AwakeClock {
-    pub fn start(&self) {
+    /// Start sampling. `on_sample` is called once a second with the new total, right after it is updated:
+    /// the panel's one-second tick. (The page cannot be trusted to tick itself: a hidden WKWebView throttles
+    /// its timers, and the menu-bar clock stuttered.)
+    pub fn start(&self, on_sample: impl Fn(u64) + Send + 'static) {
         let total = Arc::clone(&self.0);
         thread::spawn(move || {
             let mut previous = (Instant::now(), SystemTime::now(), display_awake());
@@ -27,8 +30,9 @@ impl AwakeClock {
                 let elapsed = current.0 - previous.0;
                 let wall = current.1.duration_since(previous.1).unwrap_or(elapsed);
                 let credited = wake.record(elapsed, wall, previous.2 && current.2);
-                total.fetch_add(credited.as_millis() as u64, Ordering::Relaxed);
+                let now = total.fetch_add(credited.as_millis() as u64, Ordering::Relaxed) + credited.as_millis() as u64;
                 previous = current;
+                on_sample(now);
             }
         });
     }
@@ -39,6 +43,7 @@ impl AwakeClock {
         self.0.fetch_add(millis, Ordering::Relaxed);
     }
 
+    #[cfg(feature = "e2e")]
     pub fn millis(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }

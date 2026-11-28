@@ -50,15 +50,33 @@
     return remaining >= 0 && remaining <= DEADLINE_SOON_MS;
   }
 
-  // Move `fromId` to where `toId` is. The running task and unknown ids never move.
-  function moveTask(tasks, fromId, toId) {
+  // Move the open task `fromId` next to the open task `toId`: before it, or after it when `after` is true.
+  // Any open task can move, the running one too. Done tasks and unknown ids never move, and are never a
+  // target. Returns the same array when nothing changes.
+  function moveTask(tasks, fromId, toId, after) {
     const from = tasks.findIndex(task => task.id === fromId);
     const to = tasks.findIndex(task => task.id === toId);
-    if (from < 0 || to < 0 || tasks[from].startedAt != null || tasks[to].startedAt != null) return tasks;
+    if (from < 0 || to < 0 || from === to || tasks[from].done || tasks[to].done) return tasks;
     const next = tasks.slice();
     const [item] = next.splice(from, 1);
-    next.splice(to, 0, item);
-    return next;
+    next.splice(next.findIndex(task => task.id === toId) + (after ? 1 : 0), 0, item);
+    return next.every((task, index) => task === tasks[index]) ? tasks : next;
+  }
+
+  // Move an open task one place up (-1) or down (+1) among the open tasks. Same array at the edge.
+  function moveBy(tasks, id, delta) {
+    const open = tasks.filter(task => !task.done);
+    const at = open.findIndex(task => task.id === id);
+    const target = open[at + (delta < 0 ? -1 : 1)];
+    if (at < 0 || !target) return tasks;
+    return moveTask(tasks, id, target.id, delta > 0);
+  }
+
+  // The rows the popup lists: every open task in the owner's order, then done tasks up to `limit` rows in all.
+  function visibleTasks(tasks, limit) {
+    const open = tasks.filter(task => !task.done);
+    const done = tasks.filter(task => task.done);
+    return open.concat(done.slice(0, Math.max(0, (limit ?? 5) - open.length)));
   }
 
   // Which task the previous/next shortcut selects. `order` is the open tasks in cycle order.
@@ -90,7 +108,7 @@
 
   // ---- Focus session: ONE task, ONE primary window, optional allowed (secondary) windows. -------------
   // session = {taskId, clientId, taskName, primary: {app, bundleId, title}, allowed: [{...}], mode: 'up'|'down',
-  //            durationMs, elapsedMs, awayMs, awayCount, paused,
+  //            durationMs, elapsedMs (earned), awayMs, awayCount, paused,
   //            state: 'primary'|'allowed'|'away'|'lost', startedAt}
   // Window names (app, title) live in the session and its local files only. They never go into a capture.
 
@@ -111,15 +129,68 @@
 
   const isNudge = state => state === 'away' || state === 'lost';
 
-  // Add `delta` awake ms. The timer runs on the primary and on allowed windows; away time is counted too,
-  // so the session is honest about how much of it was spent off the set. Paused sessions do not move.
+  // Add `delta` awake ms to a session. `elapsedMs` is EARNED time: on the primary or an allowed window, not
+  // paused. Time on any other window goes to `awayMs` instead. A paused session does not move.
   function focusTick(session, delta) {
     if (!(delta > 0) || session.paused) return session;
-    return {
-      ...session,
-      elapsedMs: session.elapsedMs + delta,
-      awayMs: session.awayMs + (isNudge(session.state) ? delta : 0),
-    };
+    return isNudge(session.state)
+      ? {...session, awayMs: session.awayMs + delta}
+      : {...session, elapsedMs: session.elapsedMs + delta};
+  }
+
+  // THE clock. One delta of awake time is applied once, to the running task and to its session together, so
+  // the two can never drift apart: the task earns exactly what the session earns. `session` is the focus
+  // session of that task, or null for a task that is timed without a focus.
+  function creditTick(trackedMs, session, delta) {
+    const tracked = Number.isFinite(trackedMs) ? trackedMs : 0;
+    if (!(delta > 0)) return {trackedMs: tracked, session};
+    if (!session) return {trackedMs: tracked + delta, session};
+    const next = focusTick(session, delta);
+    return {trackedMs: tracked + (next.elapsedMs - session.elapsedMs), session: next};
+  }
+
+  // What every surface shows for a task (row, banner, glance, menu bar): the earned time, or in countdown
+  // mode the time left, which is always labelled "left". There is no other timer.
+  function clockShown(trackedMs, session) {
+    if (session && session.mode === 'down') return {ms: Math.max(0, session.durationMs - session.elapsedMs), left: true};
+    return {ms: Number.isFinite(trackedMs) ? Math.max(0, trackedMs) : 0, left: false};
+  }
+
+  function clockLabel(trackedMs, session) {
+    const shown = clockShown(trackedMs, session);
+    return formatStamp(shown.ms) + (shown.left ? ' left' : '');
+  }
+
+  // The one play/pause control of a task row (the banner button mirrors it for the focused task).
+  //   pause  : the task is running (with or without a focus)
+  //   resume : this task's focus is paused
+  //   switch : another task holds the focus; this row offers to move it here
+  //   start  : nothing is focused; this row opens the focus picker
+  function controlFor(task, session) {
+    if (session && session.taskId === task.id) {
+      return session.paused ? {action: 'resume', icon: 'play', label: 'Resume focus'} : {action: 'pause', icon: 'pause', label: 'Pause focus'};
+    }
+    if (task.startedAt != null) return {action: 'pause', icon: 'pause', label: 'Pause timer'};
+    if (session) return {action: 'switch', icon: 'play', label: 'Switch focus to this task'};
+    return {action: 'start', icon: 'play', label: 'Focus on this task'};
+  }
+
+  // Make loaded state consistent (an older build could save a session whose task was not running, or two
+  // running tasks). Rules: at most one running task; a session belongs to an open task; a session that is not
+  // paused has its task running; a paused session has nothing running. Returns {tasks, session, dropped}.
+  function normalize(tasks, session) {
+    let live = session && session.primary ? session : null;
+    const owner = live ? tasks.find(task => task.id === live.taskId && !task.done) : null;
+    const dropped = live && !owner ? live : null;
+    if (!owner) live = null;
+    let running = live ? (live.paused ? null : owner) : tasks.find(task => task.startedAt != null && !task.done);
+    const next = tasks.map(task => {
+      if (task === running) return task.startedAt != null ? task : {...task, startedAt: Date.now()};
+      if (task.startedAt == null) return task;
+      const {startedAt, ...rest} = task;
+      return rest;
+    });
+    return {tasks: next, session: live, dropped};
   }
 
   function focusState(session, state) {
@@ -149,10 +220,6 @@
     if (sameWindow(session.primary, target)) return session;
     const has = session.allowed.some(w => sameWindow(w, target));
     return { ...session, allowed: has ? session.allowed.filter(w => !sameWindow(w, target)) : [...session.allowed, plainWindow(target)] };
-  }
-
-  function focusShown(session) {
-    return session.mode === 'down' ? Math.max(0, session.durationMs - session.elapsedMs) : session.elapsedMs;
   }
 
   function focusFinished(session) {
@@ -199,7 +266,8 @@
     return { tray: 'off', shake: false };
   }
 
-  // One line of the local session log. `app` and `window` are for the local display only.
+  // One line of the local session log. `duration_ms` is the earned time of the session, `away_ms` the time
+  // spent off its windows. `app` and `window` are for the local display only.
   function focusRecord(session, endedAt) {
     return {
       task_id: session.taskId, client_id: session.clientId, task: session.taskName,
@@ -216,14 +284,16 @@
     return rest;
   }
 
-  // Menu-bar text: only the timer, while a focus session runs. Never a window title or task text.
-  function trayTitle(session) {
-    return session ? formatStamp(focusShown(session)) : '';
+  // Menu-bar text: only the clock of the task being timed (digits and colons). Never a window title or task
+  // text. `task` is the focused or running task, or null.
+  function trayTitle(task, session) {
+    return task ? formatStamp(clockShown(task.trackedMs, session).ms) : '';
   }
 
   return {
     pickStream, newSession, focusTick, focusState, focusPause, taskEarns, setPrimary, toggleAllowed, windowRows,
-    presentFor, readFocusOptions, syncable, sameWindow, windowKey, focusShown, focusFinished, focusRecord, trayTitle,
+    presentFor, readFocusOptions, syncable, sameWindow, windowKey, focusFinished, focusRecord, trayTitle,
+    creditTick, clockShown, clockLabel, controlFor, normalize, moveBy, visibleTasks,
     DEADLINE_SOON_MS, BROWSERS, webLink, formatStamp, creditDelta, addTracked, isDueSoon, moveTask,
     cycleTarget, namesFrom, captureFor,
   };
