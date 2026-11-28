@@ -26,11 +26,15 @@
   }
 
   // Move the active position inside `visible` (a list of option indices) by delta, clamped (no wrap).
-  function stepActive(visible, active, delta) {
+  // `isDisabled(index)`: options the keys step over (they cannot be picked). At the edge the highlight stays.
+  function stepActive(visible, active, delta, isDisabled) {
     if (!visible.length) return -1;
     const at = visible.indexOf(active);
-    if (at < 0) return visible[delta < 0 ? visible.length - 1 : 0];
-    return visible[Math.min(visible.length - 1, Math.max(0, at + delta))];
+    const direction = delta < 0 ? -1 : 1;
+    let next = at < 0 ? (delta < 0 ? visible.length - 1 : 0) : at + direction;
+    while (next >= 0 && next < visible.length && isDisabled && isDisabled(visible[next])) next += direction;
+    if (next < 0 || next >= visible.length) return at < 0 ? -1 : active;
+    return visible[next];
   }
 
   // Type to jump: the next visible option whose label starts with `typed`. Repeating one letter cycles.
@@ -217,7 +221,7 @@
     }
 
     function move(delta) {
-      state.active = stepActive(visible(), state.active, delta);
+      state.active = stepActive(visible(), state.active, delta, index => state.disabled.has(state.options[index].value));
       drawList();
       reveal();
     }

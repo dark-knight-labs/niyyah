@@ -119,6 +119,25 @@ def tasks_stream_products(c):
     a.wait("get('niyyah-status').textContent.includes('Filed in Niyyah')", 4)
 
 
+@test("tasks.new_task_saves_after_looking_at_a_task_with_a_deadline", "nsevent")
+def tasks_save_after_deadline_edit(c):
+    """Open Edit on a task that has a deadline, close it, then New Task: Save must work. (WebKit called the
+    emptied date field invalid and the form refused to submit, silently.)"""
+    a = launch(c, [task(TA, deadlineAt=1935833400000)])
+    box = a.center(row(TA, ".task-text"))
+    a.mouse("rdown", box["x"], box["y"]); a.mouse("rup", box["x"], box["y"])
+    a.wait("!taskMenu.hidden", 3)
+    a.click("#edit-task")
+    a.wait("voice.open && get('deadline').value!==''", 4)
+    a.key(53)
+    a.wait("!voice.open", 3, message="Escape closes the composer")
+    ident = new_task_ui(a, "Brand new")
+    t = a.js("tasks.find(t=>t.id===%s)" % J(ident))
+    c.note(task=t)
+    check(t["deadlineAt"] is None and a.js("tasks.length") == 2, "the new task is saved, without a deadline", task=t)
+    check(a.js("tasks.find(t=>t.id===%s).deadlineAt" % J(TA)) == 1935833400000, "the other task keeps its deadline")
+
+
 # ---- timer ----------------------------------------------------------------------------------------------
 
 def timer_only(a, ident):

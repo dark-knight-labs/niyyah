@@ -31,6 +31,17 @@ test('stepActive: clamps at the ends, starts at an end when nothing is active', 
   assert.equal(D.stepActive(visible, 3, 1), 2, 'an active option that is filtered out restarts at the first');
 });
 
+test('stepActive: the keys step over disabled options and stay put when nothing else can be picked', () => {
+  const visible = [0, 1, 2, 3];
+  const off = new Set([1, 3]);
+  const isDisabled = index => off.has(index);
+  assert.equal(D.stepActive(visible, 0, 1, isDisabled), 2, 'down skips the disabled option');
+  assert.equal(D.stepActive(visible, 2, -1, isDisabled), 0, 'up skips it too');
+  assert.equal(D.stepActive(visible, 2, 1, isDisabled), 2, 'only a disabled option below: stay');
+  assert.equal(D.stepActive(visible, -1, -1, isDisabled), 2, 'from nothing, the last option that can be picked');
+  assert.equal(D.stepActive([1, 3], -1, 1, isDisabled), -1, 'nothing can be picked');
+});
+
 test('typeahead: next label starting with what you typed; the same letter cycles', () => {
   const all = opts.map((_, i) => i);
   assert.equal(opts[D.typeahead(opts, all, 'k', -1)].label, 'Kahf');

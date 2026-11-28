@@ -1130,6 +1130,13 @@ get('voice-form').onsubmit = event => {
     taskLink.reportValidity();
     return;
   }
+  // The form is `novalidate`, and its fields are checked here. WebKit reports a date field that was emptied
+  // from script (every time this dialog opens after a task with a deadline) as invalid, and the browser's own
+  // validation then refused every Save without a word. A half-typed date is still refused, visibly.
+  if (deadline.validity.badInput) {
+    deadline.reportValidity();
+    return;
+  }
   const deadlineAt = deadline.value ? new Date(deadline.value).getTime() : null;
   if (editingTask) {
     editingTask.name = names[0];
@@ -1217,9 +1224,11 @@ if (desktop) {
   });
 }
 
+// A plain timer reminds you of its task on every window switch. A focus session does not: it knows which
+// windows are fine, and its own reminder ("Back to ...") must not be replaced by this one.
 window.addEventListener('desktop-window-switch', () => {
   const task = currentTask();
-  if (preferences.focusSwitch && task) {
+  if (preferences.focusSwitch && task && !focus) {
     native('show_task_reminder', {title: task.name});
   }
 });
