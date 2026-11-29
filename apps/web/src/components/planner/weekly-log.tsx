@@ -4,13 +4,14 @@ import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useS
 import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
 import { Notice } from "@/components/planner/page-title";
 import { Pick } from "@/components/planner/pick";
+import { PickMany } from "@/components/planner/pick-many";
 import { Checkbox } from "@/components/routine/checkbox";
 import { StreamMeta, colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import { ItemPatch, WeeklyLogData, WeeklyLogEntry } from "@/lib/vault-types";
 import {
-  Draft, applyAdd, applyPatch, applyRemove, createBody, dayAllowed, doneText, draftOf, draftProblem, editBody, emptyDraft, groupByDay,
-  isEmptyPatch, tickBody, trackedText,
+  Draft, ProductOption, applyAdd, applyPatch, applyRemove, applyTags, bulkProblem, createBody, dayAllowed, doneText, draftOf, draftProblem, editBody,
+  emptyDraft, groupByDay, isEmptyPatch, pickStream, productsOf, remainingText, runBulk, splitLines, tagHints, tickBody, trackedText, MAX_BULK_LINES,
 } from "@/lib/weekly-log";
 import { fmtDay } from "@/lib/week";
 
@@ -31,6 +32,9 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
   const [adding, setAdding] = useState<string | null>(null); // the day whose add form is open
   const [editing, setEditing] = useState<number | null>(null);
   const [confirming, setConfirming] = useState<number | null>(null);
+  const [productList, setProductList] = useState<ProductOption[]>([]);
+  const [bulk, setBulk] = useState(false); // the add form of `adding` is the several-lines one
+  const [bulkSeed, setBulkSeed] = useState("");
   const tempId = useRef(0);
 
   const load = useCallback(async (w?: string) => {
@@ -43,6 +47,9 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
   }, []);
 
   useEffect(() => { void load(week); }, [load, week, reloadKey]);
+  useEffect(() => { vaultApi.products().then((r) => setProductList(r.products)).catch(() => setProductList([])); }, [reloadKey]);
+  const live = useMemo(() => new Set(streams.filter((s) => s.status !== "archived").map((s) => s.id)), [streams]);
+  const names = useMemo(() => Object.fromEntries(streams.map((s) => [s.id, s.label])), [streams]);
 
   const options = useMemo(() => {
     const live = streams.filter((s) => s.status !== "archived").map((s) => ({ value: s.id, label: s.label }));
@@ -69,20 +76,42 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
     }
   }
 
-  async function add(day: string, d: Draft) {
-    const entry: WeeklyLogEntry = { id: --tempId.current, text: d.text.trim(), stream: d.stream || null, done: false, on: "captured", link: d.link.trim() || null,
+  async function add(day: string, raw: Draft) {
+    const d = applyTags(raw, productList, live);
+    const entry: WeeklyLogEntry = { id: --tempId.current, text: d.text.trim(), stream: d.stream || null, products: d.products, done: false, on: "captured", link: d.link.trim() || null,
       tracked_seconds: d.minutes ? Number(d.minutes) * 60 : 0, deadline_at: createBody(d).deadline_at ?? null };
     const ok = await mutate((l) => applyAdd(l, day, entry), () => vaultApi.addItem(createBody(d)));
     if (ok) setAdding(null);
     return ok;
   }
 
-  async function save(entry: WeeklyLogEntry, from: Draft, to: Draft) {
-    const patch = editBody(entry, from, to);
+  async function save(entry: WeeklyLogEntry, from: Draft, raw: Draft) {
+    const patch = editBody(entry, from, applyTags(raw, productList, live));
     if (isEmptyPatch(patch)) { setEditing(null); return true; }
-    const ok = await mutate((l) => applyPatch(l, entry.id, patch), () => vaultApi.patchItem(entry.id, patch));
+    const ok = await mutate((l) => applyPatch(l, entry.id, patch), () => vaultApi.patchItem(entry.id, { ...patch, in_log: true }));
     if (ok) setEditing(null);
     return ok;
+  }
+
+  /** Several lines at once: one create per line, each shown at once and taken back when the server refuses it. Returns the text left in the box. */
+  async function addMany(day: string, lines: string[]): Promise<string> {
+    const before = log;
+    if (!before || busy) return lines.join("\n");
+    setBusy(true);
+    setProblem(null);
+    const ids = lines.map(() => --tempId.current);
+    let shown = before;
+    lines.forEach((line, i) => { shown = applyAdd(shown, day, { id: ids[i], text: line, stream: null, products: [], done: false, on: "captured", link: null, tracked_seconds: 0 }); });
+    setLog(shown);
+    let n = 0;
+    const result = await runBulk(lines, (line) => vaultApi.addItem({ day, text: line, in_log: true }), (_line, error) => {
+      const id = ids[n++];
+      if (error) setLog((l) => (l ? applyRemove(l, id) : l));
+    });
+    await load(week);
+    if (result.failed.length) setProblem(`${result.added.length} added, ${result.failed.length} not: ${result.failed.map((f) => `“${f.line.length > 40 ? `${f.line.slice(0, 40)}…` : f.line}” (${f.error})`).join("; ")}`);
+    setBusy(false);
+    return remainingText(result);
   }
 
   const tick = (entry: WeeklyLogEntry, day: string) => {
@@ -129,14 +158,18 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
               <div className="flex items-start justify-between gap-2 sm:block">
                 <p className="mono text-[var(--muted-foreground)]">{fmtDay(d.day, { weekday: "short", day: "numeric", month: "short" })}</p>
                 <button type="button" disabled={busy || !open} aria-label={`Add an entry on ${fmtDay(d.day, { weekday: "long", day: "numeric", month: "long" })}`}
-                  title={open ? "Add an entry" : "A task can be added from 7 days back to a year ahead"} onClick={() => { setEditing(null); setAdding(adding === d.day ? null : d.day); }}
+                  title={open ? "Add an entry" : "A task can be added from 7 days back to a year ahead"} onClick={() => { setEditing(null); setBulk(false); setBulkSeed(""); setAdding(adding === d.day ? null : d.day); }}
                   className={`${smallBtn} mt-1 h-7 px-2`}><Plus size={12} aria-hidden="true" />Add</button>
               </div>
               <div className="grid min-w-0 gap-2">
-                {adding === d.day && (
+                {adding === d.day && (bulk ? (
+                  <BulkForm key={`bulk-${d.day}`} seed={bulkSeed} busy={busy} onCancel={() => { setAdding(null); setBulk(false); }} onSingle={() => setBulk(false)}
+                    onSubmit={async (lines) => { const left = await addMany(d.day, lines); if (!left) { setAdding(null); setBulk(false); } return left; }} />
+                ) : (
                   <EntryForm key={`add-${d.day}`} initial={emptyDraft(d.day)} days={log.days.map((x) => x.day)} options={options} busy={busy} submit="Add" label="New entry"
-                    onCancel={() => setAdding(null)} onSubmit={(draft) => add(d.day, draft)} lockDay />
-                )}
+                    products={productList} live={live} names={names} onCancel={() => setAdding(null)} onSubmit={(draft) => add(d.day, draft)} lockDay
+                    onSeveral={(seed) => { setBulkSeed(seed); setBulk(true); }} />
+                ))}
                 {d.count === 0 && adding !== d.day && <p className="text-sm text-[var(--muted-foreground)]">·</p>}
                 {d.groups.map((g) => (
                   <div key={g.stream.stream ?? "unfiled"} className="min-w-0">
@@ -145,15 +178,16 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
                       {g.entries.map((e) => editing === e.id ? (
                         <li key={e.id}>
                           <EntryForm initial={draftOf(e, d.day)} days={log.days.filter((x) => x.day === d.day || dayAllowed(x.day, today) || e.done).map((x) => x.day)}
-                            options={withCurrent(options, e.stream, g.stream.name)} busy={busy} submit="Save" label={`Edit ${e.text}`}
+                            options={withCurrent(options, e.stream, g.stream.name)} products={productList} live={live} names={names} busy={busy} submit="Save" label={`Edit ${e.text}`}
                             onCancel={() => setEditing(null)} onSubmit={(draft) => save(e, draftOf(e, d.day), draft)} />
                         </li>
                       ) : (
-                        <li key={e.id} className="group flex max-w-full items-start gap-1">
+                        <li key={e.id} className="group flex max-w-full flex-wrap items-start gap-1">
                           <Checkbox checked={e.done} disabled={busy} label={`${e.done ? "Reopen" : "Finish"} ${e.text}`} onChange={() => void tick(e, d.day)} />
                           <span className="sr-only">{e.done ? "Finished: " : "Open: "}</span>
                           <div className={`min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-sm ${e.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
                             {e.text}
+                            {(e.products ?? []).map((p) => <span key={p} className="mono ml-2 border border-[var(--rule)] px-1 text-[var(--muted-foreground)]" title="Product">#{p}</span>)}
                             {e.tracked_seconds > 0 && <span className="mono ml-2 text-[var(--muted-foreground)]">{trackedText(e.tracked_seconds)}</span>}
                           </div>
                           {e.link && <a href={e.link} target="_blank" rel="noopener noreferrer" aria-label={`Open the link of ${e.text}`} className={`${smallBtn} w-8 justify-center px-0`}><ExternalLink size={13} aria-hidden="true" /></a>}
@@ -168,6 +202,7 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
                               <button type="button" disabled={busy} aria-label={`Delete ${e.text}`} onClick={() => setConfirming(e.id)} className={`${smallBtn} w-8 justify-center px-0`}><Trash2 size={13} aria-hidden="true" /></button>
                             </>
                           )}
+                          {!e.done && tagHints(e.text, e.stream ?? "", productList, names).length > 0 && <span className="mono basis-full pl-7 text-xs text-[var(--muted-foreground)]">{tagHints(e.text, e.stream ?? "", productList, names).join(" ")}</span>}
                         </li>
                       ))}
                     </ul>
@@ -188,15 +223,19 @@ function withCurrent(options: { value: string; label: string }[], stream: string
 }
 
 /** One form for a new entry and for editing one: text, stream, optional link, deadline and minutes, and the day it sits on. Enter saves, Escape cancels. */
-function EntryForm({ initial, days, options, busy, submit, label, onCancel, onSubmit, lockDay = false }: {
-  initial: Draft; days: string[]; options: { value: string; label: string }[]; busy: boolean; submit: string; label: string;
-  onCancel: () => void; onSubmit: (draft: Draft) => Promise<boolean>; lockDay?: boolean;
+function EntryForm({ initial, days, options, products, live, names, busy, submit, label, onCancel, onSubmit, onSeveral, lockDay = false }: {
+  initial: Draft; days: string[]; options: { value: string; label: string }[]; products: ProductOption[]; live: Set<string>; names: Record<string, string>;
+  busy: boolean; submit: string; label: string; onCancel: () => void; onSubmit: (draft: Draft) => Promise<boolean>; onSeveral?: (seed: string) => void; lockDay?: boolean;
 }) {
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => { first.current?.focus(); }, []);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const shown = applyTags(draft, products, live); // what the tags in the text will do
+  const hints = tagHints(shown.text, shown.stream, products, names);
+  const stream = shown.stream;
+  const choices = productsOf(stream, products).map((p) => ({ value: p.slug, label: p.name }));
 
   async function go(event: FormEvent) {
     event.preventDefault();
@@ -209,9 +248,19 @@ function EntryForm({ initial, days, options, busy, submit, label, onCancel, onSu
   return (
     <form onSubmit={(e) => void go(e)} onKeyDown={escape} aria-label={label} className="grid min-w-0 gap-2 border border-[var(--rule)] bg-[var(--background)] p-2">
       <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <input ref={first} aria-label="Text" value={draft.text} maxLength={300} onChange={(e) => set({ text: e.target.value })} placeholder="What is it" className={`${field} w-full`} />
-        <Pick value={draft.stream} options={options} onChange={(v) => set({ stream: v })} label="Stream" />
+        <input ref={first} aria-label="Text" value={draft.text} maxLength={300} onChange={(e) => set({ text: e.target.value })} placeholder="What is it, #product tags work" className={`${field} w-full`}
+          onPaste={(e) => { const t = e.clipboardData.getData("text"); if (onSeveral && /\r?\n/.test(t.trim())) { e.preventDefault(); onSeveral(t); } }} />
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <Pick value={stream} options={options} onChange={(v) => setDraft((d) => pickStream(applyTags(d, products, live), v, products))} label="Stream" />
+          <PickMany values={shown.products} options={choices} disabled={!stream} onChange={(v) => setDraft({ ...shown, products: v })} label="Products" />
+        </div>
       </div>
+      {(shown.stream !== draft.stream || shown.products.length > draft.products.length || hints.length > 0) && (
+        <p className="mono text-xs text-[var(--muted-foreground)]" aria-live="polite">
+          {shown.text !== draft.text && <>→ {shown.stream ? names[shown.stream] ?? shown.stream : "Unfiled"}{shown.products.length ? ` · ${shown.products.map((p) => `#${p}`).join(" ")}` : ""}. </>}
+          {hints.join(" ")}
+        </p>
+      )}
       <div className="grid min-w-0 gap-2 sm:grid-cols-4">
         <input aria-label="Link" type="url" inputMode="url" value={draft.link} onChange={(e) => set({ link: e.target.value })} placeholder="https://…" className={field} />
         <input aria-label="Deadline" type="datetime-local" value={draft.deadline} onChange={(e) => set({ deadline: e.target.value })} className={field} />
@@ -223,6 +272,44 @@ function EntryForm({ initial, days, options, busy, submit, label, onCancel, onSu
       <div className="flex gap-2">
         <button type="submit" disabled={busy} className={`${smallBtn} border-[var(--accent)] text-[var(--accent)]`}>{submit}</button>
         <button type="button" onClick={onCancel} className={smallBtn}>Cancel</button>
+        {onSeveral && <button type="button" onClick={() => onSeveral(draft.text)} className={`${smallBtn} ml-auto`}>Add several</button>}
+      </div>
+    </form>
+  );
+}
+
+/** The several-entries form: one entry per line (list markers trimmed), no stream or product needed; they land Unfiled unless a #tag files them.
+ *  Ctrl or Cmd+Enter adds, Escape cancels. Lines that fail stay in the box with the reason shown above the log; the rest are cleared. */
+function BulkForm({ seed, busy, onCancel, onSingle, onSubmit }: {
+  seed: string; busy: boolean; onCancel: () => void; onSingle: () => void; onSubmit: (lines: string[]) => Promise<string>;
+}) {
+  const [text, setText] = useState(seed);
+  const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { box.current?.focus(); }, []);
+  const lines = splitLines(text);
+
+  async function go() {
+    const bad = bulkProblem(lines);
+    setError(bad);
+    if (bad || busy) return;
+    setText(await onSubmit(lines));
+  }
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === "Escape") { event.stopPropagation(); onCancel(); }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void go(); }
+  };
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void go(); }} aria-label="Add several entries" className="grid min-w-0 gap-2 border border-[var(--rule)] bg-[var(--background)] p-2">
+      <textarea ref={box} aria-label="Entries, one per line" value={text} rows={Math.min(10, Math.max(4, lines.length + 1))} onChange={(e) => setText(e.target.value)} onKeyDown={keys}
+        placeholder={"Item-1\nItem-2\nItem-3"} className={`${field} h-auto w-full py-1.5`} />
+      <p className="mono text-xs text-[var(--muted-foreground)]">{lines.length} of {MAX_BULK_LINES} lines. No stream needed: they land Unfiled; edit each after. Ctrl or Cmd+Enter adds.</p>
+      {error && <p role="alert" className="text-xs text-[var(--destructive)]">{error}</p>}
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} className={`${smallBtn} border-[var(--accent)] text-[var(--accent)]`}>{lines.length > 1 ? `Add ${lines.length}` : "Add"}</button>
+        <button type="button" onClick={onCancel} className={smallBtn}>Cancel</button>
+        <button type="button" onClick={onSingle} className={`${smallBtn} ml-auto`}>One entry</button>
       </div>
     </form>
   );

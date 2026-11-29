@@ -1,4 +1,4 @@
-import { ItemCreate, ItemPatch, WeeklyLogData, WeeklyLogEntry, WeeklyLogStream } from "@/lib/vault-types";
+import { ItemCreate, ItemPatch, ProductData, WeeklyLogData, WeeklyLogEntry, WeeklyLogStream } from "@/lib/vault-types";
 import { addDays } from "@/lib/week";
 
 /** One day of the log with its entries grouped under the stream they belong to, in the order the week's streams are listed. */
@@ -22,8 +22,8 @@ export const doneText = (s: Pick<WeeklyLogStream, "done" | "total">) => `${s.don
 
 // --- Editing -------------------------------------------------------------------------------------------------------
 
-/** What the form of one entry holds. `stream` "" = Unfiled; `minutes` and `deadline` are the inputs' own text. */
-export interface Draft { text: string; stream: string; link: string; deadline: string; minutes: string; day: string; }
+/** What the form of one entry holds. `stream` "" = Unfiled; `products` are slugs of that stream's products; `minutes` and `deadline` are the inputs' own text. */
+export interface Draft { text: string; stream: string; products: string[]; link: string; deadline: string; minutes: string; day: string; }
 
 /** The server refuses a task day more than 7 days back or 366 days ahead; the log hides what it would refuse instead of offering it. */
 export const TASK_DAYS_BACK = 7;
@@ -32,11 +32,11 @@ export function dayAllowed(day: string, today: string): boolean {
   return day >= addDays(today, -TASK_DAYS_BACK) && day <= addDays(today, TASK_DAYS_AHEAD);
 }
 
-export const emptyDraft = (day: string): Draft => ({ text: "", stream: "", link: "", deadline: "", minutes: "", day });
+export const emptyDraft = (day: string): Draft => ({ text: "", stream: "", products: [], link: "", deadline: "", minutes: "", day });
 
 export function draftOf(entry: WeeklyLogEntry, day: string): Draft {
   return {
-    text: entry.text, stream: entry.stream ?? "", link: entry.link ?? "", deadline: toLocalInput(entry.deadline_at ?? null),
+    text: entry.text, stream: entry.stream ?? "", products: [...(entry.products ?? [])], link: entry.link ?? "", deadline: toLocalInput(entry.deadline_at ?? null),
     minutes: entry.tracked_seconds ? String(Math.round(entry.tracked_seconds / 60)) : "", day,
   };
 }
@@ -69,6 +69,7 @@ export function draftProblem(d: Draft): string | null {
 export function createBody(d: Draft): ItemCreate {
   const body: ItemCreate = { day: d.day, text: d.text.trim(), in_log: true };
   if (d.stream) body.stream = d.stream;
+  if (d.stream && d.products.length) body.products = d.products;
   if (d.link.trim()) body.link = d.link.trim();
   const deadline = fromLocalInput(d.deadline);
   if (deadline) body.deadline_at = deadline;
@@ -81,6 +82,7 @@ export function editBody(entry: WeeklyLogEntry, from: Draft, to: Draft): ItemPat
   const patch: ItemPatch = {};
   if (to.text.trim() !== from.text.trim()) patch.text = to.text.trim();
   if (to.stream !== from.stream) patch.stream = to.stream || null;
+  if (to.products.join("\n") !== from.products.join("\n")) patch.products = to.products;
   if (to.link.trim() !== from.link.trim()) patch.link = to.link.trim() || null;
   if (to.deadline !== from.deadline) patch.deadline_at = fromLocalInput(to.deadline);
   if (to.minutes.trim() !== from.minutes.trim()) patch.tracked_seconds = to.minutes.trim() ? Number(to.minutes) * 60 : 0;
@@ -106,6 +108,7 @@ export function applyPatch(log: WeeklyLogData, id: number, patch: ItemPatch): We
   const next: WeeklyLogEntry = { ...found };
   if (patch.text !== undefined) next.text = patch.text;
   if (patch.stream !== undefined) next.stream = patch.stream;
+  if (patch.products !== undefined) next.products = patch.products;
   if (patch.link !== undefined) next.link = patch.link;
   if (patch.deadline_at !== undefined) next.deadline_at = patch.deadline_at;
   if (patch.tracked_seconds !== undefined) next.tracked_seconds = patch.tracked_seconds;
@@ -147,3 +150,111 @@ export function trackedText(seconds: number): string {
   if (m <= 0) return "";
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }
+
+// --- #product tags -------------------------------------------------------------------------------------------------
+// The server decides (api/app/services/log_tags.py); this is the same rule, run while typing and for the optimistic view.
+
+/** What the form needs to know of a product: the stream it belongs to, its slug and its name. */
+export type ProductOption = Pick<ProductData, "block" | "slug" | "name">;
+
+const MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
+/** `#dns`, `#home-lab`: a word after a space or at the start; month names are checkpoints, not tags (as the server's HASHTAG). */
+const HASHTAG = new RegExp(`(?:^|(?<=\\s))#(?!(?:${MONTHS})\\b)([A-Za-z][\\p{L}\\p{N}_-]*)`, "gu");
+export const MAX_TEXT = 300;
+
+/** The product slug a tag stands for: 'Home Lab' -> 'home-lab' (the server's tag_slug). */
+export const tagSlug = (tag: string) => tag.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/^-+|-+$/g, "");
+
+/** The products of one stream, for its multi-select. */
+export const productsOf = (stream: string, products: ProductOption[]) => products.filter((p) => p.block === stream);
+
+/** The products the stream has, from `slugs` (the menu-bar app's pickStream rule); none under no stream. */
+export function keepProducts(slugs: string[], stream: string, products: ProductOption[]): string[] {
+  const mine = new Set(productsOf(stream, products).map((p) => p.slug));
+  return stream ? slugs.filter((s) => mine.has(tagSlug(s))) : [];
+}
+
+/** Change the stream of a draft: it keeps only the products the new stream has. */
+export const pickStream = (d: Draft, stream: string, products: ProductOption[]): Draft => ({ ...d, stream, products: keepProducts(d.products, stream, products) });
+
+/** Resolve the #tags of a draft's text against the user's products (live streams only, `live`). A tag that names a product of the draft's
+ *  stream moves out of the text into `products`; with no stream, a tag whose slug belongs to exactly one live stream also sets the stream;
+ *  anything else (unknown, another stream's, ambiguous, a text of only tags) stays in the text. */
+export function applyTags(d: Draft, products: ProductOption[], live: Set<string>): Draft {
+  const tokens = [...d.text.matchAll(HASHTAG)].map((m) => ({ at: m.index!, len: m[0].length, slug: tagSlug(m[1]) }));
+  if (!tokens.length) return d;
+  let stream = d.stream;
+  if (!stream) {
+    for (const t of tokens) {
+      const homes = new Set(products.filter((p) => p.slug === t.slug && live.has(p.block)).map((p) => p.block));
+      if (homes.size === 1) { stream = [...homes][0]; break; }
+    }
+  }
+  if (!stream) return d;
+  const mine = new Set(productsOf(stream, products).map((p) => p.slug));
+  const found: string[] = [];
+  let text = d.text;
+  for (const t of [...tokens].reverse()) {
+    if (!mine.has(t.slug)) continue;
+    if (!found.includes(t.slug)) found.unshift(t.slug);
+    text = text.slice(0, t.at) + text.slice(t.at + t.len);
+  }
+  text = text.split(/\s+/).filter(Boolean).join(" ");
+  if (!text || text.length > MAX_TEXT) return d;
+  const kept = stream === d.stream ? d.products : keepProducts(d.products, stream, products);
+  return { ...d, text, stream, products: [...kept, ...found.filter((s) => !kept.some((k) => tagSlug(k) === s))] };
+}
+
+/** One short line for each #tag left in the text that is not one of the draft's products, saying why (for the hint under the field). */
+export function tagHints(text: string, stream: string, products: ProductOption[], names: Record<string, string> = {}): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(HASHTAG)) {
+    const slug = tagSlug(m[1]);
+    const owners = [...new Set(products.filter((p) => p.slug === slug).map((p) => p.block))];
+    const tag = `#${m[1]}`;
+    let hint: string;
+    if (owners.length === 0) hint = `${tag} is not a product, so it stays in the text.`;
+    else if (stream) hint = `${tag} is a product of ${owners.map((o) => names[o] ?? o).join(" and ")}, not of ${names[stream] ?? stream}.`;
+    else if (owners.length > 1) hint = `${tag} is a product of ${owners.length} streams: pick the stream.`;
+    else hint = `${tag} is a product of ${names[owners[0]] ?? owners[0]}: it cannot be used here.`;
+    if (!out.includes(hint)) out.push(hint);
+  }
+  return out;
+}
+
+// --- Several entries at once ---------------------------------------------------------------------------------------
+
+export const MAX_BULK_LINES = 50;
+
+/** One entry per non-empty line, with a list marker ("-", "*", "•", "1." or "1)") trimmed. */
+export function splitLines(text: string): string[] {
+  return text.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*•]|\d{1,3}[.)])\s+/, "").trim()).filter(Boolean);
+}
+
+/** The problem with a pasted list, or null: more than 50 lines is refused whole (nothing is sent). */
+export function bulkProblem(lines: string[]): string | null {
+  if (lines.length === 0) return "Write one entry per line.";
+  if (lines.length > MAX_BULK_LINES) return `At most ${MAX_BULK_LINES} lines at a time: this has ${lines.length}. Split it and add the rest after.`;
+  return null;
+}
+
+export interface BulkResult { added: string[]; failed: { line: string; error: string }[]; }
+
+/** Send the lines one by one, in order (one create each, so a line the server refuses does not stop the others), and say which were
+ *  added and which failed with why. A line over 300 characters fails without being sent. `onEach` runs after every line, for progress. */
+export async function runBulk(lines: string[], send: (line: string) => Promise<unknown>, onEach?: (line: string, error: string | null) => void): Promise<BulkResult> {
+  const result: BulkResult = { added: [], failed: [] };
+  for (const line of lines) {
+    let error: string | null = null;
+    if (line.length > MAX_TEXT) error = `The text is limited to ${MAX_TEXT} characters (this has ${line.length}).`;
+    else {
+      try { await send(line); } catch (err) { error = err instanceof Error && err.message ? err.message : "That entry could not be saved."; }
+    }
+    if (error) result.failed.push({ line, error }); else result.added.push(line);
+    onEach?.(line, error);
+  }
+  return result;
+}
+
+/** What stays in the box after a bulk add: the lines that failed, one per line (so the user can fix and send them again). */
+export const remainingText = (r: BulkResult) => r.failed.map((f) => f.line).join("\n");

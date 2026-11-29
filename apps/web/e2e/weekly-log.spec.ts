@@ -297,3 +297,74 @@ test("weekly log: a refused change is rolled back and says why; the keyboard rea
     await request.delete(`${API}/api/v1/vault/items/${id}`, { headers: as });
   }
 });
+
+test("weekly log: add several entries at once, then give each a stream and products by the menus and by #tags", async ({ page, context, request }) => {
+  const as = await signIn(context, request);
+  const today = dhakaToday();
+  const tag = Date.now().toString(36);
+  const names = [`Item-1 ${tag}`, `Item-2 ${tag}`, `Item-3 ${tag}`];
+  const prodA = `pa${tag}`;
+  const prodB = `pb${tag}`;
+  const productIds: number[] = [];
+  for (const name of [prodA, prodB]) {
+    const made = await request.post(`${API}/api/v1/vault/products`, { headers: as, data: { block: "studio", name } });
+    expect(made.ok()).toBeTruthy();
+    productIds.push(...((await made.json()).products as { id: number; slug: string }[]).filter((p) => p.slug === name).map((p) => p.id));
+  }
+  try {
+    await page.goto("/plan");
+    const log = page.locator("#plan-weekly-log");
+    const row = log.locator(`li[data-day="${today}"]`);
+    await expect(log.getByRole("heading", { name: /Weekly log/ })).toBeVisible();
+    await showWeek(log, today, today);
+
+    // bulk: markers are trimmed, no stream, Ctrl+Enter adds, the box closes
+    await row.getByRole("button", { name: /^Add an entry on/ }).click();
+    await row.getByRole("button", { name: "Add several" }).click();
+    const bulk = row.getByRole("form", { name: "Add several entries" });
+    await bulk.getByLabel("Entries, one per line").fill(`${names[0]}\n- ${names[1]}\n\n3. ${names[2]}`);
+    await expect(bulk).toContainText("3 of 50 lines");
+    await bulk.getByLabel("Entries, one per line").press("Control+Enter");
+    for (const n of names) await expect(row.getByText(n, { exact: true })).toBeVisible();
+    await expect(bulk).toHaveCount(0);
+    await page.reload();
+    const unfiled = log.locator(`li[data-day="${today}"] >> text=Unfiled`).first();
+    await expect(unfiled).toBeVisible();
+    for (const n of names) await expect(row.getByText(n, { exact: true })).toBeVisible();
+
+    // edit 1: stream and product from the menus
+    await row.getByRole("button", { name: `Edit ${names[0]}`, exact: true }).click();
+    const one = row.getByRole("form", { name: `Edit ${names[0]}` });
+    await expect(one.getByRole("button", { name: "Products" })).toBeDisabled(); // products need a stream
+    await one.getByRole("button", { name: "Stream" }).click();
+    await page.getByRole("menuitemradio", { name: "Studio" }).click();
+    await one.getByRole("button", { name: "Products" }).click();
+    await page.getByRole("menuitemcheckbox", { name: prodA }).click();
+    await page.keyboard.press("Escape");
+    await one.getByRole("button", { name: "Save" }).click();
+    await expect(row.locator("li", { hasText: names[0] }).getByTitle("Product")).toHaveText(`#${prodA}`);
+
+    // edit 2: the same by typing a #tag (it files the entry and becomes a chip; an unknown tag stays text with a hint)
+    await row.getByRole("button", { name: `Edit ${names[1]}`, exact: true }).click();
+    const two = row.getByRole("form", { name: `Edit ${names[1]}` });
+    await two.getByLabel("Text").fill(`${names[1]} #${prodB} #nosuchproduct`);
+    await expect(two).toContainText("#nosuchproduct is not a product");
+    await two.getByRole("button", { name: "Save" }).click();
+    const second = row.locator("li", { hasText: names[1] });
+    await expect(second.getByTitle("Product")).toHaveText(`#${prodB}`);
+    await expect(second).toContainText("#nosuchproduct");
+    await expect(second).toContainText(`${names[1]} #nosuchproduct`);
+
+    // server agrees after a reload; entry 3 is still Unfiled and has no product
+    await page.reload();
+    await expect(row.locator("li", { hasText: names[0] }).getByTitle("Product")).toHaveText(`#${prodA}`);
+    await expect(row.locator("li", { hasText: names[1] }).getByTitle("Product")).toHaveText(`#${prodB}`);
+    await expect(row.locator("li", { hasText: names[2] }).getByTitle("Product")).toHaveCount(0);
+    await expect(row.getByText("Studio", { exact: true })).toBeVisible();
+    await expect(row.getByText("Unfiled", { exact: true })).toBeVisible();
+  } finally {
+    const days = await (await request.get(`${API}/api/v1/vault/items`, { headers: as, params: { from: today, to: today } })).json();
+    for (const item of days.items ?? []) if (item.kind === "task" && String(item.title).includes(tag)) await request.delete(`${API}/api/v1/vault/items/${item.id}`, { headers: as });
+    for (const id of productIds) await request.delete(`${API}/api/v1/vault/products/${id}`, { headers: as });
+  }
+});

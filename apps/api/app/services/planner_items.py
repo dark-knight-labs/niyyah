@@ -10,8 +10,8 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.planner import EventOverlay, Task
-from app.services import planner_work
-from app.services.planner_day import _known_stream, _task_fields, set_status, slot_on_day
+from app.services import log_tags, planner_work
+from app.services.planner_day import _known_stream, _label, _task_fields, set_status, slot_on_day
 from app.services.rules import (
     HASHTAG, MAX_DESCRIPTION_CHARS, clean_minutes, clean_status, clean_subtasks, clean_weight, item_status, item_tags,
 )
@@ -200,6 +200,41 @@ async def _set_parent(db: AsyncSession, task: Task, parent_id: int | None) -> No
     task.parent_id = parent.id
 
 
+async def _log_fields(db: AsyncSession, user_id: int, text: str | None, fields: dict, had_stream: str | None,
+                      had_products: list[str] | None) -> tuple[str | None, dict]:
+    """The weekly log's create/edit rules for stream, products and #tags. Returns (text to store or None when unchanged, fields to apply).
+
+    The stream is the one sent, else the item's own (`had_stream`; None for a new item), else, for an entry with no stream, the single
+    live stream that a #slug in the text belongs to. Products are the ones sent (each must be a product of the stream: 422) plus the
+    resolved #slugs; changing the stream keeps only the products the new stream has, and none under no stream. A stream of `""` is none."""
+    fields = dict(fields)
+    stream = fields["stream"] if "stream" in fields else had_stream
+    stream = await _known_stream(db, user_id, stream or None)
+    label, found = text, []
+    if text is not None:
+        label, resolved, found = await log_tags.resolve(db, user_id, text, stream)
+        if resolved != stream:
+            stream = await _known_stream(db, user_id, resolved)
+        _label(label)  # 1-300 characters, whatever the text left after the tags came out
+    changed_stream = stream != had_stream
+    if "products" in fields:
+        picked = await log_tags.explicit(db, user_id, stream, list(fields["products"] or []), None if changed_stream else had_products)
+    elif had_products is None:  # a new item
+        picked = []
+    elif changed_stream:
+        picked = await log_tags.keep_for(db, user_id, stream, had_products)
+    else:
+        picked = had_products
+    products = log_tags.merge(picked, found)
+    if changed_stream or "stream" in fields:
+        fields["stream"] = stream
+    if "products" in fields or products != (had_products or []):
+        fields["products"] = products
+    if text is not None:
+        fields["text"] = label
+    return label, fields
+
+
 async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: dict, today: date) -> Task:
     """A new own item scheduled on `day`, or an undated pipeline item in `lane`; `#word`s in its text become tags. No time = all day."""
     lane = fields.get("lane")
@@ -208,7 +243,11 @@ async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: 
     if lane is not None:
         task = await _create_planning(db, user_id, lane, fields, today)
     else:
-        label, tags = _task_fields(fields["text"])
+        if fields.get("in_log"):  # the weekly log's own text: #slug names a product of the stream (see log_tags), other #words stay text
+            label, fields = await _log_fields(db, user_id, fields["text"], fields, None, None)
+            tags: list[str] = []
+        else:
+            label, tags = _task_fields(fields["text"])
         top = (await db.execute(select(func.max(Task.position)).where(Task.user_id == user_id))).scalar()
         task = Task(user_id=user_id, text=label, products=[], done=False, status="open", scheduled_on=day, weight=0, checklist=[],
                     description="", source_path=f"Calendar/Daily/{day.isoformat()}.md", position=0 if top is None else top + 1)
@@ -259,7 +298,11 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
     if planning and fields.get("status") == "skipped":
         raise ValueError("a pipeline item cannot be skipped: move it to a lane instead")
     text_tags = None
-    if "text" in fields:
+    if fields.get("in_log") and not planning:  # an edit from the weekly log: #slug tags and the stream/products pick are checked together
+        label, fields = await _log_fields(db, user_id, fields.get("text"), fields, task.stream, list(task.products or []))
+        if label is not None:
+            task.text = label
+    elif "text" in fields:
         if planning:
             planner_work.set_text_row(task, fields["text"], today)
         else:
