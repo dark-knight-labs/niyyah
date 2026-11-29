@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyAdd, applyPatch, applyRemove, createBody, dayAllowed, doneText, draftOf, draftProblem, editBody, emptyDraft, fromLocalInput, groupByDay,
-  tickBody, toLocalInput, trackedText,
+  tickBody, toLocalInput, trackedText, applyTags, bulkProblem, keepProducts, pickStream, remainingText, runBulk, splitLines, tagHints,
 } from "@/lib/weekly-log";
 import { WeeklyLogData } from "@/lib/vault-types";
 
@@ -105,5 +105,69 @@ describe("weekly log editing", () => {
     expect(fromLocalInput("2026-11-30T09:15")).toBe(iso);
     expect(toLocalInput(null)).toBe("");
     expect([trackedText(0), trackedText(600), trackedText(3900)]).toEqual(["", "10m", "1h 05m"]);
+  });
+});
+
+describe("weekly log #product tags", () => {
+  const products = [
+    { block: "kahf", slug: "dns", name: "DNS" }, { block: "kahf", slug: "router", name: "Router" }, { block: "alisha", slug: "cart", name: "Cart" },
+    { block: "kahf", slug: "shared", name: "Shared" }, { block: "alisha", slug: "shared", name: "Shared" }, { block: "old", slug: "ghost", name: "Ghost" },
+  ];
+  const live = new Set(["kahf", "alisha"]);
+  const draft = (text: string, stream = "", ps: string[] = []) => ({ ...emptyDraft("2026-11-24"), text, stream, products: ps });
+
+  it("moves a tag of the stream's products out of the text, keeps the rest", () => {
+    expect(applyTags(draft("Fix #DNS now #nope", "kahf"), products, live)).toMatchObject({ text: "Fix now #nope", stream: "kahf", products: ["dns"] });
+    expect(applyTags(draft("Order #cart", "kahf"), products, live)).toMatchObject({ text: "Order #cart", products: [] });
+  });
+  it("files an Unfiled entry under the one stream that owns the tag, and leaves ambiguity and archived streams alone", () => {
+    expect(applyTags(draft("Basket #cart"), products, live)).toMatchObject({ text: "Basket", stream: "alisha", products: ["cart"] });
+    expect(applyTags(draft("Check #shared"), products, live)).toMatchObject({ text: "Check #shared", stream: "", products: [] });
+    expect(applyTags(draft("Haunted #ghost"), products, live)).toMatchObject({ text: "Haunted #ghost", stream: "" });
+    expect(applyTags(draft("Both #shared #cart"), products, live)).toMatchObject({ stream: "alisha", products: ["shared", "cart"], text: "Both" });
+  });
+  it("never leaves an empty text, and ignores month names", () => {
+    expect(applyTags(draft("#dns", "kahf"), products, live).text).toBe("#dns");
+    expect(applyTags(draft("Plan #oct #dns", "kahf"), products, live)).toMatchObject({ text: "Plan #oct", products: ["dns"] });
+  });
+  it("keeps a new stream's products only", () => {
+    expect(pickStream(draft("x", "kahf", ["dns", "shared"]), "alisha", products).products).toEqual(["shared"]);
+    expect(pickStream(draft("x", "kahf", ["dns"]), "", products)).toMatchObject({ stream: "", products: [] });
+    expect(keepProducts(["dns"], "kahf", products)).toEqual(["dns"]);
+  });
+  it("hints at tags that are not products here", () => {
+    const names = { kahf: "Kahf", alisha: "Alisha" };
+    expect(tagHints("a #nope", "kahf", products, names)).toEqual(["#nope is not a product, so it stays in the text."]);
+    expect(tagHints("a #cart", "kahf", products, names)[0]).toContain("not of Kahf");
+    expect(tagHints("a #shared", "", products, names)[0]).toContain("2 streams");
+    expect(tagHints("a #dns", "kahf", [], names)).toHaveLength(1);
+  });
+  it("sends products with a create and a patch only when there are some or they changed", () => {
+    expect(createBody({ ...draft("x", "kahf", ["dns"]) })).toMatchObject({ stream: "kahf", products: ["dns"], in_log: true });
+    expect("products" in createBody(draft("x"))).toBe(false);
+    const e = { ...entry(1, "kahf", false), products: ["dns"] };
+    expect(editBody(e, draftOf(e, "2026-11-23"), { ...draftOf(e, "2026-11-23"), products: ["dns", "router"] })).toEqual({ products: ["dns", "router"] });
+    expect(editBody(e, draftOf(e, "2026-11-23"), draftOf(e, "2026-11-23"))).toEqual({});
+  });
+});
+
+describe("weekly log several entries", () => {
+  it("makes one entry per non-empty line and trims list markers", () => {
+    expect(splitLines("Item-1\n\n- Item-2\r\n* Item-3\n1. Four\n2) Five\n • Six\n  \n7 up")).toEqual(["Item-1", "Item-2", "Item-3", "Four", "Five", "Six", "7 up"]);
+  });
+  it("refuses an empty box and more than 50 lines, whole", () => {
+    expect(bulkProblem([])).toMatch(/one entry per line/i);
+    expect(bulkProblem(Array.from({ length: 51 }, (_, i) => `l${i}`))).toMatch(/At most 50 lines/);
+    expect(bulkProblem(Array.from({ length: 50 }, (_, i) => `l${i}`))).toBeNull();
+  });
+  it("sends in order, goes on after a refusal, reports each failure and leaves only the failed lines", async () => {
+    const sent: string[] = [];
+    const seen: [string, string | null][] = [];
+    const result = await runBulk(["a", "b", "c", "x".repeat(301)], async (line) => { sent.push(line); if (line === "b") throw new Error("unknown stream"); }, (l, e) => seen.push([l.slice(0, 1), e]));
+    expect(sent).toEqual(["a", "b", "c"]);
+    expect(result.added).toEqual(["a", "c"]);
+    expect(result.failed.map((f) => [f.line.slice(0, 1), f.error.slice(0, 14)])).toEqual([["b", "unknown stream"], ["x", "The text is li"]]);
+    expect(seen.map(([l, e]) => [l, e === null])).toEqual([["a", true], ["b", false], ["c", true], ["x", false]]);
+    expect(remainingText(result)).toBe(`b\n${"x".repeat(301)}`);
   });
 });

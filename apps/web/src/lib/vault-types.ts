@@ -431,7 +431,7 @@ export interface ItemExtras {
 export interface ItemCreate extends ItemFields, ItemExtras {
   day: string;
   text: string;
-  /** The weekly log lists it even with no stream (under Unfiled). */
+  /** The weekly log lists it even with no stream (under Unfiled), and #slug tags in `text` are matched with the stream's products. */
   in_log?: boolean;
   /** Both left out = all day. */
   start_min?: number;
@@ -440,6 +440,8 @@ export interface ItemCreate extends ItemFields, ItemExtras {
 
 export interface ItemPatch extends ItemFields, ItemExtras {
   text?: string;
+  /** Sent by the weekly log: #slug tags in `text` are matched with the stream's products, a new stream drops the products it lacks. */
+  in_log?: boolean;
   /** The day a finished item counts for (the weekly log files it there). */
   done_on?: string;
   /** Reschedules: sets the scheduled date, leaves due and start dates alone. */
@@ -457,7 +459,7 @@ export interface OverlayIn extends ItemFields {
 }
 
 /** One task in the Plan page's weekly log: on the day it was finished (`on` "done") or, still open, the day it is for ("captured"). */
-export interface WeeklyLogEntry { id: number; text: string; stream: string | null; done: boolean; on: "done" | "captured"; link: string | null; tracked_seconds: number; deadline_at?: string | null; }
+export interface WeeklyLogEntry { id: number; text: string; stream: string | null; done: boolean; on: "done" | "captured"; link: string | null; tracked_seconds: number; deadline_at?: string | null; /** Slugs of the entry's stream's products (its #tags). */ products?: string[]; }
 /** `stream` null is "Unfiled": captures that named no stream. */
 export interface WeeklyLogStream { stream: string | null; name: string; color: string; done: number; total: number; }
 export interface WeeklyLogData {

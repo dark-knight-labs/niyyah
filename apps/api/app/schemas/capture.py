@@ -108,6 +108,7 @@ class WeeklyLogEntry(BaseModel):
     link: str | None
     tracked_seconds: int
     deadline_at: datetime | None = None  # the exact deadline, so the log can edit it
+    products: list[str] = []  # product slugs of the entry's stream (hashtags resolved), shown as chips
 
 
 class WeeklyLogDay(BaseModel):

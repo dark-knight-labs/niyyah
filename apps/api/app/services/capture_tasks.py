@@ -108,7 +108,8 @@ async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | No
             continue
         info = streams.get(t.stream) if t.stream else None
         days[on].append({"id": t.id, "text": t.text, "stream": t.stream, "done": t.done, "on": "done" if t.done else "captured",
-                         "link": t.link, "tracked_seconds": t.tracked_seconds or 0, "deadline_at": planner_items.utc(t.deadline_at)})
+                         "link": t.link, "tracked_seconds": t.tracked_seconds or 0, "deadline_at": planner_items.utc(t.deadline_at),
+                         "products": list(t.products or [])})
         row = totals.setdefault(t.stream, {"stream": t.stream, "name": info.name if info else (t.stream or "Unfiled"),
                                            "color": info.color if info else "slate", "done": 0, "total": 0})
         row["total"] += 1

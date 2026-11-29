@@ -58,14 +58,14 @@ Login only (a device token gets 403). `prev_week` / `next_week` are `null` at th
  "streams": [{"stream": "kahf", "name": "Kahf", "color": "violet", "done": 3, "total": 5}],
  "days": [{"day": "2026-11-22", "entries": []},
           {"day": "2026-11-23", "entries": [{"id": 412, "text": "Call the bank", "stream": "kahf", "done": true, "on": "done",
-                                              "link": null, "tracked_seconds": 90, "deadline_at": null}]}]}
+                                              "link": null, "tracked_seconds": 90, "deadline_at": null, "products": []}]}]}
 ```
 
 - A task sits on the day it was **finished** (`done_on`, `on: "done"`) or, while open, on the day it is **for** (`scheduled_on`; else the day it was added) with `on: "captured"`. A task planned three weeks ago and finished today shows today.
 - `streams[].done` = finished this week; `total` = listed this week (finished + open). Only streams with something this week are listed.
 - Left out: skipped tasks, week objectives, and tasks without a stream **unless a device captured them**: those are grouped as `{"stream": null, "name": "Unfiled"}` (entries carry `"stream": null`), listed last, so nothing a capture creates is invisible.
 - `days` always has seven entries, Sunday first.
-- Entries carry `deadline_at` (UTC, or `null`) so the log can edit it.
+- Entries carry `deadline_at` (UTC, or `null`) so the log can edit it, and `products` (slugs, `[]` when none).
 
 ### Editing the log (logins only)
 
@@ -80,6 +80,19 @@ The Plan page's weekly log creates, edits, moves, finishes and deletes entries o
 | Delete | `DELETE /vault/items/{id}` | the app's existing delete (a hard delete; pipeline items follow the pipeline's removal rules). 404 for another user's item. |
 
 Streams follow the existing rule (`_known_stream`): a stream the user never had, or whose latest quarter row is archived, is `422 {"detail": "unknown stream"}`. Device tokens (`nyd_`) stay capture-scoped (PATCH and DELETE on the items routes are 403), export tokens (`nyt_`) are refused everywhere here.
+
+### Products by hashtag, and adding several entries (logins only)
+
+Decisions (v1.37.0). Entries made or edited from the log send `in_log: true` (on `POST` as before, **new on `PATCH`**); only then do these rules apply. Device captures keep the older rule (every `#word` becomes a free tag), because `in_log` is ignored for a device.
+
+- **`#slug` in the text is a product, when it is one.** The match is the app's own (`tag_slug(tag) == product.slug`, so `#DNS` is `dns`). A match leaves the text and becomes a chip: the entry carries it in `products` (`GET /vault/weekly-log` entries now have `products`, slugs). The text is not lost: anything that is not a product stays in it.
+- **With a stream**, only that stream's products count. A product of another stream, an unknown word, a month name (`#oct`) and a text that would be left empty keep their `#word` literally; the web app shows a small hint under such an entry.
+- **With no stream**, a `#slug` that belongs to exactly one live (latest quarter row not archived) stream files the entry under it as well (convenience). The first such tag decides; later tags are then checked against that stream. A slug that belongs to several live streams is ambiguous: the entry stays Unfiled and the tag stays text (the hint says to pick the stream). Products of an archived stream never resolve.
+- **Explicit `products`** (the multi-select) must be products of the entry's stream, or a tag the item already carries while its stream is unchanged (older free tags survive): else `422 {"detail": "unknown product 'x' for this stream"}`; with no stream `422 {"detail": "products need a stream"}`. A hashtag and a pick of the same product are one chip.
+- **Changing the stream** (PATCH with `in_log`) keeps only the products the new stream has, none under Unfiled (the menu-bar app's `pickStream` rule). A text-only edit leaves products alone.
+- Unchanged: `stream` unknown or archived is `422 {"detail": "unknown stream"}`; `nyd_` tokens cannot PATCH or read the log (403); `nyt_` tokens are refused. No schema change, no migration.
+
+**Add several at once** (the day's Add form, "Add several", or pasting a multi-line text into the entry field): one entry per non-empty line, list markers (`-`, `*`, `•`, `1.`, `1)`) trimmed, at most 50 lines (more is refused whole with a message, nothing is sent), no stream or product needed (entries land Unfiled unless a `#tag` files them), Ctrl/Cmd+Enter adds, Escape cancels. It is **one `POST /vault/items` per line, sent in order**, not a bulk endpoint. Why: the 60 requests a minute limit is per device token and a login has none (only the sign-in routes are limited); a partial result is wanted (a failed line stays in the box with its reason, the rest are cleared), which one create per line gives with no new route, no new contract and no new failure mode; the creates are sequential so `position` is not raced. Cost: up to 50 round trips (about 50 x one create) for a full box, and a lost connection half-way leaves the first lines added, which the per-line report shows. Revisit if the log is ever fed by a device token (then 50 lines would hit the limit: add a bulk route that takes the items and answers per line).
 
 Why captures were not on the Plan page: it only lists pipeline items (rows with a lane under a stream with a pipeline), and a day task has no lane. The weekly log lists tasks by day and stream, so a capture shows there.
 
