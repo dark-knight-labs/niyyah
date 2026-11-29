@@ -3138,6 +3138,9 @@
        "entries": {
         "items": {
          "properties": {
+          "deadline_at": {
+           "type": "string"
+          },
           "done": {
            "type": "boolean"
           },
@@ -3920,6 +3923,9 @@
      "type": "string"
     },
     "description": {
+     "type": "string"
+    },
+    "done_on": {
      "type": "string"
     },
     "end_min": {
@@ -6407,6 +6413,9 @@
     },
     "end_min": {
      "type": "integer"
+    },
+    "in_log": {
+     "type": "boolean"
     },
     "lane": {
      "type": "string"

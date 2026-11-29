@@ -6,13 +6,15 @@ const EMAIL = process.env.E2E_EMAIL ?? "e2e@niyyah.app";
 const PASSWORD = process.env.E2E_PASSWORD ?? "e2e-pass-123";
 
 const errors: string[] = [];
+let expectedRefusal = false; // a test that makes the server say no on purpose sets this, so that 422 is not counted as an error
 test.beforeEach(({ page }) => {
   errors.length = 0;
+  expectedRefusal = false;
   // The Plan page's advisor panel asks for /advisor/proposals, which this seeded account answers with 404 (not part of this section):
   // failed requests are listed by URL so that one is skipped and any other, the weekly log's own included, still fails the test.
-  page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("status of 404")) errors.push(m.text()); });
+  page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("status of 404") && !(expectedRefusal && m.text().includes("status of 422"))) errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("response", (r) => { if (r.status() >= 400 && !r.url().includes("/advisor/proposals")) errors.push(`${r.status()} ${r.url()}`); });
+  page.on("response", (r) => { if (r.status() >= 400 && !r.url().includes("/advisor/proposals") && !(expectedRefusal && r.status() === 422)) errors.push(`${r.status()} ${r.url()}`); });
 });
 test.afterEach(() => { expect(errors, "browser console errors").toEqual([]); });
 
@@ -93,11 +95,205 @@ test("weekly log: a long unbroken title scrolls inside its row on mobile", async
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/plan");
   const log = page.locator("#plan-weekly-log");
-  const row = log.locator("li:has(> .sr-only)", { hasText: text });
-  await expect(row).toBeVisible();
+  const entry = log.locator("li:has(> .sr-only)", { hasText: text });
+  await expect(entry).toBeVisible();
+  const row = entry.locator(".overflow-x-auto"); // the title scrolls inside its own box, so the action buttons stay in reach
   const sizes = await row.evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth, overflow: getComputedStyle(el).overflowX }));
   expect(sizes.scroll).toBeGreaterThan(sizes.client);
   expect(sizes.overflow).toBe("auto");
   expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+// --- Create, edit, move, finish and delete from the log itself ---------------------------------------------------------------------
+const dhakaToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const shift = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay(); // 0 = Sunday, the log's first day
+
+async function signIn(context: import("@playwright/test").BrowserContext, request: import("@playwright/test").APIRequestContext) {
+  const { tokens, as } = await login(request);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens);
+  return as;
+}
+
+/** Walk the log, from the week it shows now, to the week that holds `iso`, with the Previous / Next buttons. */
+async function showWeek(log: import("@playwright/test").Locator, _today: string, iso: string) {
+  const shown = (await log.locator("li[data-day]").first().getAttribute("data-day")) as string;
+  const sundayOfIso = shift(iso, -weekday(iso));
+  const weeks = Math.round((Date.parse(`${sundayOfIso}T00:00:00Z`) - Date.parse(`${shown}T00:00:00Z`)) / (7 * 86_400_000));
+  const button = log.getByRole("button", { name: weeks < 0 ? "Previous week" : "Next week" });
+  for (let i = 0; i < Math.abs(weeks); i++) {
+    const label = await log.locator("p[aria-live]").innerText();
+    await button.click();
+    await expect(log.locator("p[aria-live]")).not.toHaveText(label);
+  }
+  await expect(log.locator(`li[data-day="${iso}"]`)).toBeVisible();
+}
+
+async function addEntry(log: import("@playwright/test").Locator, page: import("@playwright/test").Page, iso: string, text: string, opts: { stream?: string; link?: string } = {}) {
+  const row = log.locator(`li[data-day="${iso}"]`);
+  await row.getByRole("button", { name: /^Add an entry on/ }).click();
+  const form = row.getByRole("form", { name: "New entry" });
+  await form.getByLabel("Text").fill(text);
+  if (opts.stream) { await form.getByRole("button", { name: "Stream" }).click(); await page.getByRole("menuitemradio", { name: opts.stream }).click(); }
+  if (opts.link) await form.getByLabel("Link").fill(opts.link);
+  await form.getByLabel("Text").press("Enter"); // Enter in the text field saves: no pointer needed
+  await expect(row.getByText(text, { exact: true })).toBeVisible();
+  await expect(form).toHaveCount(0);
+}
+
+test("weekly log: add, edit, move, finish and delete on a past, the current and a future day, and under Unfiled", async ({ page, context, request }) => {
+  const as = await signIn(context, request);
+  const today = dhakaToday();
+  const past = shift(today, -7);   // the oldest day a task can be planned on
+  const future = shift(today, 14);
+  const tag = Date.now().toString(36);
+  const created: string[] = [];
+  await page.goto("/plan");
+  const log = page.locator("#plan-weekly-log");
+  await expect(log.getByRole("heading", { name: /Weekly log/ })).toBeVisible();
+
+  try {
+    // current day: one Unfiled with a link, one under a stream
+    const loose = `unfiled ${tag}`;
+    const filed = `filed ${tag}`;
+    await showWeek(log, today, today);
+    await addEntry(log, page, today, loose, { link: "https://example.com/log" });
+    await addEntry(log, page, today, filed, { stream: "Studio" });
+    created.push(loose, filed);
+    const todayRow = log.locator(`li[data-day="${today}"]`);
+    await expect(todayRow.getByText("Unfiled", { exact: true })).toBeVisible();
+    await expect(todayRow.getByRole("link", { name: `Open the link of ${loose}` })).toHaveAttribute("href", "https://example.com/log");
+    await expect(log.getByRole("list", { name: "Finished per stream" })).toContainText("Unfiled");
+
+    // read back from the server after a reload: nothing was only on screen
+    await page.reload();
+    await expect(log.locator(`li[data-day="${today}"]`).getByText(loose, { exact: true })).toBeVisible();
+
+    // edit: text, then file the Unfiled one under a stream; Escape cancels an edit
+    await todayRow.getByRole("button", { name: `Edit ${loose}`, exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(todayRow.getByRole("form")).toHaveCount(0);
+    await todayRow.getByRole("button", { name: `Edit ${loose}`, exact: true }).click();
+    const edit = todayRow.getByRole("form", { name: `Edit ${loose}` });
+    await edit.getByLabel("Text").fill(`${loose} renamed`);
+    await edit.getByRole("button", { name: "Stream" }).click();
+    await page.getByRole("menuitemradio", { name: "Studio" }).click();
+    await edit.getByLabel("Minutes spent").fill("25");
+    await edit.getByRole("button", { name: "Save" }).click();
+    created[0] = `${loose} renamed`;
+    await expect(todayRow.getByText(`${loose} renamed`)).toBeVisible();
+    await expect(todayRow.getByText("25m")).toBeVisible();
+
+    // move an open entry to the week's other end, finish it there, and it stays on that day
+    const target = shift(today, weekday(today) === 6 ? -1 : 6 - weekday(today));
+    await todayRow.getByRole("button", { name: `Edit ${filed}`, exact: true }).click();
+    const move = todayRow.getByRole("form", { name: `Edit ${filed}` });
+    await move.getByRole("button", { name: "Day" }).click();
+    await page.getByRole("menuitemradio").nth(weekday(target)).click();
+    await move.getByRole("button", { name: "Save" }).click();
+    const targetRow = log.locator(`li[data-day="${target}"]`);
+    await expect(targetRow.getByText(filed, { exact: true })).toBeVisible();
+    await expect(todayRow.getByText(filed, { exact: true })).toHaveCount(0);
+    await targetRow.getByRole("checkbox", { name: `Finish ${filed}` }).check({ force: true });
+    await expect(targetRow.locator("li:has(> .sr-only)", { hasText: filed }).getByText("Finished:")).toHaveCount(1);
+    await page.reload();
+    await expect(log.locator(`li[data-day="${target}"]`).getByText(filed, { exact: true })).toBeVisible(); // a finished entry is still on its own day, not today
+    // a finished entry moves too
+    await log.locator(`li[data-day="${target}"]`).getByRole("button", { name: `Edit ${filed}`, exact: true }).click();
+    const again = log.locator(`li[data-day="${target}"]`).getByRole("form", { name: `Edit ${filed}` });
+    await again.getByRole("button", { name: "Day" }).click();
+    await page.getByRole("menuitemradio").nth(weekday(today)).click();
+    await again.getByRole("button", { name: "Save" }).click();
+    await expect(log.locator(`li[data-day="${today}"]`).getByText(filed, { exact: true })).toBeVisible();
+
+    // past day (an earlier week) and future day (two weeks on), both Unfiled; each can be edited, moved and deleted
+    for (const [iso, label] of [[past, "past"], [future, "future"]] as const) {
+      await showWeek(log, today, iso);
+      const text = `${label} ${tag}`;
+      await addEntry(log, page, iso, text);
+      created.push(text);
+      const row = log.locator(`li[data-day="${iso}"]`);
+      await expect(row.getByText("Unfiled", { exact: true })).toBeVisible();
+      await row.getByRole("button", { name: `Edit ${text}`, exact: true }).click();
+      await row.getByRole("form", { name: `Edit ${text}` }).getByLabel("Text").fill(`${text} edited`);
+      await row.getByRole("form").getByRole("button", { name: "Save" }).click();
+      await expect(row.getByText(`${text} edited`)).toBeVisible();
+      created[created.length - 1] = `${text} edited`;
+      // move within the week to its first day, then delete (a confirmation first, which Keep cancels)
+      const first = shift(iso, -weekday(iso));
+      if (first !== iso && (label === "future" || first >= shift(today, -7))) {
+        await row.getByRole("button", { name: `Edit ${text} edited`, exact: true }).click();
+        await row.getByRole("form").getByRole("button", { name: "Day" }).click();
+        await page.getByRole("menuitemradio").nth(0).click();
+        await row.getByRole("form").getByRole("button", { name: "Save" }).click();
+        await expect(log.locator(`li[data-day="${first}"]`).getByText(`${text} edited`)).toBeVisible();
+      }
+      const where = log.locator(`li:has-text("${text} edited")`);
+      await where.getByRole("button", { name: `Delete ${text} edited`, exact: true }).click();
+      await where.getByRole("button", { name: "Keep" }).click();
+      await expect(where.getByText(`${text} edited`)).toBeVisible();
+      await where.getByRole("button", { name: `Delete ${text} edited`, exact: true }).click();
+      await where.getByRole("button", { name: new RegExp(`^Delete “${text}`) }).click();
+      await expect(log.getByText(`${text} edited`)).toHaveCount(0);
+      created.pop();
+    }
+
+    // the current-week entries: delete them from the log too
+    await showWeek(log, today, today);
+    for (const text of [...created]) {
+      const where = log.locator(`li:has-text("${text}")`).last();
+      await where.getByRole("button", { name: `Delete ${text}`, exact: true }).click();
+      await where.getByRole("button", { name: new RegExp(`^Delete “${text.slice(0, 20)}`) }).click();
+      await expect(log.getByText(text, { exact: true })).toHaveCount(0);
+      created.splice(created.indexOf(text), 1);
+    }
+    await page.reload();
+    await expect(log.getByText(tag)).toHaveCount(0); // gone on the server, not just on screen
+  } finally {
+    // whatever a failed run left behind: any item of this run, found through the log's own week reads
+    for (const iso of [today, past, future]) {
+      const days = await (await request.get(`${API}/api/v1/vault/items`, { headers: as, params: { from: iso, to: iso } })).json();
+      for (const item of days.items ?? []) if (item.kind === "task" && String(item.title).includes(tag)) await request.delete(`${API}/api/v1/vault/items/${item.id}`, { headers: as });
+    }
+  }
+});
+
+test("weekly log: a refused change is rolled back and says why; the keyboard reaches every control", async ({ page, context, request }) => {
+  const as = await signIn(context, request);
+  const today = dhakaToday();
+  const text = `rollback ${Date.now().toString(36)}`;
+  const made = await request.post(`${API}/api/v1/vault/items`, { headers: as, data: { text, day: today, stream: "studio" } });
+  expect(made.status()).toBe(201);
+  const id = (await made.json()).id as number;
+  try {
+    await page.goto("/plan");
+    const log = page.locator("#plan-weekly-log");
+    const row = log.locator(`li[data-day="${today}"]`);
+    await expect(row.getByText(text, { exact: true })).toBeVisible();
+
+    expectedRefusal = true;
+    await page.route(new RegExp(`/api/v1/vault/items/${id}$`), (route) => route.request().method() === "PATCH"
+      ? route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ detail: "unknown stream" }) }) : route.continue());
+    // rename + refile: refused, so the old text and group come back and the reason shows
+    await row.getByRole("button", { name: `Edit ${text}`, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const edit = row.getByRole("form", { name: `Edit ${text}` });
+    await expect(edit.getByLabel("Text")).toBeFocused();
+    await edit.getByLabel("Text").fill("should not stick");
+    await page.keyboard.press("Enter");
+    await expect(log.getByRole("alert")).toContainText("unknown stream");
+    await page.unroute(new RegExp(`/api/v1/vault/items/${id}$`));
+    await page.reload();
+    await expect(log.locator(`li[data-day="${today}"]`).getByText(text, { exact: true })).toBeVisible();
+    await expect(log.getByText("should not stick")).toHaveCount(0);
+
+    // the tick box is a real checkbox: Space finishes it
+    const box = log.locator(`li[data-day="${today}"]`).getByRole("checkbox", { name: `Finish ${text}` });
+    await box.focus();
+    await page.keyboard.press("Space");
+    await expect(log.locator(`li[data-day="${today}"] li:has(> .sr-only)`, { hasText: text }).getByText("Finished:")).toHaveCount(1);
+  } finally {
+    await request.delete(`${API}/api/v1/vault/items/${id}`, { headers: as });
+  }
 });

@@ -701,6 +701,7 @@ class ItemCreateIn(ItemFieldsIn, TaskExtrasIn):
     lane: Literal["now", "next", "backlog"] | None = None  # ... or an undated one in this lane of its stream's pipeline (send `stream`); a login sends exactly one (the route checks), a device's `lane` is ignored
     parent_id: int | None = None  # makes it a piece of another item (one level)
     client_id: UUID | None = None  # a capture client's retry key: with a device token, a repeat returns the first item (200)
+    in_log: bool = False  # a login only: the Plan page's weekly log lists the item even with no stream (under "Unfiled"); a device's is ignored
     text: str = Field(min_length=1, max_length=300)
     start_min: int | None = Field(default=None, ge=0, le=1440)  # both omitted = all day
     end_min: int | None = Field(default=None, ge=0, le=1440)
@@ -710,6 +711,7 @@ class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
     text: str | None = Field(default=None, min_length=1, max_length=300)
     day: date | None = None  # reschedules: sets the scheduled date, leaves due and start dates alone (an undated item takes the day)
     parent_id: int | None = None  # a piece of another item; send null to unlink
+    done_on: date | None = None  # the day a finished item counts for (the weekly log files it there); 422 for an item that is not done
     start_min: int | None = Field(default=None, ge=0, le=1440)  # send both null to make it all day
     end_min: int | None = Field(default=None, ge=0, le=1440)
 

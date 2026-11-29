@@ -421,16 +421,27 @@ export interface ItemFields {
   checklist?: ChecklistLine[];
 }
 
-export interface ItemCreate extends ItemFields {
+/** The capture extras of an own item (docs/capture-api.md). */
+export interface ItemExtras {
+  link?: string | null;
+  deadline_at?: string | null;
+  tracked_seconds?: number;
+}
+
+export interface ItemCreate extends ItemFields, ItemExtras {
   day: string;
   text: string;
+  /** The weekly log lists it even with no stream (under Unfiled). */
+  in_log?: boolean;
   /** Both left out = all day. */
   start_min?: number;
   end_min?: number;
 }
 
-export interface ItemPatch extends ItemFields {
+export interface ItemPatch extends ItemFields, ItemExtras {
   text?: string;
+  /** The day a finished item counts for (the weekly log files it there). */
+  done_on?: string;
   /** Reschedules: sets the scheduled date, leaves due and start dates alone. */
   day?: string;
   /** Send both null to make it all day. */
@@ -446,7 +457,7 @@ export interface OverlayIn extends ItemFields {
 }
 
 /** One task in the Plan page's weekly log: on the day it was finished (`on` "done") or, still open, the day it is for ("captured"). */
-export interface WeeklyLogEntry { id: number; text: string; stream: string | null; done: boolean; on: "done" | "captured"; link: string | null; tracked_seconds: number; }
+export interface WeeklyLogEntry { id: number; text: string; stream: string | null; done: boolean; on: "done" | "captured"; link: string | null; tracked_seconds: number; deadline_at?: string | null; }
 /** `stream` null is "Unfiled": captures that named no stream. */
 export interface WeeklyLogStream { stream: string | null; name: string; color: string; done: number; total: number; }
 export interface WeeklyLogData {

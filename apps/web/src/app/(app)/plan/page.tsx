@@ -162,7 +162,7 @@ export default function PlanPage() {
           </section>
           <section id="plan-weekly-log" aria-label="Weekly log" className="mt-6 border border-[var(--border)] bg-[var(--surface)]">
             <Strip n="02" title="Weekly log" aside="finished per stream, and each day's tasks under their stream" />
-            <WeeklyLog reloadKey={pipelines} />
+            <WeeklyLog reloadKey={pipelines} streams={streams} today={dateInTz(now, PLANNER_TZ)} />
           </section>
         </>
       )}
