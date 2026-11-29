@@ -135,12 +135,12 @@ async def _task(db, user_id: int, task_id: int) -> Task:
 
 
 async def _known_stream(db, user_id: int, stream: str | None) -> str | None:
-    """A task's stream must be one the user has defined in some quarter; None means no stream."""
+    """A task's stream must be one the user has defined in some quarter and not archived there; None means no stream."""
     if stream is None:
         return None
-    found = (await db.execute(select(QuarterStream.id).where(
-        QuarterStream.user_id == user_id, QuarterStream.slug == stream).limit(1))).first()
-    if found is None:
+    latest = (await db.execute(select(QuarterStream.status).where(
+        QuarterStream.user_id == user_id, QuarterStream.slug == stream).order_by(QuarterStream.quarter.desc()).limit(1))).first()
+    if latest is None or latest[0] == "archived":  # the latest quarter's row decides, as the capture picker does: archived = gone
         raise ValueError("unknown stream")
     return stream
 
