@@ -208,6 +208,9 @@
       menu.scrollIntoView({ block: 'nearest' });
     }
 
+    // The window or the options changed under an open menu: measure the room again.
+    const replace = () => { if (state.open) place(); };
+
     function open() {
       if (state.open || trigger.disabled) return;
       state.open = true;
@@ -224,6 +227,7 @@
       place();
       reveal();
       document.addEventListener('mousedown', outside, true);
+      window.addEventListener('resize', replace);
       for (const listener of openListeners) listener(true);
       // WebKit does not focus a button on a mouse click: take the focus here, so the keys (Escape first) go to
       // this menu and not to whatever is behind it.
@@ -241,6 +245,7 @@
       trigger.setAttribute('aria-expanded', 'false');
       trigger.removeAttribute('aria-activedescendant');
       document.removeEventListener('mousedown', outside, true);
+      window.removeEventListener('resize', replace);
       for (const listener of openListeners) listener(false);
       if (refocus) trigger.focus();
     }
@@ -304,7 +309,7 @@
         state.disabled = new Set();
         state.active = -1;
         drawTrigger();
-        if (state.open) drawList();
+        if (state.open) { drawList(); place(); }
       },
       setValue(next) {
         const values = Array.isArray(next) ? next : (next == null ? [] : [next]);
@@ -314,7 +319,7 @@
         if (state.open) drawList();
       },
       get value() { return state.multi ? [...state.selected] : ([...state.selected][0] ?? null); },
-      setDisabled(values) { state.disabled = new Set(values); for (const v of values) state.selected.delete(v); drawTrigger(); if (state.open) drawList(); },
+      setDisabled(values) { state.disabled = new Set(values); for (const v of values) state.selected.delete(v); drawTrigger(); if (state.open) { drawList(); place(); } },
       setEnabled(enabled) { trigger.disabled = !enabled; if (!enabled) close(false); },
       close,
       focus() { trigger.focus(); },

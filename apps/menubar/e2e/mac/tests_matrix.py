@@ -853,6 +853,85 @@ def layout_default_size(c):
     assert_layout(c, a, "default-expanded")
 
 
+STREAM_NAMES = ["Soul", "Body", "Kahf", "Alisha Noor", "Distribution", "FnF", "Finance"]
+
+
+@test("layout.stream_menu_fits_dialog_14_streams", "nsevent")
+def layout_stream_menu(c):
+    """Real WKWebView: 14 streams (test stub data, not the owner's), stream and product menus at 100% and 80%.
+    The open menu lies inside the composer dialog, every option can be scrolled into the list and then picked
+    with a native click (the click must land on that option)."""
+    old = c.api.streams
+    c.api.streams = [{"slug": "s%d" % i, "name": "%s %d" % (STREAM_NAMES[i % 7], i), "color": "violet",
+                      "products": [{"slug": "p%d" % p, "name": "Product %d" % p} for p in range(12)] if i == 12 else []}
+                     for i in range(14)]
+    try:
+        a = launch(c, [task(TA)])
+        measure = """(()=>{const box=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom}};
+          const dlg=document.getElementById('voice'), menu=document.querySelector('.dd-open .dd-menu');
+          if(!menu) return {open:false};
+          const list=menu.querySelector('.dd-list'), items=[...list.querySelectorAll('.dd-option')];
+          const d=box(dlg), m=box(menu), bad=[];
+          for(const it of items){const before=dlg.scrollTop; list.scrollTop=0; it.scrollIntoView({block:'nearest'});
+            const r=it.getBoundingClientRect(), l=box(list);
+            if(!(r.top>=l.top-1 && r.bottom<=l.bottom+1 && l.top>=d.top-1 && l.bottom<=d.bottom+1)) bad.push(it.textContent);
+            dlg.scrollTop=before;}
+          list.scrollTop=0;
+          return {open:true, up:!!document.querySelector('.dd-open.dd-up'), n:items.length, dialog:d, menu:m, bad,
+                  scrolls:list.scrollHeight>list.clientHeight, zoom:getComputedStyle(dlg).zoom}})()"""
+        out = {}
+        for size, scale in (("standard", 1.0), ("compact", 0.8)):
+            a.js("(()=>{const s=get('app-size');s.value=%s;s.dispatchEvent(new Event('change',{bubbles:true}));return 1})()" % J(size))
+            time.sleep(0.6)
+            a.js("(expandFromGlance(),1)")
+            a.click("#different")
+            a.wait("voice.open && !!niyyahOptions", 6)
+            time.sleep(0.5)
+            for label, row_n, count in (("streams", 1, 14), ("products", 2, 12)):
+                trigger = "#composer-niyyah .pk-row:nth-of-type(%d) .dd-trigger" % row_n
+                if label == "products":
+                    a.wait("!document.querySelector('#composer-niyyah .pk-row:nth-of-type(2)').hidden", 4, message="stream 12 selected, products visible")
+                a.click(trigger)
+                a.wait("document.querySelector(%s).getAttribute('aria-expanded')==='true'" % J(trigger), 4)
+                time.sleep(0.4)
+                m = a.js(measure)
+                a.snap("stream-menu-%s-%s" % (size, label))
+                key = "%s-%s" % (size, label)
+                out[key] = m
+                check(m["open"], key + ": menu is open", **m)
+                check(float(m["zoom"]) == scale, key + ": app scale applied", zoom=m["zoom"])
+                check(m["n"] == count, key + ": all %d options rendered" % count, **m)
+                check(m["menu"]["top"] >= m["dialog"]["top"] - 0.5 and m["menu"]["bottom"] <= m["dialog"]["bottom"] + 0.5,
+                      key + ": menu rect inside the dialog", **m)
+                check(m["bad"] == [], key + ": every option reachable", **m)
+                if label == "streams":
+                    # last option: scroll into the list, native click, it must be the chosen stream
+                    a.js("(()=>{const l=document.querySelector('.dd-open .dd-list');const it=[...l.querySelectorAll('.dd-option')].pop();it.id='e2e-last';it.scrollIntoView({block:'nearest'});return 1})()")
+                    time.sleep(0.2)
+                    hit = a.js("(()=>{const e=document.getElementById('e2e-last').getBoundingClientRect();const t=document.elementFromPoint((e.left+e.right)/2,(e.top+e.bottom)/2);return !!t&&!!t.closest('#e2e-last')})()")
+                    check(hit, key + ": the last option is hit at its own centre")
+                    a.click("#e2e-last")
+                    a.wait("picker.value.stream==='s13'", 4, message="native click on the last stream picks it")
+                    # now select stream 12 (owns the products) the same way
+                    a.click(trigger)
+                    a.wait("document.querySelector(%s).getAttribute('aria-expanded')==='true'" % J(trigger), 4)
+                    a.js("(()=>{const l=document.querySelector('.dd-open .dd-list');const it=[...l.querySelectorAll('.dd-option')][12];it.id='e2e-s12';it.scrollIntoView({block:'nearest'});return 1})()")
+                    time.sleep(0.2)
+                    a.click("#e2e-s12")
+                    a.wait("picker.value.stream==='s12'", 4)
+                else:
+                    a.key(53)
+                    time.sleep(0.3)
+            a.key(53)   # closes any open menu, then the composer
+            time.sleep(0.3)
+            if a.js("voice.open"):
+                a.js("(voice.close(),1)")
+            time.sleep(0.4)
+        c.note(menus=out)
+    finally:
+        c.api.streams = old
+
+
 @test("layout.first_run_welcome", "nsevent")
 def layout_welcome(c):
     a = c.app.start(api=c.api, welcomed=False)

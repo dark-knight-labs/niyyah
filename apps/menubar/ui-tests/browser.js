@@ -18,14 +18,26 @@ function loadPlaywright() {
   return null;
 }
 
+// Where a Chrome or Chromium lives: CHROME_PATH first, then the usual places on Linux and macOS, then the
+// browsers Playwright downloaded into its cache.
 function findChrome() {
   const cache = path.join(os.homedir(), '.cache', 'ms-playwright');
-  const fromCache = fs.existsSync(cache)
-    ? fs.readdirSync(cache).filter(d => /^chromium-\d+$/.test(d)).sort().reverse()
-      .map(d => path.join(cache, d, 'chrome-linux64', 'chrome'))
-    : [];
-  return [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', ...fromCache]
-    .find(p => p && fs.existsSync(p));
+  const macCache = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright');
+  const downloaded = dir => (fs.existsSync(dir)
+    ? fs.readdirSync(dir).filter(d => /^chromium-\d+$/.test(d)).sort().reverse().flatMap(d => [
+      path.join(dir, d, 'chrome-linux64', 'chrome'),
+      path.join(dir, d, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+      path.join(dir, d, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+    ])
+    : []);
+  return [
+    process.env.CHROME_PATH,
+    '/usr/bin/google-chrome', '/usr/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    path.join(os.homedir(), 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome'),
+    ...downloaded(cache), ...downloaded(macCache),
+  ].find(p => p && fs.existsSync(p));
 }
 
 const playwright = loadPlaywright();
@@ -49,4 +61,4 @@ async function launch(t) {
   return { browser, base: 'http://127.0.0.1:' + server.address().port };
 }
 
-module.exports = { skip, launch };
+module.exports = { skip, launch, findChrome };

@@ -133,3 +133,111 @@ test('dropdown menus stay inside the dialog and every option is reachable', { sk
     });
   }
 });
+
+test('an open menu is placed again when the window resizes', { skip, timeout: 60000 }, async t => {
+  const {browser, base} = await launch(t);
+  const page = await browser.newPage({ viewport: { width: 440, height: 700 } });
+  await page.addInitScript(stubs(1));
+  await page.goto(base + '/panel.html');
+  await page.waitForTimeout(500);
+  try {
+    // a scrolling area that is half the window high (so it shrinks with the window), one 14-option dropdown in it
+    await page.evaluate(() => {
+      const box = document.createElement('div');
+      box.id = 'fit-box';
+      box.style.cssText = 'position:fixed;left:20px;top:20px;width:300px;height:60vh;overflow-y:auto;background:#fff;z-index:99';
+      const pad = document.createElement('div');
+      pad.style.height = '20px';
+      const dd = NiyyahDropdown.create({ label: 'Test', multi: false });
+      dd.setOptions(Array.from({ length: 14 }, (_, i) => ({ value: 'v' + i, label: 'Option ' + i })), []);
+      box.append(pad, dd.el);
+      document.body.append(box);
+    });
+    const fits = () => page.evaluate(() => {
+      const r = e => e.getBoundingClientRect();
+      const box = r(document.getElementById('fit-box')), menu = r(document.querySelector('#fit-box .dd-menu'));
+      return { box: [box.top, box.bottom], menu: [menu.top, menu.bottom], ok: menu.top >= box.top - 0.5 && menu.bottom <= box.bottom + 0.5 };
+    });
+    await page.click('#fit-box .dd-trigger');
+    await page.waitForTimeout(200);
+    assert.equal((await fits()).ok, true, 'fits before the resize');
+    await page.setViewportSize({ width: 440, height: 300 }); // the scrolling area is now 180px high
+    await page.waitForTimeout(300);
+    const small = await fits();
+    assert.equal(small.ok, true, 'after shrinking the window the menu is capped to the new room ' + JSON.stringify(small));
+    await page.setViewportSize({ width: 440, height: 700 });
+    await page.waitForTimeout(300);
+    assert.equal((await fits()).ok, true, 'after growing the window');
+  } finally { await page.close(); }
+});
+
+test('the resize listener is gone once the menu is closed', { skip, timeout: 60000 }, async t => {
+  const {browser, base} = await launch(t);
+  const page = await browser.newPage({ viewport: { width: 440, height: 600 } });
+  await page.addInitScript(stubs(1));
+  await page.goto(base + '/panel.html');
+  await page.waitForTimeout(500);
+  try {
+    await page.click('#different');
+    await page.waitForTimeout(400);
+    await page.click('.pk-row:nth-child(1) .dd-trigger');
+    await page.waitForTimeout(250);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 440, height: 380 });
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.querySelector('.dd-menu').style.maxHeight), '', 'a closed menu is left alone');
+    assert.equal(await page.evaluate(() => Boolean(document.querySelector('.dd-open'))), false);
+  } finally { await page.close(); }
+});
+
+test('an open menu is placed again when its options change', { skip, timeout: 60000 }, async t => {
+  const {browser, base} = await launch(t);
+  const page = await browser.newPage({ viewport: { width: 440, height: 600 } });
+  await page.addInitScript(stubs(1));
+  await page.goto(base + '/panel.html');
+  await page.waitForTimeout(500);
+  try {
+    // a small scrolling area (like the composer dialog) holding one dropdown with 2 options
+    await page.evaluate(() => {
+      const box = document.createElement('div');
+      box.id = 'fit-box';
+      box.style.cssText = 'position:fixed;left:20px;top:20px;width:300px;height:220px;overflow-y:auto;background:#fff;z-index:99';
+      const pad = document.createElement('div');
+      pad.style.height = '90px';
+      const dd = NiyyahDropdown.create({ label: 'Test', multi: false });
+      window.__dd = dd;
+      dd.setOptions([{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], []);
+      box.append(pad, dd.el);
+      document.body.append(box);
+    });
+    await page.click('#fit-box .dd-trigger');
+    await page.waitForTimeout(200);
+    const fits = () => page.evaluate(() => {
+      const r = e => e.getBoundingClientRect();
+      const box = r(document.getElementById('fit-box')), menu = r(document.querySelector('#fit-box .dd-menu'));
+      return { box: [box.top, box.bottom], menu: [menu.top, menu.bottom], ok: menu.top >= box.top - 0.5 && menu.bottom <= box.bottom + 0.5 };
+    });
+    assert.equal((await fits()).ok, true, 'two options fit');
+    // options arrive while the menu is open (a slow load): the menu must be capped again
+    await page.evaluate(() => window.__dd.setOptions(Array.from({ length: 14 }, (_, i) => ({ value: 'v' + i, label: 'Option ' + i })), []));
+    await page.waitForTimeout(200);
+    const after = await fits();
+    assert.equal(after.ok, true, 'after setOptions while open the menu is inside its scroller ' + JSON.stringify(after));
+    // setDisabled while open keeps it placed too
+    await page.evaluate(() => window.__dd.setDisabled(['v1', 'v2']));
+    await page.waitForTimeout(200);
+    assert.equal((await fits()).ok, true, 'after setDisabled while open');
+  } finally { await page.close(); }
+});
+
+test('findChrome honours CHROME_PATH and knows the macOS locations', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-')), 'chrome');
+  fs.writeFileSync(file, '');
+  const {execFileSync} = require('node:child_process');
+  const out = execFileSync(process.execPath, ['-e', "console.log(require('./ui-tests/browser.js').findChrome())"], { env: { ...process.env, CHROME_PATH: file }, cwd: path.join(__dirname, '..') }).toString().trim();
+  assert.equal(out, file);
+  const source = fs.readFileSync(path.join(__dirname, 'browser.js'), 'utf8');
+  assert.match(source, /Applications\/Google Chrome\.app\/Contents\/MacOS\/Google Chrome/);
+  assert.match(source, /chrome-mac-arm64/);
+});
