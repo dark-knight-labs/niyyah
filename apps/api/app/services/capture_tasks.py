@@ -48,7 +48,7 @@ async def patch_for_device(db: AsyncSession, user_id: int, token_id: int, client
 # What a capture may not set. `lane` (no pipeline items) and `parent_id` (a device must not attach to another task) are the point;
 # checklist, start_min/end_min and weight are not in the capture contract. Kept: text, day, stream, products, description, status
 # and the extras (link, deadline_at, tracked_seconds, timer_started_at).
-DEVICE_IGNORED = ("lane", "parent_id", "checklist", "start_min", "end_min", "weight")
+DEVICE_IGNORED = ("lane", "parent_id", "checklist", "start_min", "end_min", "weight", "in_log")
 
 
 def capture_target(day: date | None, fields: dict, today: date) -> tuple[date, dict]:
@@ -87,13 +87,13 @@ async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | No
     """The tasks of one week (Sunday to Saturday, as the Plan page counts weeks) under the stream each belongs to.
 
     A task sits on the day it was finished (`done_on`) or, while it is open, on the day it is for (`scheduled_on`, else the day it
-    was added). Skipped tasks and week objectives are left out. A device capture with no stream is listed under "Unfiled" (last);
+    was added). Skipped tasks and week objectives are left out. A device capture, or an item made from the log itself (`origin` planner_items.LOG_ORIGIN), with no stream is listed under "Unfiled" (last);
     other tasks without a stream are left out. Per stream: `done` finished this week, `total` listed this week (finished + still open).
     `prev_week` / `next_week` are None at the edges of the years the route accepts (2000-W01, 2100-W52)."""
     start, end, label = _week(today, week)
     captured = select(DeviceCapture.task_id)  # a capture without a stream is shown too, as "Unfiled": nothing a capture makes is invisible
     rows = (await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.stream.is_not(None) | Task.id.in_(captured), Task.status != "skipped",
+        Task.user_id == user_id, Task.stream.is_not(None) | Task.id.in_(captured) | (Task.origin == planner_items.LOG_ORIGIN), Task.status != "skipped",
         Task.done_on.between(start, end) | (Task.done.is_(False) & (Task.scheduled_on.between(start, end) |
                                                                      (Task.scheduled_on.is_(None) & Task.added_on.between(start, end)))))
         .order_by(Task.id))).scalars().all()
@@ -108,7 +108,7 @@ async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | No
             continue
         info = streams.get(t.stream) if t.stream else None
         days[on].append({"id": t.id, "text": t.text, "stream": t.stream, "done": t.done, "on": "done" if t.done else "captured",
-                         "link": t.link, "tracked_seconds": t.tracked_seconds or 0})
+                         "link": t.link, "tracked_seconds": t.tracked_seconds or 0, "deadline_at": planner_items.utc(t.deadline_at)})
         row = totals.setdefault(t.stream, {"stream": t.stream, "name": info.name if info else (t.stream or "Unfiled"),
                                            "color": info.color if info else "slate", "done": 0, "total": 0})
         row["total"] += 1

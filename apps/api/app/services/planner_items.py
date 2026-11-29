@@ -16,6 +16,8 @@ from app.services.rules import (
     HASHTAG, MAX_DESCRIPTION_CHARS, clean_minutes, clean_status, clean_subtasks, clean_weight, item_status, item_tags,
 )
 
+# An item a login made from the Plan page's weekly log (`in_log`) carries this origin, so the log lists it even with no stream ("Unfiled").
+LOG_ORIGIN = "weekly-log"
 MAX_RANGE_DAYS = 14
 MAX_KEY_CHARS = 400
 MAX_ORPHAN_LOOKUPS = 10  # Calendar API lookups per read for overlays the range did not show
@@ -214,6 +216,8 @@ async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: 
         await _annotate(db, user_id, task, fields, tags)
         if fields.get("status"):
             set_status(task, fields["status"], today)
+        if fields.get("in_log"):
+            task.origin = LOG_ORIGIN
         db.add(task)
     set_extras(task, fields)
     await db.flush()
@@ -249,6 +253,9 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
     domino's objective follows), a stream must have a pipeline this quarter, a rename keeps its tags and checkpoint."""
     task = await _own_task(db, user_id, task_id)
     planning = planner_work.is_planning(task)
+    left_stream = "stream" in fields and fields["stream"] is None and task.stream is not None
+    if fields.get("done_on") is not None and not (task.done or fields.get("status") == "done"):
+        raise ValueError("done_on needs a finished item")
     if planning and fields.get("status") == "skipped":
         raise ValueError("a pipeline item cannot be skipped: move it to a lane instead")
     text_tags = None
@@ -271,6 +278,10 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
             await planner_work.set_row_done(db, user_id, task, fields["status"] == "done", today)
         else:
             set_status(task, fields["status"], today)
+    if fields.get("done_on") is not None:  # after the status: finishing stamps today, the log's own day wins
+        task.done_on = fields["done_on"]
+    if left_stream and not planning and task.origin is None:  # taken out of its stream from the weekly log: it stays there, as Unfiled
+        task.origin = LOG_ORIGIN
     if "parent_id" in fields:
         await _set_parent(db, task, fields["parent_id"])
     await db.flush()

@@ -107,6 +107,7 @@ class WeeklyLogEntry(BaseModel):
     on: Literal["done", "captured"]  # which date it sits on: the day it was finished, or (still open) the day it is for
     link: str | None
     tracked_seconds: int
+    deadline_at: datetime | None = None  # the exact deadline, so the log can edit it
 
 
 class WeeklyLogDay(BaseModel):

@@ -58,13 +58,28 @@ Login only (a device token gets 403). `prev_week` / `next_week` are `null` at th
  "streams": [{"stream": "kahf", "name": "Kahf", "color": "violet", "done": 3, "total": 5}],
  "days": [{"day": "2026-11-22", "entries": []},
           {"day": "2026-11-23", "entries": [{"id": 412, "text": "Call the bank", "stream": "kahf", "done": true, "on": "done",
-                                              "link": null, "tracked_seconds": 90}]}]}
+                                              "link": null, "tracked_seconds": 90, "deadline_at": null}]}]}
 ```
 
 - A task sits on the day it was **finished** (`done_on`, `on: "done"`) or, while open, on the day it is **for** (`scheduled_on`; else the day it was added) with `on: "captured"`. A task planned three weeks ago and finished today shows today.
 - `streams[].done` = finished this week; `total` = listed this week (finished + open). Only streams with something this week are listed.
 - Left out: skipped tasks, week objectives, and tasks without a stream **unless a device captured them**: those are grouped as `{"stream": null, "name": "Unfiled"}` (entries carry `"stream": null`), listed last, so nothing a capture creates is invisible.
 - `days` always has seven entries, Sunday first.
+- Entries carry `deadline_at` (UTC, or `null`) so the log can edit it.
+
+### Editing the log (logins only)
+
+The Plan page's weekly log creates, edits, moves, finishes and deletes entries on any day of the shown week, under a stream or under Unfiled. It uses the items routes; nothing else is new.
+
+| Action | Call | Notes |
+|---|---|---|
+| Add on a day | `POST /vault/items` `{day, text, stream?, link?, deadline_at?, tracked_seconds?, in_log: true}` | `in_log` makes the log list the item even with no stream (`origin` `weekly-log`). A device token ignores `in_log` (its captures are always listed). `day` follows the task window: 7 days back to 366 ahead (else 422). |
+| Edit | `PATCH /vault/items/{id}` `{text, stream, link, deadline_at, tracked_seconds, status}` | `stream: null` takes the item out of its stream; it stays in the log as Unfiled. |
+| Move an open entry | `PATCH /vault/items/{id}` `{day}` | same task window |
+| Move a finished entry | `PATCH /vault/items/{id}` `{done_on}` | **new**: the day the log files a finished item under. 422 for an item that is not done, or a day outside 2000-01-01 to a year ahead. Finishing from the log sends `{status: "done", done_on: <shown day>}` so the entry stays on its day instead of jumping to today. |
+| Delete | `DELETE /vault/items/{id}` | the app's existing delete (a hard delete; pipeline items follow the pipeline's removal rules). 404 for another user's item. |
+
+Streams follow the existing rule (`_known_stream`): a stream the user never had, or whose latest quarter row is archived, is `422 {"detail": "unknown stream"}`. Device tokens (`nyd_`) stay capture-scoped (PATCH and DELETE on the items routes are 403), export tokens (`nyt_`) are refused everywhere here.
 
 Why captures were not on the Plan page: it only lists pipeline items (rows with a lane under a stream with a pipeline), and a day task has no lane. The weekly log lists tasks by day and stream, so a capture shows there.
 
