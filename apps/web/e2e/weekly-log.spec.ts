@@ -18,11 +18,15 @@ test.beforeEach(({ page }) => {
 });
 test.afterEach(() => { expect(errors, "browser console errors").toEqual([]); });
 
+// One sign-in for the whole file: the sign-in route is rate limited per address, and the full browser run signs in once per test.
+let session: { tokens: { access_token: string; refresh_token: string }; as: { Authorization: string } } | null = null;
 async function login(request: import("@playwright/test").APIRequestContext) {
+  if (session) return session;
   const response = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } });
   expect(response.ok()).toBeTruthy();
   const tokens = await response.json();
-  return { tokens, as: { Authorization: `Bearer ${tokens.access_token}` } };
+  session = { tokens, as: { Authorization: `Bearer ${tokens.access_token}` } };
+  return session;
 }
 
 test("weekly log: a captured task appears under its stream, and finishing it counts", async ({ page, context, request }) => {
