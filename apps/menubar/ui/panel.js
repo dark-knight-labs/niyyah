@@ -11,13 +11,23 @@ if (desktop) document.documentElement.classList.add('desktop');
 const get = id => document.getElementById(id);
 const preferencesKey = 'niyyah-focus-reminders';
 const appSizes = {compact: 0.8, small: 0.9, standard: 1};
-const preferences = {minutes: 5, shake: true, focusSwitch: true, appSize: 'compact'};
+const preferences = {minutes: 5, shake: true, focusSwitch: true, appSize: 'standard'};
+const appSizeMigratedKey = 'niyyah-app-size-100-migrated';
 try {
   const stored = JSON.parse(localStorage.getItem(preferencesKey));
   if (Object.hasOwn(appSizes, stored?.appSize)) preferences.appSize = stored.appSize;
   if ([0, 1, 3, 5, 10, 15, 30, 60].includes(stored?.minutes)) preferences.minutes = stored.minutes;
   if (typeof stored?.shake === 'boolean') preferences.shake = stored.shake;
   if (typeof stored?.focusSwitch === 'boolean') preferences.focusSwitch = stored.focusSwitch;
+  // The default size is 100%. A Compact stored by the old default becomes Standard, once: the flag keeps a
+  // later, deliberate Compact.
+  if (!localStorage.getItem(appSizeMigratedKey)) {
+    if (preferences.appSize === 'compact') {
+      preferences.appSize = 'standard';
+      localStorage.setItem(preferencesKey, JSON.stringify({...stored, appSize: 'standard'}));
+    }
+    localStorage.setItem(appSizeMigratedKey, '1');
+  }
 } catch {}
 const interval = () => preferences.minutes * 60000;
 const storageKey = 'niyyah-focus-task-list';

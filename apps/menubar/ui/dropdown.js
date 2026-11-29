@@ -15,6 +15,8 @@
 
   const SEARCH_OVER = 8;
   const MENU_MAX_PX = 220;
+  const EDGE_PX = 8; // the menu keeps this far from the edge of the scrolling area
+  const MIN_MENU_PX = 48;
 
   // ---- pure logic -----------------------------------------------------------------------------------
   // Indices of the options whose label contains `query` (case-insensitive), in order.
@@ -75,6 +77,20 @@
       if (o === 'auto' || o === 'scroll') return p;
     }
     return document.documentElement;
+  }
+
+  // The part of the scroller you can see, in the same units as getBoundingClientRect (the page itself: the window).
+  function visibleArea(scroller) {
+    if (scroller === document.documentElement) return { top: 0, bottom: window.innerHeight };
+    const r = scroller.getBoundingClientRect();
+    return { top: r.top + scroller.clientTop, bottom: r.top + scroller.clientTop + scroller.clientHeight * cssScale(scroller) };
+  }
+
+  // Rendered size over CSS size: 1 normally, the zoom factor inside `zoom: .8`. Measured, never assumed.
+  function cssScale(node) {
+    const r = node.getBoundingClientRect();
+    const s = node.offsetWidth > 0 ? r.width / node.offsetWidth : (node.offsetHeight > 0 ? r.height / node.offsetHeight : 1);
+    return Number.isFinite(s) && s > 0 ? s : 1;
   }
 
   let uid = 0;
@@ -169,14 +185,26 @@
     }
 
     function place() {
-      // Open upwards when there is not enough room below inside the scrolling area; the menu scrolls itself.
+      // Open on the side with more room, and cap the menu to that room, so it never leaves the scrolling area
+      // (an absolutely placed menu that sticks out of a dialog with overflow:auto is clipped, and unreachable).
       wrap.classList.remove('dd-up');
-      const scroller = nearestScroller(wrap).getBoundingClientRect();
+      menu.style.maxHeight = '';
+      const area = visibleArea(nearestScroller(wrap));
       const at = trigger.getBoundingClientRect();
-      const menuHeight = Math.min(menu.getBoundingClientRect().height, MENU_MAX_PX * 2);
-      const below = scroller.bottom - at.bottom;
-      const above = at.top - scroller.top;
-      if (below < menuHeight && above > below) wrap.classList.add('dd-up');
+      const scale = cssScale(trigger); // device px per CSS px: the panel is scaled with CSS zoom
+      const gap = 3 * scale; // .dd-menu sits 3px off the trigger
+      const natural = menu.getBoundingClientRect().height;
+      const below = area.bottom - at.bottom - gap - EDGE_PX;
+      const above = at.top - area.top - gap - EDGE_PX;
+      const up = natural > below && above > below;
+      if (up) wrap.classList.add('dd-up');
+      const room = Math.max(MIN_MENU_PX, up ? above : below);
+      if (natural > room + 0.5) {
+        const css = room / scale;
+        menu.style.maxHeight = css + 'px';
+        const got = menu.getBoundingClientRect().height; // closed loop: correct a wrong scale once
+        if (got > room + 0.5) menu.style.maxHeight = (css * room / got) + 'px';
+      }
       menu.scrollIntoView({ block: 'nearest' });
     }
 
@@ -208,6 +236,7 @@
       state.open = false;
       openCount--;
       menu.hidden = true;
+      menu.style.maxHeight = '';
       wrap.classList.remove('dd-open', 'dd-up');
       trigger.setAttribute('aria-expanded', 'false');
       trigger.removeAttribute('aria-activedescendant');
@@ -296,7 +325,7 @@
   }
 
   return {
-    SEARCH_OVER, MENU_MAX_PX, filterOptions, stepActive, typeahead, summarize, needsSearch, create,
+    SEARCH_OVER, MENU_MAX_PX, EDGE_PX, filterOptions, stepActive, typeahead, summarize, needsSearch, create,
     anyOpen: () => openCount > 0,
     onOpenChange(listener) { openListeners.add(listener); },
   };

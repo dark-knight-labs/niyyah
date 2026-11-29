@@ -26,7 +26,7 @@ Stack: Tauri 2. `core/` is plain Rust (queue, API client, token store) and is te
 | Dictation (speech recognition of the webview) and bulk "one priority per line" | `ui/panel.js` |
 | Global shortcuts (previous, next, new task, pause), rebindable | `widget.rs` (`set_task_shortcut`) |
 | Tray menu: Capture, Show tasks, Settings, Quit | `main.rs` |
-| Settings window: Always on Top, app size, check-in, shake, reminders, shortcuts, Niyyah connection | `ui/panel.html` |
+| Settings window: Always on Top, app size (default 100%, Standard), check-in, shake, reminders, shortcuts, Niyyah connection | `ui/panel.html` |
 | Local `tasks.json`, atomic writes, mode 0600 | `core/src/taskstore.rs` |
 | Offline queue for the Niyyah side | `core/src/queue.rs` (below) |
 | Software updater | **removed** (no endpoint, no plugin) |
@@ -119,12 +119,16 @@ not tall lists:
 - **Products (optional)**: multi-select with checkmarks, shown only after a stream is chosen and only if it has
   products; nothing preselected.
 - **Main window**: single select. **Also fine to use**: multi-select (the main window is not offered again).
-- Each menu has its own max height and scrolls, opens upwards when there is no room below, and keeps the window
-  from resizing under it. Keyboard: Enter, Space or the arrows open; arrows, Home and End move; Enter or Space
+- Each menu has its own max height and scrolls. It opens on the side with more room and is capped to that room
+  (measured inside the scrolling dialog, through the CSS zoom), so it never sticks out of the dialog and every
+  option stays reachable; it keeps the window from resizing under it. Keyboard: Enter, Space or the arrows open; arrows, Home and End move; Enter or Space
   picks; type to jump; **Esc closes the menu first** (the popup stays open); Tab leaves. Long names get an
   ellipsis and a tooltip.
 
-Checked by `ui-tests/dropdown.test.js` (filter, typeahead, keyboard stepping, summary) and `ui-tests/layout-check.js`
+Checked by `ui-tests/dropdown.test.js` (filter, typeahead, keyboard stepping, summary), `ui-tests/dropdown-fit.test.js`
+(real browser: 14 streams and 12 products at app size 80% and 100%, composer and quick popover, the open menu inside
+its dialog and every option reachable; needs `playwright-core` and Chrome, else it skips: set `PLAYWRIGHT_CORE` and
+`CHROME_PATH`) and `ui-tests/layout-check.js`
 (a Playwright function, run through the Playwright MCP: 20 streams and 30 windows at window heights 600, 480 and
 300; 51 assertions: dialogs and widget inside the window, Save and New Task visible, content scrolls to its last
 child, menus fit and scroll, Tab reaches Save, Esc order). It is not wired into CI.
@@ -245,7 +249,7 @@ cargo test                    # queue, retry, offline-then-online, payload, http
 cargo clippy --all-targets -- -D warnings
 cargo test -- --ignored       # the end-to-end test (see below)
 cd ..
-node --test ui-tests/*.test.js   # timer math, deadlines, link check, reorder, shortcut cycling, payload mapping
+node --test ui-tests/*.test.js   # app size default + migration, dropdown fit (browser, skips without playwright-core), timer math, deadlines, link check, reorder, shortcut cycling, payload mapping
 ```
 
 `src-tauri` (the shell) needs a webview and only builds on the Mac: `cd src-tauri && cargo clippy -- -D warnings`.

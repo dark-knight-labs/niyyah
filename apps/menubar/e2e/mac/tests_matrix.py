@@ -843,6 +843,16 @@ def layout_modes(c):
     check(out["compact-glance"][3] < out["compact-expanded"][3], "the glance is shorter than the expanded popup", frames=out)
 
 
+@test("layout.default_app_size_is_100", "nsevent")
+def layout_default_size(c):
+    # Owner rule: Niyyah Capture opens at 100%, not 80%. A fresh profile must start on Standard.
+    a = launch(c, [task(TA), task(TB)])
+    out = a.js("({size: get('app-size').value, scale: appSizes[preferences.appSize], zoom: getComputedStyle(get('widget')).zoom})")
+    c.note(default_size=out)
+    check(out["size"] == "standard" and out["scale"] == 1 and float(out["zoom"]) == 1, "the default app size is Standard, 100%", **out)
+    assert_layout(c, a, "default-expanded")
+
+
 @test("layout.first_run_welcome", "nsevent")
 def layout_welcome(c):
     a = c.app.start(api=c.api, welcomed=False)
