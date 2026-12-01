@@ -36,7 +36,7 @@ export default function HabitsPage() {
   }
 
   if (loading) return <Spinner />;
-  if (!owner) return <Notice>Habits are private to the vault owner.</Notice>;
+  if (!owner) return <Notice>Sign in to view your habits.</Notice>;
 
   const installing = habits?.habits.filter((h) => h.stage === "installing").length ?? 0;
   const rails = habits?.habits.filter((h) => h.stage === "rails").length ?? 0;

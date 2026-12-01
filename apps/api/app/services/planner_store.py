@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.planner import (
     Goal, LogEntry, NotebookEntry, PlannerCalendarFeed, PlannerHabit, Quarter, QuarterStream, PlannerScheduleBlock, PlannerScheduleSetting, Task,
 )
+from app.services.rules import configured_week_start
 from app.services.rules import (
     MAX_GOALS, STALE_DAYS, URL, Stream, checklist_from_text, checklist_progress, line_hash, quarter_for, weekly_streams,
 )
@@ -140,6 +141,11 @@ async def notebook_entries(db: AsyncSession, user_id: int) -> dict[str, list[dic
             "open": r.is_open if r.kind == "blocker" else None, "url": url.group(0) if url else None,
         })
     return out
+
+
+async def week_start_of(db: AsyncSession, user_id: int) -> int:
+    """The day this user's weeks start on (Monday=0), from their schedule; Sunday when none is saved."""
+    return configured_week_start(await db.scalar(select(PlannerScheduleSetting.meta).where(PlannerScheduleSetting.user_id == user_id)) or {})
 
 
 async def schedule(db: AsyncSession, user_id: int) -> dict | None:

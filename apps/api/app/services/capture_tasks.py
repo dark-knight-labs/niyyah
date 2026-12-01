@@ -33,7 +33,7 @@ async def list_for_device(db: AsyncSession, user_id: int, token_id: int, include
     return [capture_task(task, client_id) for task, client_id in rows]
 
 
-async def patch_for_device(db: AsyncSession, user_id: int, token_id: int, client_id: str, fields: dict, today: date) -> dict | None:
+async def patch_for_device(db: AsyncSession, user_id: int, token_id: int, client_id: str, fields: dict, today: date, *, week_start: int) -> dict | None:
     """Change the fields sent on the task this device created for `client_id`; None when this device has no such task."""
     task = await device_tokens.captured_task(db, user_id, token_id, client_id)
     if task is None:
@@ -41,7 +41,7 @@ async def patch_for_device(db: AsyncSession, user_id: int, token_id: int, client
     changes = {k: v for k, v in fields.items() if k != "done"}
     if "done" in fields and not (fields["done"] and task.done):  # ticking a done task again changes nothing (done_on stays)
         changes["status"] = "done" if fields["done"] else "open"
-    task = await planner_items.update_item(db, user_id, task.id, changes, today)
+    task = await planner_items.update_item(db, user_id, task.id, changes, today, week_start=week_start)
     return capture_task(task, client_id)
 
 
@@ -83,14 +83,14 @@ async def capture_streams(db: AsyncSession, user_id: int, today: date) -> list[d
             for r in [*mine, *carried] if r.status != "archived"]
 
 
-async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | None) -> dict:
-    """The tasks of one week (Sunday to Saturday, as the Plan page counts weeks) under the stream each belongs to.
+async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | None, week_start: int) -> dict:
+    """The tasks of one week (using the same start day as Plan) under the stream each belongs to.
 
     A task sits on the day it was finished (`done_on`) or, while it is open, on the day it is for (`scheduled_on`, else the day it
     was added). Skipped tasks and week objectives are left out. A device capture, or an item made from the log itself (`origin` planner_items.LOG_ORIGIN), with no stream is listed under "Unfiled" (last);
     other tasks without a stream are left out. Per stream: `done` finished this week, `total` listed this week (finished + still open).
     `prev_week` / `next_week` are None at the edges of the years the route accepts (2000-W01, 2100-W52)."""
-    start, end, label = _week(today, week)
+    start, end, label = _week(today, week, week_start)
     captured = select(DeviceCapture.task_id)  # a capture without a stream is shown too, as "Unfiled": nothing a capture makes is invisible
     rows = (await db.execute(select(Task).where(
         Task.user_id == user_id, Task.stream.is_not(None) | Task.id.in_(captured) | (Task.origin == planner_items.LOG_ORIGIN), Task.status != "skipped",
@@ -114,30 +114,30 @@ async def weekly_log(db: AsyncSession, user_id: int, today: date, week: str | No
                                            "color": info.color if info else "slate", "done": 0, "total": 0})
         row["total"] += 1
         row["done"] += 1 if t.done else 0
-    return {"week": label, "start": start, "end": end, "prev_week": _neighbour(start - timedelta(days=1)),
-            "next_week": _neighbour(end + timedelta(days=1)), "streams": sorted(totals.values(), key=lambda r: r["stream"] is None),  # Unfiled last
+    return {"week": label, "start": start, "end": end, "prev_week": _neighbour(start - timedelta(days=1), week_start),
+            "next_week": _neighbour(end + timedelta(days=1), week_start), "streams": sorted(totals.values(), key=lambda r: r["stream"] is None),  # Unfiled last
             "days": [{"day": d, "entries": days[d]} for d in sorted(days)]}
 
 
-def _neighbour(day: date) -> str | None:
+def _neighbour(day: date, week_start: int) -> str | None:
     """The label of the week holding `day`, or None when `_week` would refuse it (outside the years 2000 to 2100)."""
-    label = week_for(day)[2]
+    label = week_for(day, week_start)[2]
     return label if 2000 <= int(label[:4]) <= 2100 else None
 
 
-def _week(today: date, week: str | None) -> tuple[date, date, str]:
+def _week(today: date, week: str | None, week_start: int) -> tuple[date, date, str]:
     """Bounds of `week` ('2026-W48'; default: the week holding `today`)."""
     if week is None:
-        return week_for(today)
+        return week_for(today, week_start)
     try:
         year, number = int(week[:4]), int(week[6:])
         if week[4:6] != "-W" or not 1 <= number <= 53 or not 2000 <= year <= 2100:
             raise ValueError
-        # week_for numbers a Sunday-Saturday week by the ISO week of its Tuesday
+        # week_for numbers a configured week by the ISO week of its Tuesday
         tuesday = date.fromisocalendar(year, number, 2)
     except (ValueError, IndexError):
         raise ValueError("week must look like 2026-W48, in the years 2000 to 2100")
-    return week_for(tuesday)
+    return week_for(tuesday, week_start)
 
 
 async def _all_stream_rows(db: AsyncSession, user_id: int) -> list[QuarterStream]:

@@ -72,3 +72,10 @@ Collision detection compares normalized (path, method) pairs. Core routes are re
 - **Web slots or declarative panels.** There is no consumer yet, and it would add a schema and touch the web build. For now the web calls plugin routes through `api-client.ts`.
 - **A `DataSource` interface.** Nothing in core would call it, so it would freeze an unused API. Add it when a second consumer exists.
 - Plugin migrations or models, hot reload and sandboxing.
+
+## Week start
+
+Weeks start on the user's `week_start` (0 = Monday ... 6 = Sunday; Sunday while none is saved), stored in the schedule's per-user JSON. The planner services take it as a required argument (`week_for(day, week_start)` in `app/services/rules.py`). Two names a plugin may already call keep working without it:
+
+- `rules.week_for(day)` returns the default (Sunday) range and label, which is what a user who never saved a week start sees. A plugin that wants the user's own weeks passes `planner_store.week_start_of(db, user_id)`.
+- `planner_work.update_objective(..., week_start=None)` reads the user's `week_start` when it is omitted, so its writes land in the week the web app shows.

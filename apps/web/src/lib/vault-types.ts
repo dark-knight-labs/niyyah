@@ -271,7 +271,7 @@ export interface BlockConfig {
 }
 export interface BlocksConfigData { blocks: BlockConfig[] }
 export interface ScheduleRowIn { block: string; start: string; end: string; what: string; stream: string | null }
-export interface ScheduleMetaIn { city: string | null; lat: number | null; lon: number | null; tz: string; method: string; madhab: string; weekend_days: string[] }
+export interface ScheduleMetaIn { city: string | null; lat: number | null; lon: number | null; tz: string; method: string; madhab: string; weekend_days: string[]; week_start?: number }
 export interface ScheduleConfigIn { meta: ScheduleMetaIn; weekday: ScheduleRowIn[]; weekend: ScheduleRowIn[] }
 export interface FeedData { id: number; name: string; host: string; color: string | null; email: string | null }
 

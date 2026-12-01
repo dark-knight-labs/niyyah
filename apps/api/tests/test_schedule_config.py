@@ -37,5 +37,20 @@ async def test_validation(db_client):
     for over, word in cases:
         res = await put(**over)
         assert res.status_code == 422 and word in res.json()["detail"].lower(), (over, res.text)
+    for invalid in [-1, 7, "1", True]:
+        assert (await put(meta={**META, "week_start": invalid})).status_code == 422
+    saved = await put(meta={**META, "week_start": 6})
+    assert saved.json()["meta"]["week_start"] == 6
+    assert (await put(meta={**META, "week_start": 0})).json()["meta"]["week_start"] == 0
+    assert (await put()).json()["meta"]["week_start"] == 0  # an older client omits the setting: the saved choice stays
     assert (await put(meta={**META, "lat": None, "lon": None})).status_code == 200  # a new account may not have a location yet
     assert (await put(meta={**META, "lat": 10, "lon": None})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_week_start_is_unset_until_someone_saves_it(db_client):
+    """Sunday is the default without writing anything: the saved schedule carries no key, and a save that does not send it adds none."""
+    client, _ = db_client
+    assert "week_start" not in (await client.get("/api/v1/vault/schedule")).json()["meta"]
+    again = await client.put(C, json={"meta": META, "weekday": [ROW], "weekend": [ROW]})
+    assert again.status_code == 200 and "week_start" not in again.json()["meta"]

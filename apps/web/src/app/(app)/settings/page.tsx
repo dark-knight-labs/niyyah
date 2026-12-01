@@ -29,11 +29,12 @@ export default function SettingsPage() {
 
   const load = useCallback(async () => {
     const [cfg, sched, quarter, goals] = await Promise.all([vaultApi.blocksConfig(), vaultApi.schedule(), vaultApi.quarter().catch(() => null), vaultApi.goals()]);
+    // week_start stays undefined (and out of the saved JSON) until the user picks one: an unset week start is the Sunday default.
     const next: Draft = {
       blocks: cfg.blocks,
       goals: goals.items.map((x) => ({ title: x.title, value: x.value, caption: x.caption, checklist: x.checklist, progress: x.checklist.length ? null : x.progress })),
       meta: { city: sched.meta.city, lat: sched.meta.lat, lon: sched.meta.lon, tz: sched.meta.tz, method: sched.meta.method.toLowerCase(),
-        madhab: sched.meta.madhab.toLowerCase(), weekend_days: sched.meta.weekend_days },
+        madhab: sched.meta.madhab.toLowerCase(), weekend_days: sched.meta.weekend_days, week_start: sched.meta.week_start },
       weekday: toRows(sched.days.weekday), weekend: toRows(sched.days.weekend),
     };
     setDraft(next);

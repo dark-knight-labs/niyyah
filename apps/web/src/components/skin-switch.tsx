@@ -1,26 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SKIN_KEY, SKINS, type SkinId } from "@/lib/skins";
 
-const KEY = "niy-skin";
-
-/** The available skins. "paper" is the default and sets no attribute. Add one here and as a :root[data-skin] block in globals.css. */
-export const SKINS = [
-  { id: "paper", label: "Paper (current)" },
-  { id: "admin", label: "Admin (blue-gray, IBM Plex)" },
-  { id: "artcraft", label: "ArtCraft (blueprint, square)" },
-  { id: "minimal", label: "Minimal (editorial mono)" },
-  { id: "brutalist", label: "Brutalist (terminal, red)" },
-  { id: "editorial", label: "Editorial (cream, serif)" },
-  { id: "oled", label: "OLED (black, emerald)" },
-  { id: "nextup", label: "Next Up (blue, system font)" },
-] as const;
-
-type SkinId = (typeof SKINS)[number]["id"];
-const IDS = SKINS.map((s) => s.id);
-
-/** Runs before first paint: ?skin=<id> wins and is remembered; otherwise the remembered skin. */
-export const SKIN_BOOT = `try{var ids=${JSON.stringify(IDS)},k="${KEY}",q=new URLSearchParams(location.search).get("skin");if(q&&ids.indexOf(q)>=0)localStorage.setItem(k,q);var s=localStorage.getItem(k);if(s&&s!=="paper"&&ids.indexOf(s)>=0)document.documentElement.setAttribute("data-skin",s)}catch(e){}`;
+export { SKINS };
 
 /** Skin select for the account menu. The choice is remembered in localStorage and shown through the data-skin attribute. */
 export function SkinSelect({ className = "" }: { className?: string }) {
@@ -31,7 +14,7 @@ export function SkinSelect({ className = "" }: { className?: string }) {
     setSkin(next);
     if (next === "paper") document.documentElement.removeAttribute("data-skin");
     else document.documentElement.setAttribute("data-skin", next);
-    try { localStorage.setItem(KEY, next); } catch { /* private mode: the choice just does not stick */ }
+    try { localStorage.setItem(SKIN_KEY, next); } catch { /* private mode: the choice just does not stick */ }
   }
 
   return (

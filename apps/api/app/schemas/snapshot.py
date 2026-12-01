@@ -39,6 +39,13 @@ class SnapSchedule(_Loose):
     meta: dict = {}
     days: dict[str, list[SnapScheduleRow]] = {}
 
+    @field_validator("meta")
+    @classmethod
+    def _week_start(cls, meta):
+        if "week_start" in meta and (type(meta["week_start"]) is not int or not 0 <= meta["week_start"] <= 6):
+            raise ValueError("week_start must be an integer from 0 to 6")
+        return meta
+
     @field_validator("days")
     @classmethod
     def _day_types(cls, days):

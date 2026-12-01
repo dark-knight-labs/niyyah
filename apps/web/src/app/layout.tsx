@@ -18,7 +18,8 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/archivo";
 import "./globals.css";
-import { SKIN_BOOT } from "@/components/skin-switch";
+import { SKIN_BOOT } from "@/lib/skins";
+import { THEME_BOOT } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "Niyyah - Muslim Productivity",
@@ -28,7 +29,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <head><script dangerouslySetInnerHTML={{ __html: SKIN_BOOT }} /></head>
+      <head><script dangerouslySetInnerHTML={{ __html: THEME_BOOT + SKIN_BOOT }} /></head>
       <body className="antialiased min-h-screen">{children}</body>
     </html>
   );

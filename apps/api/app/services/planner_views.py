@@ -28,8 +28,8 @@ def quarter_response(data: dict, label: str, today: date) -> QuarterResponse:
     )
 
 
-def objectives_response(parsed: list[dict], streams, today: date) -> ObjectivesResponse:
-    start, end, label = week_for(today)
+def objectives_response(parsed: list[dict], streams, today: date, week_start: int) -> ObjectivesResponse:
+    start, end, label = week_for(today, week_start)
     by_id = {s.id: s for s in streams}
     items = [{**i, "name": by_id[i["stream"]].name, "color": by_id[i["stream"]].color, "icon": by_id[i["stream"]].icon}
              for i in parsed]
@@ -45,11 +45,11 @@ def tab_quarters(today: date, goals: dict[str, list[dict]]) -> list[str]:
 
 def pipelines_response(streams, items_by_stream: dict[str, list[dict]], today: date,
                        ended: dict[str, list[dict]] | None = None, products: dict[str, list[dict]] | None = None,
-                       goals: dict[str, list[dict]] | None = None) -> PipelinesResponse:
+                       goals: dict[str, list[dict]] | None = None, *, week_start: int) -> PipelinesResponse:
     out = [{**stream_info(s), "items": items_by_stream.get(s.id, []), "ended_goals": (ended or {}).get(s.id, []),
             "products": (products or {}).get(s.id, []), "quarter_goals": (goals or {}).get(s.id, [])}
            for s in streams if s.goal and not s.archived]
-    return PipelinesResponse(week=week_for(today)[2], now_limit=NOW_LIMIT, stale_days=STALE_DAYS, streams=out,
+    return PipelinesResponse(week=week_for(today, week_start)[2], now_limit=NOW_LIMIT, stale_days=STALE_DAYS, streams=out,
                              quarters=tab_quarters(today, goals or {}))
 
 

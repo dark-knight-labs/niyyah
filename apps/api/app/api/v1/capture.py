@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.vault import _item_run, _local_now
+from app.api.v1.vault import _calendar, _item_run
 from app.core.database import get_db
 from app.core.deps import get_capture_user
 from app.models.user import User
@@ -52,7 +52,7 @@ class CaptureOptions(BaseModel):
 @router.get("/options", response_model=CaptureOptions)
 async def capture_options(user: User = Depends(get_capture_user), db: AsyncSession = Depends(get_db)):
     """What a capture client needs to fill its pickers. Read-only; names and slugs only."""
-    now = _local_now()
+    now = (await _calendar(db, user)).now
     sched = await planner_store.schedule(db, user.id)
     weekend = (sched or {}).get("meta", {}).get("weekend_days", ["sat", "sun"])
     day = "weekend" if _DAYS[now.weekday()] in weekend else "weekday"
@@ -87,8 +87,8 @@ async def patch_capture_task(client_id: UUID, data: CaptureTaskPatch, request: R
     token_id = _device_token_id(request)
     user_id = user.id  # read now: a rollback expires the user object
     fields = data.model_dump(exclude_unset=True)
-    today = _local_now().date()
-    result = await _item_run(db, lambda: capture_tasks.patch_for_device(db, user_id, token_id, str(client_id), fields, today))
+    cal = await _calendar(db, user)
+    result = await _item_run(db, lambda: capture_tasks.patch_for_device(db, user_id, token_id, str(client_id), fields, cal.today, week_start=cal.week_start))
     if result is None:
         raise HTTPException(status_code=404, detail="No task for this client_id on this device")
     return result

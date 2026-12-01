@@ -67,19 +67,6 @@ export const plainTags = (tags: string[] | undefined, products: ProductData[]): 
   return (tags ?? []).filter((t) => !known.has(tagSlug(t)));
 };
 
-/** Monday of the week of a day, "YYYY-MM-DD". */
-export function weekStart(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
-}
-
-/** Days checked (done or its minimum, as the habit board counts them) in the week of `today`. */
-export function weekChecks(h: Pick<HabitData, "days">, today: string): number {
-  const start = weekStart(today);
-  return Object.keys(h.days ?? {}).filter((d) => d >= start && d <= today).length;
-}
-
 /** A habit's Plan block: the API's `plan_block`; older answers fall back to `stream`. */
 export const planBlockOf = (h: Pick<HabitData, "stream" | "plan_block">): string | null => (h.plan_block !== undefined ? h.plan_block : h.stream) ?? null;
 

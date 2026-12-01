@@ -235,7 +235,7 @@ async def _log_fields(db: AsyncSession, user_id: int, text: str | None, fields: 
     return label, fields
 
 
-async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: dict, today: date) -> Task:
+async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: dict, today: date, *, week_start: int) -> Task:
     """A new own item scheduled on `day`, or an undated pipeline item in `lane`; `#word`s in its text become tags. No time = all day."""
     lane = fields.get("lane")
     if (day is None) == (lane is None):
@@ -281,11 +281,11 @@ async def _create_planning(db: AsyncSession, user_id: int, lane: str, fields: di
     _set_time(task, fields)
     await _annotate(db, user_id, task, {k: v for k, v in fields.items() if k != "stream"}, list(task.products or []))
     if fields.get("status") == "done":  # born done (a capture client that already finished it): the pipeline's own tick
-        await planner_work.set_row_done(db, user_id, task, True, today)
+        await planner_work.set_row_done(db, user_id, task, True, today, week_start=week_start)
     return task
 
 
-async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict, today: date) -> Task:
+async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict, today: date, *, week_start: int) -> Task:
     """Change the fields sent. `day` reschedules (scheduled_on; due and start dates stay); a time needs a scheduled day.
 
     A pipeline item (an item with a lane) keeps the pipeline's rules: done goes to the Done lane and back to Now (a small
@@ -318,7 +318,7 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
     set_extras(task, fields)
     if "status" in fields:
         if planning:
-            await planner_work.set_row_done(db, user_id, task, fields["status"] == "done", today)
+            await planner_work.set_row_done(db, user_id, task, fields["status"] == "done", today, week_start=week_start)
         else:
             set_status(task, fields["status"], today)
     if fields.get("done_on") is not None:  # after the status: finishing stamps today, the log's own day wins
@@ -331,10 +331,10 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
     return task
 
 
-async def remove_item(db: AsyncSession, user_id: int, task_id: int, today: date) -> None:
+async def remove_item(db: AsyncSession, user_id: int, task_id: int, today: date, *, week_start: int) -> None:
     task = await _own_task(db, user_id, task_id)
     if planner_work.is_planning(task):  # a pipeline item: its objective is cleared as the pipeline remove does
-        await planner_work.remove_row(db, user_id, task, today)
+        await planner_work.remove_row(db, user_id, task, today, week_start=week_start)
     else:
         await db.execute(update(Task).where(Task.parent_id == task.id).values(parent_id=None))
         await db.delete(task)

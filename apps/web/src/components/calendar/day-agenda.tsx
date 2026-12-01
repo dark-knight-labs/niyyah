@@ -42,7 +42,7 @@ export function DayAgenda({ cd, colours, h }: { cd: CalDay; colours: string[]; h
                 {here.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     {here.map((p) => (
-                      <span key={p.name} className={`inline-flex items-center gap-1.5 rounded-full border px-2 text-[11px] font-bold leading-5 ${p.next ? "border-[var(--accent)] text-[var(--accent)]" : "border-[var(--foreground)]"}`}>
+                      <span key={p.name} className={`inline-flex items-center gap-1.5 rounded-full border px-2 text-micro font-bold leading-5 ${p.next ? "border-[var(--accent)] text-[var(--accent)]" : "border-[var(--foreground)]"}`}>
                         <span aria-hidden="true" className={`h-1.5 w-1.5 rotate-45 ${p.next ? "bg-[var(--accent)]" : "bg-[var(--foreground)]"}`} />{p.label}
                         <span className="font-mono text-[10.5px] font-medium text-[var(--muted-foreground)]">{formatMinutes(p.min)}</span>
                       </span>

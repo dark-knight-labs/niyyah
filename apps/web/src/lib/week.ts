@@ -11,7 +11,11 @@ export const fmtDay = (iso: string, opts: Intl.DateTimeFormatOptions) =>
 /** An ISO date shifted by whole days (as UTC, so the day never shifts). */
 export const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-/** The Sunday that starts the ISO date's calendar week (Sunday to Saturday). */
-export function sundayOf(iso: string): string {
-  return addDays(iso, -new Date(`${iso}T00:00:00Z`).getUTCDay()); // getUTCDay: 0 = Sunday
+/** The week start every user has until they save another (Sunday): the API's `DEFAULT_WEEK_START`. Monday is planned for Phase 2. */
+export const DEFAULT_WEEK_START = 6;
+
+/** First day of the week containing an ISO date (Monday=0 ... Sunday=6). Sunday until a user saves another start. */
+export function startOfWeek(iso: string, weekStart = DEFAULT_WEEK_START): string {
+  const weekday = (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
+  return addDays(iso, -((weekday - weekStart + 7) % 7));
 }

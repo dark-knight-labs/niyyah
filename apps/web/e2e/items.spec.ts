@@ -553,6 +553,9 @@ test("rail: Ctrl+B and the sidebar button hide and show it; mode and stars sit u
   await openOverview(page);
   const rail = page.getByRole("region", { name: "This week" });
   await expect(rail).toBeVisible();
+  // A01: the undated Now item belongs here; the Next item belongs only on Plan.
+  await expect(rail.getByRole("link", { name: "Wire the router" })).toBeVisible();
+  await expect(rail.getByText("Plan the DNS cutover")).toHaveCount(0);
   // A vote makes today's note, which carries the mode and the stars.
   const voted = page.waitForResponse((r) => r.url().includes("/vault/") && r.request().method() !== "GET");
   await page.getByRole("group", { name: "Soul vote" }).getByRole("button", { name: "Soul 1 star" }).click();
@@ -809,13 +812,13 @@ test("one bar: menus opened from the header paint above the calendar", async ({ 
 test("one bar: a day with several all-day items shows a count; its list opens on top, inside the window, and closes on Esc", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openOverview(page);
-  for (const t of ["Lane one", "Lane two"]) await quickAdd(page, `${t} sat #lane`);
-  const sat = (await page.locator("[data-allday][data-day]").last().getAttribute("data-day"))!;
-  const count = page.locator(`[data-allday-count="${sat}"]`);
+  const lastDay = (await page.locator("[data-allday][data-day]").last().getAttribute("data-day"))!;
+  for (const t of ["Lane one", "Lane two"]) await quickAdd(page, `${t} ${wordOf(lastDay)} #lane`);
+  const count = page.locator(`[data-allday-count="${lastDay}"]`);
   await expect(count).toHaveAccessibleName(/: 2 tasks/);
-  await expect(allDayTask(page, sat, "Lane one")).toBeHidden(); // in the DOM, list closed
+  await expect(allDayTask(page, lastDay, "Lane one")).toBeHidden(); // in the DOM, list closed
   await count.click();
-  const list = page.locator(`[data-allday-list="${sat}"]`);
+  const list = page.locator(`[data-allday-list="${lastDay}"]`);
   await expect(list).toBeVisible();
   const box = (await list.boundingBox())!;
   expect(box.x + box.width, "the last day's list stays inside the window").toBeLessThanOrEqual(1440);
@@ -826,17 +829,17 @@ test("one bar: a day with several all-day items shows a count; its list opens on
   // Drag one out of the list onto the grid: it becomes timed, the drag state resets and the list is closed.
   await count.click();
   const patched = page.waitForResponse((r) => r.url().includes("/vault/items/") && r.request().method() === "PATCH");
-  await allDayTask(page, sat, "Lane two").dragTo(grid(page, sat), { targetPosition: { x: 20, y: 200 } });
+  await allDayTask(page, lastDay, "Lane two").dragTo(grid(page, lastDay), { targetPosition: { x: 20, y: 200 } });
   await patched;
-  await expect(grid(page, sat).locator('[data-item^="t:"]').filter({ hasText: "Lane two" })).toBeVisible();
+  await expect(grid(page, lastDay).locator('[data-item^="t:"]').filter({ hasText: "Lane two" })).toBeVisible();
   await expect(list).toBeHidden();
   // One item left: it shows in the cell itself, and the day still has an add button.
   await expect(count).toHaveCount(0);
-  await expect(allDayTask(page, sat, "Lane one")).toBeVisible();
-  await allDay(page, sat).getByRole("button", { name: /^Add a task on / }).click();
+  await expect(allDayTask(page, lastDay, "Lane one")).toBeVisible();
+  await allDay(page, lastDay).getByRole("button", { name: /^Add a task on / }).click();
   const made = page.waitForResponse((r) => r.url().endsWith("/vault/items") && r.request().method() === "POST");
-  await page.getByRole("textbox", { name: `New task for ${sat}` }).fill("Lane three");
-  await page.getByRole("textbox", { name: `New task for ${sat}` }).press("Enter");
+  await page.getByRole("textbox", { name: `New task for ${lastDay}` }).fill("Lane three");
+  await page.getByRole("textbox", { name: `New task for ${lastDay}` }).press("Enter");
   expect((await made).status()).toBe(201);
   await expect(count).toHaveAccessibleName(/: 2 tasks/);
 });

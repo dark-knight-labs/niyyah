@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { gateShare, weekChecks, weekLabel } from "@/lib/plan-v3";
+import { gateShare, weekLabel } from "@/lib/plan-v3";
 import { GoalRef, quarterText } from "@/lib/plan-v2";
 import { vaultApi } from "@/lib/vault-api";
 import { HabitData, HabitFields, HabitsData } from "@/lib/vault-types";
@@ -40,7 +40,7 @@ export function WeekTicks({ habits, today, dim, busy, runHabits, onPick }: {
     <div className="mb-1.5 border-b border-[var(--border)] pb-1" aria-label="Habits this week">
       <Link href="/habits" className={`${link} block text-right`}>Habits →</Link>
       {habits.map((h) => {
-        const n = weekChecks(h, today);
+        const n = h.weeks.find((week) => week.current)?.count ?? 0;
         const checkedToday = h.today !== null;
         return (
           <div key={h.id} data-habit-week={h.id} className={`flex min-h-6 items-center gap-1.5 ${dim(h) ? "opacity-30" : ""}`}>

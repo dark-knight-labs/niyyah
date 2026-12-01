@@ -68,6 +68,12 @@ async def replace_schedule(db, user_id: int, meta: dict, weekday: list[dict], we
     blocks = {r.key: r.archived for r in (await db.execute(select(PlannerBlock).where(PlannerBlock.user_id == user_id))).scalars().all()}
     days = {"weekday": _rows(weekday, "weekday", blocks, stream_ids), "weekend": _rows(weekend, "weekend", blocks, stream_ids)}
     setting = (await db.execute(select(PlannerScheduleSetting).where(PlannerScheduleSetting.user_id == user_id))).scalar_one_or_none()
+    # Older clients replace the schedule without knowing about this preference.
+    # Keep their writes and exports byte-for-byte compatible when it is unset.
+    if "week_start" in meta:
+        clean_meta["week_start"] = meta["week_start"]
+    elif setting is not None and "week_start" in setting.meta:
+        clean_meta["week_start"] = setting.meta["week_start"]
     if setting is None:
         db.add(PlannerScheduleSetting(user_id=user_id, meta=clean_meta))
     else:

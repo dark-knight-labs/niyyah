@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "@/lib/api-client";
 import { advisorApi, type Proposal } from "@/lib/advisor-api";
 import { ASK_TIMEOUT_MS, QUICK_PROMPTS, askErrorMessage, askWithTimeout, decide, filteredNote, isAbort, kindLabel, probeAdvisor } from "@/lib/advisor";
 import { parseMarkdown, type Block, type Span } from "@/lib/markdown";
@@ -75,7 +76,12 @@ export function AdvisorPanel({ onApplied }: { onApplied: () => Promise<unknown> 
 
   useEffect(() => {
     let live = true;
-    void probeAdvisor(advisorApi).then((list) => { if (live) setProposals(list); });
+    void api.get<{ name: string }[]>("/plugins").then(async (plugins) => {
+      if (live && plugins.some((plugin) => plugin.name === "advisor")) {
+        const list = await probeAdvisor(advisorApi);
+        if (live) setProposals(list);
+      }
+    }).catch(() => { /* Plugin discovery is optional. */ });
     return () => { live = false; };
   }, []);
 
@@ -192,7 +198,7 @@ export function AdvisorPanel({ onApplied }: { onApplied: () => Promise<unknown> 
               {pending.map((p) => (
                 <li key={p.id} className="grid gap-1.5 border-t border-[var(--border)] py-2 first:border-t-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="mono rounded bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">{kindLabel(p.kind)}</span>
+                    <span className="mono rounded bg-[var(--muted)] px-1.5 py-0.5 text-micro font-bold uppercase tracking-wider">{kindLabel(p.kind)}</span>
                     <span className="text-sm">{p.text || p.summary}</span>
                   </div>
                   {p.reason && <p className="text-xs text-[var(--muted-foreground)]">Why: {p.reason}</p>}
@@ -211,7 +217,7 @@ export function AdvisorPanel({ onApplied }: { onApplied: () => Promise<unknown> 
                 <ul className="mt-2 grid">
                   {recent.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-baseline gap-2 border-t border-[var(--border)] py-1.5 text-sm first:border-t-0">
-                      <span className="mono rounded bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">{p.status}</span>
+                      <span className="mono rounded bg-[var(--muted)] px-1.5 py-0.5 text-micro font-bold uppercase tracking-wider">{p.status}</span>
                       <span className="text-[var(--muted-foreground)]">{kindLabel(p.kind)}</span>
                       <span>{p.summary || p.text}</span>
                     </li>

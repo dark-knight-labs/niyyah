@@ -9,7 +9,7 @@ import { fmtDay } from "@/lib/week";
 import { MICRO } from "@/components/calendar/item-bits";
 
 export const CHIP = "inline-flex min-h-8 items-center whitespace-nowrap border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)] disabled:opacity-40";
-const SMALL = `${CHIP} min-h-7 px-2 text-[11px]`;
+const SMALL = `${CHIP} min-h-7 px-2 text-micro`;
 /** A borderless icon button (the sidebar toggle): it is an action, not a mode, so it never shows a pressed fill. */
 const ICON = "inline-grid h-8 min-w-8 shrink-0 place-items-center px-1 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]";
 const PANEL = "absolute top-full z-40 mt-1 grid min-w-[12rem] gap-2.5 border border-[var(--border)] bg-[var(--background)] p-2.5 shadow-[0_8px_24px_rgb(0_0_0/0.15)]";

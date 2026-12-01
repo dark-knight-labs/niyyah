@@ -56,7 +56,7 @@ export function usePlanner(): Planner {
       const [q, p, o, n, sc] = await Promise.allSettled([vaultApi.quarter(), vaultApi.pipelines(), vaultApi.objectives(), vaultApi.notebooks(), vaultApi.schedule()]);
       if (mine !== seq.current) return;
       if (q.status === "fulfilled") { setQuarter(q.value); setQuarterError(null); }
-      else setQuarterError((q.reason as ApiError).status === 404 ? "This quarter's note is not in the synced vault yet." : message(q.reason, "Could not load the quarter."));
+      else setQuarterError((q.reason as ApiError).status === 404 ? "No plan for this quarter yet." : message(q.reason, "Could not load the quarter."));
       if (p.status === "fulfilled") setPipelines(p.value);
       if (o.status === "fulfilled") setObjectives(o.value);
       if (n.status === "fulfilled") setNotebooks(n.value);

@@ -3,14 +3,15 @@
  *   npx tsx scripts/plan-rules-check.ts <export.json> <today YYYY-MM-DD>
  * Runs the same src/lib/plan-rules.ts the Plan page uses and prints JSON:
  *   { week, current, carried: [ids], carriedPick: { stream: id }, overdue: [ids], monthTab: [ids] }
- * It never writes anything. "current" is the calendar month of today; "week" is the ISO week of today.
+ * It never writes anything. "current" is the calendar month of today; "week" is the ISO week of the Tuesday in the configured range.
  */
+import { addDays, startOfWeek } from "../src/lib/week";
 import { readFileSync } from "node:fs";
 import { MONTHS, carriedFrom, carriedPick, monthTab, overdue, type RuleItem } from "../src/lib/plan-rules";
 
 interface ExportItem { id?: number | null; stream: string; lane: string; checkpoint?: string | null; focus_week?: string | null; done?: boolean }
 interface ExportObjective { week: string; stream: string; text?: string }
-export interface ExportV1 { pipeline_items?: ExportItem[]; week_objectives?: ExportObjective[]; quarters?: { label: string }[] }
+export interface ExportV1 { schedule?: { meta?: { week_start?: number } } | null; pipeline_items?: ExportItem[]; week_objectives?: ExportObjective[]; quarters?: { label: string }[] }
 
 export interface CheckResult {
   week: string;
@@ -33,7 +34,8 @@ export function isoWeekOf(today: string): string {
 }
 
 export function check(exp: ExportV1, today: string): CheckResult {
-  const week = isoWeekOf(today);
+  const first = exp.schedule?.meta?.week_start ?? 0;
+  const week = isoWeekOf(addDays(startOfWeek(today, first), (1 - first + 7) % 7));
   const current = MONTHS[Number(today.slice(5, 7)) - 1];
   const items = (exp.pipeline_items ?? []).map((it, idx) => ({
     key: it.id != null ? String(it.id) : `#${idx}`,

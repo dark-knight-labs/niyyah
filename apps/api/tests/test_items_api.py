@@ -215,11 +215,11 @@ async def test_legacy_task_reads_return_only_own_tasks_with_overlays_present(db_
 
 @pytest.mark.asyncio
 async def test_overlay_annotates_an_event_and_never_overrides_its_title_or_time(db_client, monkeypatch):
-    client, today = db_client
+    client, today = db_client  # the feed times are UTC; the sample user is in Dhaka (+6), where the events are shown
     await add_feed(1, "Personal", "https://example.test/p.ics")
     serve(monkeypatch, {"p.ics": ics(today)})
     weekly = events(await items(client, today), "Weekly review")[0]
-    assert (weekly["annotated"], weekly["status"], weekly["start_min"], weekly["calendar"]) == (False, "open", 540, "Personal")
+    assert (weekly["annotated"], weekly["status"], weekly["start_min"], weekly["calendar"]) == (False, "open", 900, "Personal")
     assert weekly["key"] == f"weekly@test|{today.strftime('%Y%m%d')}T090000Z"
     res = await client.put(f"{V}/items/overlay", json={"key": weekly["key"], "title": "Renamed by me", "day": weekly["day"], "calendar": "Personal",
                                                         "status": "done", "weight": 2, "stream": "shop", "description": "bring #notes",
@@ -227,7 +227,7 @@ async def test_overlay_annotates_an_event_and_never_overrides_its_title_or_time(
     assert res.status_code == 200 and res.json()["products"] == ["notes"]
     got = events(await items(client, today), "Weekly review")[0]
     assert (got["annotated"], got["status"], got["done"], got["weight"], got["stream"], got["title"], got["start_min"]) == (
-        True, "done", True, 2, "shop", "Weekly review", 540)
+        True, "done", True, 2, "shop", "Weekly review", 900)
     assert [l["text"] for l in got["checklist"]] == ["agenda"]
     again = (await client.put(f"{V}/items/overlay", json={"key": weekly["key"], "weight": 0})).json()
     assert again["status"] == "done" and again["weight"] == 0  # partial update
@@ -247,7 +247,7 @@ async def test_notes_on_a_moved_occurrence_survive_the_move(db_client, monkeypat
     serve(monkeypatch, {"p.ics": ics(today, moved=True)})
     body = await items(client, today, today + timedelta(days=13))
     moved = events(body, "Weekly review (moved)")
-    assert [(e["day"], e["start_min"], e["description"]) for e in moved] == [((today + timedelta(days=8)).isoformat(), 900, "prep the slides")]
+    assert [(e["day"], e["start_min"], e["description"]) for e in moved] == [((today + timedelta(days=8)).isoformat(), 1260, "prep the slides")]
     assert body["orphans"] == []
 
 

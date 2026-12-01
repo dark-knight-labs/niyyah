@@ -25,6 +25,7 @@ interface Mock { asks: string[]; pipelinesLoads: number; decisions: string[]; pr
 
 /** Mock the advisor routes; `behave` overrides any route by "METHOD /path". */
 async function mockAdvisor(page: Page, behave: Record<string, (route: Route) => Promise<void> | void> = {}): Promise<Mock> {
+  await page.route("**/api/v1/plugins", (route) => json(route, 200, [{ name: "advisor", api_version: 1 }]));
   const seen: Mock = { asks: [], pipelinesLoads: 0, decisions: [], proposalGets: 0 };
   let list = [proposal(1), proposal(2, { kind: "stream_checkpoint_set", payload: { text: "Router live" }, text: "Router live", summary: "Router live", reason: null }), proposal(9, { status: "rejected", summary: "Old idea", text: "Old idea" })];
   page.on("request", (r) => { if (new URL(r.url()).pathname.endsWith("/vault/pipelines")) seen.pipelinesLoads++; });
@@ -53,6 +54,16 @@ async function mockAdvisor(page: Page, behave: Record<string, (route: Route) => 
 
 const panel = (page: Page) => page.getByRole("region", { name: "Advisor" });
 const openPlan = async (page: Page) => { await page.goto("/plan"); await expect(page.getByRole("region", { name: "Compass" })).toBeVisible(); };
+
+test("a core-only installation never requests advisor proposals", async ({ page }) => {
+  const seen = await mockAdvisor(page);
+  await page.route("**/api/v1/plugins", (route) => json(route, 200, []));
+  const discovery = page.waitForResponse((r) => r.url().endsWith("/api/v1/plugins"));
+  await openPlan(page);
+  await discovery;
+  await expect(panel(page)).toHaveCount(0);
+  expect(seen.proposalGets).toBe(0);
+});
 
 for (const status of [401, 403, 404, 500]) {
   test(`hidden when the advisor routes answer ${status}`, async ({ page }) => {

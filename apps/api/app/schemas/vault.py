@@ -580,6 +580,7 @@ class ScheduleMetaIn(BaseModel):
     method: str
     madhab: str
     weekend_days: list[str]
+    week_start: int = Field(default=6, ge=0, le=6, strict=True)  # Sunday; only a client that sends it saves it
 
 
 class ScheduleConfigIn(BaseModel):

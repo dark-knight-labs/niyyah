@@ -130,21 +130,21 @@ async def move_item(db, user_id: int, stream: str, item_id: int, lane: str, toda
     await _move_row(db, await item_row(db, user_id, stream, item_id), lane, today)
 
 
-async def move_and_tick(db, user_id: int, row: Task, lane: str, today: date, streams) -> None:
+async def move_and_tick(db, user_id: int, row: Task, lane: str, today: date, streams, *, week_start: int) -> None:
     """Move an item; finishing (or reopening) this week's small domino ticks (or unticks) the objective with it."""
     if lane not in LANES:
         raise ValueError(f"unknown lane '{lane}'")
-    if row.focus_week == week_for(today)[2] and (lane == "done") != row.done:
-        await update_objective(db, user_id, today, row.stream, None, lane == "done", None, streams)
+    if row.focus_week == week_for(today, week_start)[2] and (lane == "done") != row.done:
+        await update_objective(db, user_id, today, row.stream, None, lane == "done", None, streams, week_start=week_start)
     await _move_row(db, row, lane, today)
 
 
-async def set_row_done(db, user_id: int, row: Task, done: bool, today: date) -> None:
+async def set_row_done(db, user_id: int, row: Task, done: bool, today: date, *, week_start: int) -> None:
     """The generic tick of a pipeline item (a day's task list, an item's status): Done, or back to Now, like the pipeline move."""
     if done == row.done:
         return
     streams = await planner_store.streams_for(db, user_id, today)
-    await move_and_tick(db, user_id, row, "done" if done else "now", today, streams)
+    await move_and_tick(db, user_id, row, "done" if done else "now", today, streams, week_start=week_start)
 
 
 def _sync_label(row: Task, today: date | None) -> None:
@@ -179,9 +179,9 @@ async def remove_item(db, user_id: int, stream: str, item_id: int) -> None:
     await _delete_row(db, await item_row(db, user_id, stream, item_id))
 
 
-async def remove_row(db, user_id: int, row: Task, today: date) -> None:
+async def remove_row(db, user_id: int, row: Task, today: date, *, week_start: int) -> None:
     """The generic delete of a pipeline item: as the pipeline remove, a small domino of this week empties the objective's text first."""
-    if row.focus_week == week_for(today)[2] and row.objective_text is not None:
+    if row.focus_week == week_for(today, week_start)[2] and row.objective_text is not None:
         _write_objective(row, "", bool(row.objective_done), None)
         if not row.objective_done:
             _drop_objective(row)
@@ -296,15 +296,20 @@ async def set_focus(db, user_id: int, stream: str, item_id: int, week: str, toda
 
 
 async def update_objective(db, user_id: int, today: date, stream: str, text: str | None, done: bool | None,
-                           checkpoint: str | None, streams) -> None:
-    """Set the text, done flag and/or checkpoint of one stream's objective for today's week ('' clears the checkpoint)."""
+                           checkpoint: str | None, streams, *, week_start: int | None = None) -> None:
+    """Set the text, done flag and/or checkpoint of one stream's objective for today's week ('' clears the checkpoint).
+
+    Core callers pass the user's `week_start`. Out-of-tree callers predate it and omit it: it is then read from
+    the user's schedule, so their writes land in the same week the web shows."""
+    if week_start is None:
+        week_start = await planner_store.week_start_of(db, user_id)
     if stream not in {s.id for s in weekly_streams(streams)}:
         raise ValueError(f"unknown stream '{stream}'")
     if text is None and done is None and checkpoint is None:
         raise ValueError("nothing to change")
     if checkpoint and checkpoint not in MONTHS:
         raise ValueError(f"unknown month '{checkpoint}'")
-    week = week_for(today)[2]
+    week = week_for(today, week_start)[2]
     holder = await _week_row(db, user_id, stream, week)
     existing = holder is not None and holder.objective_text is not None
     now_text = holder.objective_text if existing else ""

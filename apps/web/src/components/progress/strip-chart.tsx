@@ -93,7 +93,7 @@ export function StripChart({ map, dates, blocks, selected, onSelect }: { map: Da
 
         <div className="relative ml-[var(--lw)] mt-1 h-[18px]">
           {ticks.map((k, j) => (
-            <span key={j} className="absolute top-0.5 whitespace-nowrap font-mono text-[10px] text-[var(--muted-foreground)]"
+            <span key={j} className="absolute top-0.5 whitespace-nowrap font-mono text-micro text-[var(--muted-foreground)]"
               style={{ left: `${((k + 0.5) / n) * 100}%`, transform: j === 0 ? "none" : j === ticks.length - 1 ? "translateX(-100%)" : "translateX(-50%)" }}>
               {fmtDate(cols[k].end).replace(/^\w+ /, "")}
             </span>

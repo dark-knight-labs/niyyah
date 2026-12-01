@@ -162,10 +162,10 @@ def set_status(task: Task, status: str, today: date) -> None:
     task.done_on = today if task.done else None
 
 
-async def set_task_done(db, user_id: int, task_id: int, done: bool, today: date) -> None:
+async def set_task_done(db, user_id: int, task_id: int, done: bool, today: date, *, week_start: int) -> None:
     task = await _task(db, user_id, task_id)
     if planner_work.is_planning(task):  # a pipeline item: Done or back to Now, and its objective follows
-        await planner_work.set_row_done(db, user_id, task, done, today)
+        await planner_work.set_row_done(db, user_id, task, done, today, week_start=week_start)
         return
     set_status(task, "done" if done else "open", today)
 
@@ -215,9 +215,9 @@ async def move_task(db, user_id: int, task_id: int, from_day: date, to_day: date
     await slot_on_day(db, task, to_day)
 
 
-async def remove_task(db, user_id: int, task_id: int, today: date) -> None:
+async def remove_task(db, user_id: int, task_id: int, today: date, *, week_start: int) -> None:
     task = await _task(db, user_id, task_id)
     if planner_work.is_planning(task):  # a pipeline item: its objective is cleared as the pipeline remove does
-        await planner_work.remove_row(db, user_id, task, today)
+        await planner_work.remove_row(db, user_id, task, today, week_start=week_start)
         return
     await db.delete(task)
