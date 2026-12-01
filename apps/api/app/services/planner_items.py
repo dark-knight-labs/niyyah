@@ -241,7 +241,7 @@ async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: 
     if (day is None) == (lane is None):
         raise ValueError("send exactly one of `day` and `lane`")
     if lane is not None:
-        task = await _create_planning(db, user_id, lane, fields, today)
+        task = await _create_planning(db, user_id, lane, fields, today, week_start=week_start)
     else:
         if fields.get("in_log"):  # the weekly log's own text: #slug names a product of the stream (see log_tags), other #words stay text
             label, fields = await _log_fields(db, user_id, fields["text"], fields, None, None)
@@ -266,7 +266,7 @@ async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: 
     return task
 
 
-async def _create_planning(db: AsyncSession, user_id: int, lane: str, fields: dict, today: date) -> Task:
+async def _create_planning(db: AsyncSession, user_id: int, lane: str, fields: dict, today: date, *, week_start: int) -> Task:
     """An undated item in a stream's pipeline lane: the same row the pipeline page shows, cleaned as pipeline items are."""
     stream = fields.get("stream")
     if lane not in ("now", "next", "backlog"):

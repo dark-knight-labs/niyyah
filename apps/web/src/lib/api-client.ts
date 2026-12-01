@@ -1,3 +1,5 @@
+import { clearSession } from "@/lib/session";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 type RequestOptions = {
@@ -42,8 +44,7 @@ function refreshSession(): Promise<string | null> {
       });
       if (res.status === 401) {
         // The refresh token itself is expired or revoked: only now does the owner have to sign in again.
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("refresh_token");
+        clearSession();
         return null;
       }
       if (!res.ok) return null; // server trouble: keep the tokens, report the failure
