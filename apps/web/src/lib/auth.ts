@@ -1,3 +1,5 @@
+import { clearSession } from "@/lib/session";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export async function login(email: string, password: string) {
@@ -30,8 +32,7 @@ export async function register(email: string, password: string, timezone?: strin
 }
 
 export function logout() {
-  localStorage.removeItem("access_token");
-  localStorage.removeItem("refresh_token");
+  clearSession();
   window.location.href = "/login";
 }
 

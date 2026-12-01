@@ -474,3 +474,32 @@ async def test_another_account_sees_none_of_it(db_client):
     assert (await client.delete(f"{V}/items/{mine['line']}", headers=theirs)).status_code == 404
     assert (await client.put(f"{V}/tasks", json={"line": mine["line"], "done": True}, headers=theirs)).status_code == 422
     assert (await one(client, "Wire the router"))["done"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_pipeline_item_can_be_created_already_done(db_client):
+    """Regression (v1.38.0 prod 500): create_item did not pass week_start on to _create_planning, so lane + status=done raised NameError."""
+    client, today = db_client
+    res = await client.post(f"{V}/items", json={"text": "Born done", "lane": "now", "stream": "studio", "status": "done"})
+    assert res.status_code == 201, res.text
+    born = await one(client, "Born done")
+    assert (born["lane"], born["done"], born["done_on"]) == ("done", True, today.isoformat())
+    async with TestSession() as db:
+        row = (await db.execute(select(Task).where(Task.text == "Born done"))).scalar_one()
+        assert (row.lane, row.done, row.focus_week) == ("done", True, None)  # a new row is no week's domino: no week label
+    assert (await client.patch(f"{V}/items/{born['line']}", json={"status": "open"})).status_code == 200  # reopen and delete: same week_start plumbing
+    assert (await one(client, "Born done"))["lane"] == "now"
+    assert (await client.delete(f"{V}/items/{born['line']}")).status_code in (200, 204)
+    assert all(i["text"] != "Born done" for i in await pipe(client))
+
+
+@pytest.mark.asyncio
+async def test_a_pipeline_item_born_done_under_a_saved_week_start(db_client):
+    client, today = db_client
+    meta = {"city": "Leeds", "lat": 53.8, "lon": -1.55, "tz": "Europe/London", "method": "mwl", "madhab": "hanafi",
+            "weekend_days": ["sat", "sun"], "week_start": 0}  # Monday: not the default Sunday
+    row = {"block": "soul", "start": "fajr", "end": "sunrise", "what": "Quran", "stream": None}
+    assert (await client.put(f"{V}/config/schedule", json={"meta": meta, "weekday": [row], "weekend": [row]})).status_code == 200
+    res = await client.post(f"{V}/items", json={"text": "Born done monday", "lane": "next", "stream": "studio", "status": "done"})
+    assert res.status_code == 201, res.text
+    assert (await one(client, "Born done monday"))["lane"] == "done"

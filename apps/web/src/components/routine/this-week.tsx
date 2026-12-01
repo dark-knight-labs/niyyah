@@ -5,7 +5,7 @@ import { useState } from "react";
 import { vaultApi } from "@/lib/vault-api";
 import { colorVar } from "@/lib/streams";
 import { itemRef } from "@/lib/items";
-import { openNowItems, overviewStreams } from "@/lib/this-week";
+import { openNowItems, overviewStreams, tickOutcome } from "@/lib/this-week";
 import { QuarterData, VaultGoal, PipelinesData, VaultObjectivesData } from "@/lib/vault-types";
 import { Checklist } from "@/components/planner/checklist";
 import { EditableRow } from "@/components/routine/editable-row";
@@ -22,6 +22,7 @@ export function ThisWeek({ quarter, objectives, pipelines, week, goals, onChange
   onChanged: () => void; onTick: (id: string, done: boolean) => Promise<unknown>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const weekly = new Map((objectives?.items ?? []).map((o) => [o.stream, o]));
   const streams = overviewStreams(quarter?.streams ?? [], new Set(weekly.keys()), pipelines);
   const nowLimit = pipelines?.now_limit ?? Infinity;
@@ -36,6 +37,7 @@ export function ThisWeek({ quarter, objectives, pipelines, week, goals, onChange
         This week
         {quarter && <span className="font-normal text-[var(--muted-foreground)]">Wk {quarter.week_of_quarter} / {quarter.weeks_in_quarter}</span>}
       </h2>
+      {error && <p role="alert" className="border-b border-[var(--border)] px-3 py-1.5 text-small text-[var(--destructive)]">{error}</p>}
       <ul className="grid gap-2.5 px-3 py-2.5 text-small">
         {streams.length === 0 && <li className="text-[var(--muted-foreground)]">No streams set for this quarter.</li>}
         {streams.map((s) => {
@@ -69,7 +71,7 @@ export function ThisWeek({ quarter, objectives, pipelines, week, goals, onChange
                         return (
                           <li key={task.line} className="flex items-start gap-1.5 text-xs">
                             <button type="button" aria-pressed={false} aria-label={`Done: ${task.text}`}
-                              onClick={() => void vaultApi.movePipelineItem(s.stream, task, "done").then(onChanged)}
+                              onClick={() => void tickOutcome(() => vaultApi.movePipelineItem(s.stream, task, "done"), onChanged).then(setError)}
                               className="grid h-4 w-4 shrink-0 place-items-center"><span className="h-2.5 w-2.5 border border-[var(--muted-foreground)]" /></button>
                             {dated
                               ? <button type="button" onClick={() => week.setPicked(itemRef(dated))} title="Open details" className="min-w-0 break-words text-left hover:underline">{task.text}</button>
