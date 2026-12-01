@@ -86,7 +86,7 @@ jobs:
       # run.sh builds the web app, seeds a SQLite DB, starts both servers and runs Playwright.
       - run: npx -y playwright@1.63.0 install-deps chromium
       - run: apps/web/e2e/run.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-out
