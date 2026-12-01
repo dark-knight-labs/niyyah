@@ -51,7 +51,7 @@ Logins keep the old rule (exactly one of `day` and `lane`; both is a 422). A dev
 
 ## Weekly log: `GET /vault/weekly-log?week=2026-W48`
 
-Login only (a device token gets 403). `prev_week` / `next_week` are `null` at the edges (2000-W01 has no previous week, 2100-W52 no next). `week` is optional (default: this week), Sunday to Saturday, numbered as the Plan page does; the year must be 2000 to 2100 (else 422). The Plan page's "Weekly log" section reads it.
+Login only (a device token gets 403). `prev_week` / `next_week` are `null` at the edges (2000-W01 has no previous week, 2100-W52 no next). `week` is optional (default: this week), the configured start day (Sunday until the user saves another), numbered by the ISO week of its Tuesday; the year must be 2000 to 2100 (else 422). The Plan page's "Weekly log" section reads it.
 
 ```json
 {"week": "2026-W48", "start": "2026-11-22", "end": "2026-11-28", "prev_week": "2026-W47", "next_week": "2026-W49",

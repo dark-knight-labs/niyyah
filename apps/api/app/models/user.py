@@ -93,7 +93,7 @@ class UserSettings(Base):
     prayer_calculation_method: Mapped[str] = mapped_column(String(50), default="ISNA")
     latitude: Mapped[float | None] = mapped_column(nullable=True)
     longitude: Mapped[float | None] = mapped_column(nullable=True)
-    theme: Mapped[str] = mapped_column(String(10), default="light")
+    theme: Mapped[str] = mapped_column(String(10), default="system")
 
     user: Mapped["User"] = relationship(back_populates="settings", foreign_keys=[user_id])
 

@@ -2,7 +2,7 @@
 
 import { AlignLeft } from "lucide-react";
 import { meetingName } from "@/components/routine/calendar-parts";
-import { CalDay, itemState, STATE_CLASS, sourceOf, timedItems } from "@/lib/calendar";
+import { CalDay, itemState, TEXT_STATE_CLASS, sourceOf, timedItems } from "@/lib/calendar";
 import { isTimed, itemRef, subtaskStat } from "@/lib/items";
 import { formatMinutes } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
@@ -71,7 +71,7 @@ export function Meta({ item, tags = 2 }: { item: ItemData; tags?: number }) {
 export function ItemChip({ item, cd, h }: { item: ItemData; cd: CalDay; h: ItemHandlers }) {
   const ref = itemRef(item);
   return (
-    <span {...itemAttrs(item, h)} className={`inline-flex min-h-7 max-w-full items-center gap-1 border border-l-4 border-[var(--rule)] bg-[var(--surface)] pr-2 text-xs ${STATE_CLASS[itemState(item, cd)]} ${h.picked === ref ? "outline outline-2 outline-[var(--accent)]" : ""}`}
+    <span {...itemAttrs(item, h)} className={`inline-flex min-h-7 max-w-full items-center gap-1 border border-l-4 border-[var(--rule)] bg-[var(--surface)] pr-2 text-xs ${TEXT_STATE_CLASS[itemState(item, cd)]} ${h.picked === ref ? "outline outline-2 outline-[var(--accent)]" : ""}`}
       style={{ borderLeftColor: h.colourOf(item) }}>
       <Toggle item={item} h={h} />
       <button type="button" onClick={() => h.onPick(item)} aria-pressed={h.picked === ref} aria-label={`Details: ${labelOf(item)}`} className="min-w-0 truncate text-left font-medium" data-title="">{item.title}</button>
@@ -93,7 +93,7 @@ export function AllDayStrip({ cd, h }: { cd: CalDay; h: ItemHandlers }) {
 
 /** A number badge, as on the ring and ribbon. */
 export function Badge({ n, live }: { n: number; live?: boolean }) {
-  return <span aria-hidden="true" className={`grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full bg-[var(--foreground)] px-1 font-mono text-[10px] font-bold text-[var(--background)] ${live ? "ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--surface)]" : ""}`}>{n}</span>;
+  return <span aria-hidden="true" className={`grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full bg-[var(--foreground)] px-1 font-mono text-micro font-bold text-[var(--background)] ${live ? "ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--surface)]" : ""}`}>{n}</span>;
 }
 
 /** One item as a list row (agendas): toggle, number, time, title, its calendar, meta and a join link. */
@@ -101,7 +101,7 @@ export function ItemRow({ item, cd, h, n }: { item: ItemData; cd: CalDay; h: Ite
   const ref = itemRef(item);
   const state = itemState(item, cd);
   return (
-    <div {...itemAttrs(item, h)} className={`flex min-h-8 items-center gap-2 border-t border-dashed border-[var(--border)] pl-0.5 text-small ${STATE_CLASS[state]} ${h.picked === ref ? "bg-[var(--accent-light)]" : ""}`}>
+    <div {...itemAttrs(item, h)} className={`flex min-h-8 items-center gap-2 border-t border-dashed border-[var(--border)] pl-0.5 text-small ${TEXT_STATE_CLASS[state]} ${h.picked === ref ? "bg-[var(--accent-light)]" : ""}`}>
       <Toggle item={item} h={h} />
       {n !== undefined && <Badge n={n} live={state === "live"} />}
       <span className="shrink-0 font-mono text-micro tabular-nums text-[var(--muted-foreground)]">{whenOf(item)}</span>

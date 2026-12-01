@@ -5,7 +5,8 @@ Everything is scoped to the signed-in user. Writes go through the services in ap
 """
 import asyncio
 from datetime import date, datetime, time as clock, timedelta
-from zoneinfo import ZoneInfo
+from typing import NamedTuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
@@ -18,7 +19,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_capture_user, get_current_user, get_optional_user
 from app.models.google import GoogleCredential
-from app.models.planner import PlannerPin
+from app.models.planner import PlannerPin, PlannerScheduleSetting
 from app.models.user import User
 from app.models.vault import VaultDay
 from app.schemas.capture import WeeklyLog
@@ -109,7 +110,7 @@ from app.services import capture_tasks, device_tokens, google_calendar, plan_v2,
 from app.services.calendar_events import events_for_day, events_for_range, fixture_feeds
 from app.services.google_calendar import GoogleCalendarError
 from app.services.planner_views import notebooks_response, objectives_response, pipelines_response, quarter_response
-from app.services.rules import quarter_for, week_for
+from app.services.rules import configured_week_start, habit_week_start, quarter_for, week_for
 
 router = APIRouter(prefix="/vault", tags=["vault"])
 
@@ -142,15 +143,36 @@ def _local_now() -> datetime:
     return datetime.now(ZoneInfo(settings.app_timezone))
 
 
-def _check_day(day: date) -> None:
-    today = _local_now().date()
+class Calendar(NamedTuple):
+    """One request's view of time: the user's date, clock and zone, and the week start they chose."""
+    today: date
+    week_start: int
+    habit_week_start: int  # habits count Monday to Sunday until the user saves a week start
+    now: datetime
+    zone: ZoneInfo
+
+
+async def _calendar(db: AsyncSession, user: User) -> Calendar:
+    """The user's date, week start and zone, resolved from the same schedule the web reads. Reads and writes share it."""
+    meta = await db.scalar(select(PlannerScheduleSetting.meta).where(PlannerScheduleSetting.user_id == user.id)) or {}
+    now = _local_now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=ZoneInfo(settings.app_timezone))
+    try:
+        zone = ZoneInfo(meta.get("tz") or user.timezone or "UTC")
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        zone = ZoneInfo("UTC")
+    local = now.astimezone(zone)
+    return Calendar(local.date(), configured_week_start(meta), habit_week_start(meta), local, zone)
+
+
+def _check_day(day: date, today: date) -> None:
     if not today - timedelta(days=EDIT_WINDOW_DAYS) <= day <= today:
         raise HTTPException(status_code=422, detail=f"Only the last {EDIT_WINDOW_DAYS} days can be edited")
 
 
-def _check_task_day(day: date) -> None:
+def _check_task_day(day: date, today: date) -> None:
     """Tasks can be planned ahead (up to a year), unlike the log and votes, which only cover days that have happened."""
-    today = _local_now().date()
     if not today - timedelta(days=EDIT_WINDOW_DAYS) <= day <= today + timedelta(days=366):
         raise HTTPException(status_code=422, detail="That day is out of range for a task")
 
@@ -176,7 +198,8 @@ async def _day_write(db: AsyncSession, work) -> EditResponse:
 
 @router.get("/today", response_model=VaultDayResponse)
 async def get_today(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    day = await _get_day(db, date.today(), user)
+    cal = await _calendar(db, user)
+    day = await _get_day(db, cal.today, user)
     if day is None:
         raise HTTPException(status_code=404, detail="No data for today yet")
     return _day_to_response(day)
@@ -184,8 +207,9 @@ async def get_today(user: User = Depends(get_current_user), db: AsyncSession = D
 
 @router.get("/week", response_model=VaultWeekResponse)
 async def get_week(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    end = date.today()
-    start = end - timedelta(days=6)
+    cal = await _calendar(db, user)
+    end = cal.today
+    start = end - timedelta(days=6)  # a rolling seven days ending today, whatever day the week starts on
     responses = [_day_to_response(d) for d in await _get_days_range(db, start, end, user)]
 
     totals: dict[str, int] = {}
@@ -234,7 +258,8 @@ async def get_blocks(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    end = date.today()
+    cal = await _calendar(db, user)
+    end = cal.today
     start = end - timedelta(days=days - 1)
     day_rows = await _get_days_range(db, start, end, user)
 
@@ -315,11 +340,12 @@ async def put_blocks_config(data: BlocksConfigIn, user: User = Depends(get_curre
 
 @router.put("/config/schedule", response_model=VaultScheduleResponse)
 async def put_schedule_config(data: ScheduleConfigIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     streams = await planner_store.streams_for(db, user.id, today)
     ids = {s.id for s in streams}
     await _db_run(db, lambda: planner_config.replace_schedule(
-        db, user.id, data.meta.model_dump(), [r.model_dump() for r in data.weekday], [r.model_dump() for r in data.weekend], ids))
+        db, user.id, data.meta.model_dump(exclude_unset=True), [r.model_dump() for r in data.weekday], [r.model_dump() for r in data.weekend], ids))
     return await planner_store.schedule(db, user.id)
 
 
@@ -389,20 +415,23 @@ async def edit_access(user: User = Depends(get_current_user)):
 
 @router.put("/day/{day}/mode", response_model=EditResponse)
 async def put_mode(day: date, data: ModeIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(day)
+    cal = await _calendar(db, user)
+    _check_day(day, cal.today)
     return await _day_write(db, lambda: planner_day.set_mode(db, user.id, day, data.mode))
 
 
 @router.put("/day/{day}/vote", response_model=EditResponse)
 async def put_vote(day: date, data: VoteIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(day)
+    cal = await _calendar(db, user)
+    _check_day(day, cal.today)
     return await _day_write(db, lambda: planner_day.set_vote(db, user.id, day, data.block, data.stars))
 
 
 @router.post("/day/{day}/notes", response_model=EditResponse)
 async def post_note(day: date, data: NoteIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(day)
-    now = _local_now().strftime("%H:%M")
+    cal = await _calendar(db, user)
+    _check_day(day, cal.today)
+    now = cal.now.strftime("%H:%M")
     return await _day_write(db, lambda: planner_day.add_note(db, user.id, day, now, data.section, data.span, data.text))
 
 
@@ -414,12 +443,14 @@ async def get_day_tasks(day: date, user: User = Depends(get_current_user), db: A
 
 @router.put("/tasks", response_model=EditResponse)
 async def put_task(data: TaskToggleIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await _day_write(db, lambda: planner_day.set_task_done(db, user.id, data.line, data.done, _local_now().date()))
+    cal = await _calendar(db, user)
+    return await _day_write(db, lambda: planner_day.set_task_done(db, user.id, data.line, data.done, cal.today, week_start=cal.week_start))
 
 
 @router.put("/tasks/text", response_model=EditResponse)
 async def put_task_text(data: TaskTextIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await _day_write(db, lambda: planner_day.set_task_text(db, user.id, data.line, data.text, _local_now().date()))
+    cal = await _calendar(db, user)
+    return await _day_write(db, lambda: planner_day.set_task_text(db, user.id, data.line, data.text, cal.today))
 
 
 @router.put("/tasks/description", response_model=EditResponse)
@@ -430,41 +461,48 @@ async def put_task_description(data: TaskDescriptionIn, user: User = Depends(get
 @router.put("/tasks/stream", response_model=EditResponse)
 async def put_task_stream(data: TaskStreamIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Put a task in a stream, or take it out of one (`stream` null). Change it any time."""
-    return await _day_write(db, lambda: planner_day.set_task_stream(db, user.id, data.line, data.stream, _local_now().date()))
+    cal = await _calendar(db, user)
+    return await _day_write(db, lambda: planner_day.set_task_stream(db, user.id, data.line, data.stream, cal.today))
 
 
 @router.put("/tasks/move", response_model=EditResponse)
 async def put_task_move(data: TaskMoveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_task_day(data.to_day)
+    cal = await _calendar(db, user)
+    _check_task_day(data.to_day, cal.today)
     return await _day_write(db, lambda: planner_day.move_task(db, user.id, data.line, data.from_day, data.to_day))
 
 
 @router.post("/tasks/remove", response_model=EditResponse)
 async def post_task_remove(data: TaskRemoveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await _day_write(db, lambda: planner_day.remove_task(db, user.id, data.line, _local_now().date()))
+    cal = await _calendar(db, user)
+    return await _day_write(db, lambda: planner_day.remove_task(db, user.id, data.line, cal.today, week_start=cal.week_start))
 
 
 @router.post("/day/{day}/tasks", response_model=EditResponse)
 async def post_task(day: date, data: TaskIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_task_day(day)
+    cal = await _calendar(db, user)
+    _check_task_day(day, cal.today)
     return await _day_write(db, lambda: planner_day.add_task(db, user.id, day, data.text, data.stream))
 
 
 @router.get("/day/{day}/log", response_model=list[LogEntryResponse])
 async def get_day_log(day: date, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(day)
+    cal = await _calendar(db, user)
+    _check_day(day, cal.today)
     return await planner_store.day_log(db, user.id, day)
 
 
 @router.put("/day/{day}/log", response_model=EditResponse)
 async def put_log_entry(day: date, data: LogEntryIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(day)
+    cal = await _calendar(db, user)
+    _check_day(day, cal.today)
     return await _day_write(db, lambda: planner_day.edit_log_entry(db, user.id, day, data.index, data.hash, data.text))
 
 
 @router.post("/day/{day}/log/remove", response_model=EditResponse)
 async def post_log_remove(day: date, data: LogEntryRemoveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(day)
+    cal = await _calendar(db, user)
+    _check_day(day, cal.today)
     return await _day_write(db, lambda: planner_day.remove_log_entry(db, user.id, day, data.index, data.hash))
 
 
@@ -495,8 +533,9 @@ async def _event_sources(db: AsyncSession, user: User) -> tuple[list[dict], tupl
 @router.get("/day/{day}/events", response_model=CalendarEventsResponse)
 async def get_day_events(day: date, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """The day's events from the user's calendar feeds."""
+    cal = await _calendar(db, user)
     feeds, google, _ = await _event_sources(db, user)
-    events, errors = await asyncio.to_thread(events_for_day, day, settings.app_timezone, feeds, google)
+    events, errors = await asyncio.to_thread(events_for_day, day, cal.zone.key, feeds, google)
     return {"events": events, "errors": errors}
 
 
@@ -539,7 +578,8 @@ async def google_callback(code: str = "", state: str = "", db: AsyncSession = De
 @router.post("/day/{day}/events", response_model=CalendarEventResponse)
 async def post_event(day: date, data: CalendarEventIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Add an event to the user's primary Google calendar. Today and the next 60 days."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     if not today <= day <= today + timedelta(days=EVENT_AHEAD_DAYS):
         raise HTTPException(status_code=422, detail=f"Events can be added for today and the next {EVENT_AHEAD_DAYS} days")
     title = data.title.strip()
@@ -553,14 +593,14 @@ async def post_event(day: date, data: CalendarEventIn, user: User = Depends(get_
     if not cred:
         raise HTTPException(status_code=409, detail="Connect Google Calendar first")
 
-    zone = ZoneInfo(settings.app_timezone)
+    zone = cal.zone
     start = datetime.combine(day, clock.fromisoformat(data.start), zone)
     end = datetime.combine(day, clock.fromisoformat(data.end), zone)
     location = (data.location or "").strip() or None
     try:
         def add():
             token = google_calendar.access_token(cred.refresh_token)
-            return google_calendar.insert_event(token, title, start, end, settings.app_timezone, location)
+            return google_calendar.insert_event(token, title, start, end, cal.zone.key, location)
         await asyncio.to_thread(add)
     except GoogleCalendarError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -591,6 +631,7 @@ async def _google_token(db: AsyncSession, user: User) -> str:
 @router.put("/events/{event_id}", response_model=CalendarEventChangeResponse)
 async def move_event(event_id: str, data: CalendarEventMoveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Move a Google Calendar event to another day and time (drag and drop). Timed events send start and end; all-day events send neither."""
+    cal = await _calendar(db, user)
     if (data.start is None) != (data.end is None):
         raise HTTPException(status_code=422, detail="Send both start and end, or neither for an all-day event")
     if data.start is not None and data.end <= data.start:
@@ -599,10 +640,10 @@ async def move_event(event_id: str, data: CalendarEventMoveIn, user: User = Depe
     if data.start is None:
         start, end = data.day, data.day + timedelta(days=1)
     else:
-        zone = ZoneInfo(settings.app_timezone)
+        zone = cal.zone
         start, end = datetime.combine(data.day, clock.fromisoformat(data.start), zone), datetime.combine(data.day, clock.fromisoformat(data.end), zone)
     try:
-        await asyncio.to_thread(google_calendar.move_event, token, event_id, start, end, settings.app_timezone)
+        await asyncio.to_thread(google_calendar.move_event, token, event_id, start, end, cal.zone.key)
     except GoogleCalendarError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return {"ok": True}
@@ -643,12 +684,13 @@ async def get_items(from_: date = Query(alias="from"), to: date = Query(), user:
     """Own items and calendar events (with the user's annotations) from `from` to `to`, at most 14 days.
 
     Each calendar is read once for the whole range; one that fails is named in `errors` and the rest still show."""
+    cal = await _calendar(db, user)
     try:
         planner_items.check_range(from_, to)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     feeds, google, cred = await _event_sources(db, user)
-    read = await asyncio.to_thread(events_for_range, from_, to, settings.app_timezone, feeds, google)
+    read = await asyncio.to_thread(events_for_range, from_, to, cal.zone.key, feeds, google)
     overlays = await planner_items.overlays_for(db, user.id)
     by_key = {o.event_key: o for o in overlays}
     items = await planner_items.tasks_in_range(db, user.id, from_, to)
@@ -692,16 +734,17 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
 
     A device token may send `client_id` (a UUID): a repeat with the same `client_id` from the same token returns the item the
     first call made (200) instead of adding another, so a capture client can retry safely. The repeat's other fields are ignored."""
+    cal = await _calendar(db, user)
     token_id = getattr(request.state, "device_token_id", None)  # set only when a device token made the call
     if token_id is None and data.day is not None and data.lane is not None:  # a device's `lane` is ignored below, so only a login is refused
         raise HTTPException(status_code=422, detail="send exactly one of `day` and `lane`")  # neither is refused later (create_item)
     if data.day is not None:
-        _check_task_day(data.day)
+        _check_task_day(data.day, cal.today)
     fields = _item_fields(data)
     fields.pop("client_id", None)
     user_id = user.id  # read now: a rollback below expires the user object
     if token_id is not None:  # a device capture is a task on a day with an optional stream: no lane, never a pipeline item
-        data_day, fields = capture_tasks.capture_target(data.day, fields, _local_now().date())
+        data_day, fields = capture_tasks.capture_target(data.day, fields, cal.today)
         data = data.model_copy(update={"day": data_day, "lane": None})
     client_id = str(data.client_id) if data.client_id is not None and token_id is not None else None
 
@@ -718,7 +761,7 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
         return reply_with(found)
 
     async def add():
-        task = await planner_items.create_item(db, user_id, data.day, fields, _local_now().date())
+        task = await planner_items.create_item(db, user_id, data.day, fields, cal.today, week_start=cal.week_start)
         if client_id is not None:
             device_tokens.remember_capture(db, token_id, client_id, task.id)
             await db.flush()
@@ -738,17 +781,19 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
 async def patch_item(item_id: int, data: ItemPatchIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Change an own item: only the fields sent. A time needs a scheduled day (send `day` with it for a task that has none).
     `done_on` moves a finished item to another day of the weekly log (`day` moves an open one)."""
+    cal = await _calendar(db, user)
     if data.day is not None:
-        _check_task_day(data.day)
-    if data.done_on is not None and not date(2000, 1, 1) <= data.done_on <= _local_now().date() + timedelta(days=366):
+        _check_task_day(data.day, cal.today)
+    if data.done_on is not None and not date(2000, 1, 1) <= data.done_on <= cal.today + timedelta(days=366):
         raise HTTPException(status_code=422, detail="That day is out of range for the weekly log")  # the log's own years, not the 7-day task window
-    task = await _item_run(db, lambda: planner_items.update_item(db, user.id, item_id, _item_fields(data), _local_now().date()))
+    task = await _item_run(db, lambda: planner_items.update_item(db, user.id, item_id, _item_fields(data), cal.today, week_start=cal.week_start))
     return planner_items.written_task(task)
 
 
 @router.delete("/items/{item_id}", status_code=204)
 async def delete_item(item_id: int, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    await _item_run(db, lambda: planner_items.remove_item(db, user.id, item_id, _local_now().date()))
+    cal = await _calendar(db, user)
+    await _item_run(db, lambda: planner_items.remove_item(db, user.id, item_id, cal.today, week_start=cal.week_start))
 
 
 @router.put("/items/overlay", response_model=OverlayResponse)
@@ -764,30 +809,32 @@ async def put_item_overlay(data: OverlayIn, user: User = Depends(get_current_use
 
 @router.get("/objectives", response_model=ObjectivesResponse)
 async def get_objectives(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today, week_start = cal.today, cal.week_start
     await _db_run(db, lambda: plan_v2.carry_streams(db, user.id, today))
     streams = await planner_store.streams_for(db, user.id, today)
-    parsed = await planner_store.week_objectives(db, user.id, week_for(today)[2], streams)
-    return objectives_response(parsed, streams, today)
+    parsed = await planner_store.week_objectives(db, user.id, week_for(today, week_start)[2], streams)
+    return objectives_response(parsed, streams, today, week_start)
 
 
 @router.put("/objectives", response_model=ObjectivesResponse)
 async def put_objective(data: ObjectiveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Edit a week objective. For blocks with a pipeline the objective is its small-domino item: the item is renamed,
     created in Now (new text) or moved to Done / back to Now (done flag) in the same commit."""
-    today = _local_now().date()
-    week = week_for(today)[2]
+    cal = await _calendar(db, user)
+    today = cal.today
+    week = week_for(today, cal.week_start)[2]
     streams = await planner_store.streams_for(db, user.id, today)
     block = next((s for s in streams if s.id == data.stream), None)
 
     async def work():
-        await planner_work.update_objective(db, user.id, today, data.stream, data.text, data.done, data.checkpoint, streams)
+        await planner_work.update_objective(db, user.id, today, data.stream, data.text, data.done, data.checkpoint, streams, week_start=cal.week_start)
         if block and block.goal and not block.archived and (data.text is not None or data.done is not None):
             await planner_work.sync_focus(db, user.id, data.stream, week, today, text=data.text, done=data.done)
 
     await _db_run(db, work)
     parsed = await planner_store.week_objectives(db, user.id, week, streams)
-    return objectives_response(parsed, streams, today)
+    return objectives_response(parsed, streams, today, cal.week_start)
 
 
 async def _quarter(db: AsyncSession, user: User, today: date) -> QuarterResponse:
@@ -803,7 +850,9 @@ async def _quarter(db: AsyncSession, user: User, today: date) -> QuarterResponse
 @router.get("/quarter", response_model=QuarterResponse)
 async def get_quarter(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """This quarter's objective, goals and month checkpoints."""
-    return await _quarter(db, user, _local_now().date())
+    cal = await _calendar(db, user)
+    today = cal.today
+    return await _quarter(db, user, today)
 
 
 def _fields(data: StreamFieldsIn) -> dict[str, str]:
@@ -824,7 +873,8 @@ def _lists(data: StreamFieldsIn):
 
 @router.put("/quarter", response_model=QuarterResponse)
 async def put_super_objective(data: SuperObjectiveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     label = quarter_for(today)
     await _db_run(db, lambda: planner_work.set_super_objective(db, user.id, label, data.text, data.arabic))
     return await _quarter(db, user, today)
@@ -832,7 +882,8 @@ async def put_super_objective(data: SuperObjectiveIn, user: User = Depends(get_c
 
 @router.put("/quarter/stream", response_model=QuarterResponse)
 async def put_stream(data: StreamFieldsIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     label = quarter_for(today)
     fields = _fields(data)
     if not fields and data.goal_checklist is None and not data.month_checklists:
@@ -844,14 +895,16 @@ async def put_stream(data: StreamFieldsIn, user: User = Depends(get_current_user
 @router.put("/quarter/stream/item", response_model=QuarterResponse)
 async def put_stream_item(data: StreamItemTickIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Tick or untick one line of a stream's goal or of one of its months."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _db_run(db, lambda: planner_work.toggle_stream_item(db, user.id, quarter_for(today), data.stream, data.scope, data.id, data.done))
     return await _quarter(db, user, today)
 
 
 @router.post("/quarter/stream", response_model=QuarterResponse)
 async def post_stream(data: StreamAddIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     label = quarter_for(today)
     fields = _fields(data)
     await _db_run(db, lambda: planner_work.add_stream(db, user.id, label, data.stream, fields, *_lists(data)))
@@ -861,21 +914,24 @@ async def post_stream(data: StreamAddIn, user: User = Depends(get_current_user),
 @router.get("/weekly-log", response_model=WeeklyLog)
 async def get_weekly_log(week: str | None = Query(default=None, pattern=r"^\d{4}-W\d{2}$"), user: User = Depends(get_current_user),
                          db: AsyncSession = Depends(get_db)):
-    """One week (Sunday to Saturday; default this week) of tasks under the stream each belongs to, for the Plan page's weekly log."""
+    """One configured week (default this week) of tasks under the stream each belongs to, for the Plan page's weekly log."""
     try:
-        return await capture_tasks.weekly_log(db, user.id, _local_now().date(), week)
+        cal = await _calendar(db, user)
+        today, week_start = cal.today, cal.week_start
+        return await capture_tasks.weekly_log(db, user.id, today, week, week_start)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.get("/pipelines", response_model=PipelinesResponse)
 async def get_pipelines(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today, week_start = cal.today, cal.week_start
     await _db_run(db, lambda: plan_v2.carry_streams(db, user.id, today))
     streams = await planner_store.streams_for(db, user.id, today)
     items = await planner_store.with_subtasks(db, user.id, await planner_store.pipeline_items(db, user.id, today))
     return pipelines_response(streams, items, today, await planner_store.ended_goals(db, user.id, today, items),
-                              await planner_products.grouped(db, user.id), await plan_v2.quarter_goals(db, user.id, today))
+                              await planner_products.grouped(db, user.id), await plan_v2.quarter_goals(db, user.id, today), week_start=week_start)
 
 
 async def _known_stream(db: AsyncSession, user: User, stream: str, today: date) -> None:
@@ -886,22 +942,24 @@ async def _known_stream(db: AsyncSession, user: User, stream: str, today: date) 
 
 @router.post("/pipeline/{stream}/items", response_model=EditResponse)
 async def post_pipeline_items(stream: str, data: PipelineAddIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, stream, today)
     return await _day_write(db, lambda: planner_work.add_items(db, user.id, stream, data.texts, data.lane, today, data.descriptions))
 
 
 @router.put("/pipeline/move", response_model=EditResponse)
 async def put_pipeline_move(data: PipelineMoveIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
-    week = week_for(today)[2]
+    week = week_for(today, cal.week_start)[2]
     streams = await planner_store.streams_for(db, user.id, today)
 
     async def work():
         item = await planner_work.item_row(db, user.id, data.stream, data.line)
         if item.focus_week == week and (data.lane == "done") != item.done:  # finishing the small domino ticks the objective
-            await planner_work.update_objective(db, user.id, today, data.stream, None, data.lane == "done", None, streams)
+            await planner_work.update_objective(db, user.id, today, data.stream, None, data.lane == "done", None, streams, week_start=cal.week_start)
         await planner_work.move_item(db, user.id, data.stream, data.line, data.lane, today)
 
     return await _day_write(db, work)
@@ -910,14 +968,15 @@ async def put_pipeline_move(data: PipelineMoveIn, user: User = Depends(get_curre
 @router.put("/pipeline/focus", response_model=EditResponse)
 async def put_pipeline_focus(data: PipelineRefIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Make a pipeline item this week's small domino: it goes to Now and the objective line follows."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
-    week = week_for(today)[2]
+    week = week_for(today, cal.week_start)[2]
     streams = await planner_store.streams_for(db, user.id, today)
 
     async def work():
         item = await planner_work.item_row(db, user.id, data.stream, data.line)
-        await planner_work.update_objective(db, user.id, today, data.stream, item.text, False, item.checkpoint or "", streams)
+        await planner_work.update_objective(db, user.id, today, data.stream, item.text, False, item.checkpoint or "", streams, week_start=cal.week_start)
         await planner_work.set_focus(db, user.id, data.stream, data.line, week, today)
 
     return await _day_write(db, work)
@@ -925,7 +984,8 @@ async def put_pipeline_focus(data: PipelineRefIn, user: User = Depends(get_curre
 
 @router.put("/pipeline/checkpoint", response_model=EditResponse)
 async def put_pipeline_checkpoint(data: PipelineCheckpointIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
     return await _day_write(db, lambda: planner_work.set_checkpoint(db, user.id, data.stream, data.line, data.checkpoint or None, today))
 
@@ -933,7 +993,8 @@ async def put_pipeline_checkpoint(data: PipelineCheckpointIn, user: User = Depen
 @router.put("/pipeline/goal", response_model=EditResponse)
 async def put_pipeline_goal(data: PipelineGoalIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Nest an item under one of its block's quarter goals, or un-nest it (goal_ref null)."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
     return await _day_write(db, lambda: plan_v2.set_goal(db, user.id, data.stream, data.line, data.goal_ref, today))
 
@@ -941,7 +1002,8 @@ async def put_pipeline_goal(data: PipelineGoalIn, user: User = Depends(get_curre
 @router.put("/pipeline/products", response_model=EditResponse)
 async def put_pipeline_products(data: PipelineProductsIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Set which of the block's products a task has (its other tags stay)."""
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
 
     async def work():
         row = await planner_work.item_row(db, user.id, data.stream, data.line)
@@ -953,16 +1015,17 @@ async def put_pipeline_products(data: PipelineProductsIn, user: User = Depends(g
 @router.post("/pipeline/to-habit", response_model=HabitFromTaskResponse)
 async def post_pipeline_to_habit(data: PipelineRefIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Make a task a habit and delete the task, in one transaction (name, block, 3 a week, installing, from today, same goal)."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
-    week = week_for(today)[2]
+    week = week_for(today, cal.week_start)[2]
     streams = await planner_store.streams_for(db, user.id, today)
 
     async def work():
         item = await planner_work.item_row(db, user.id, data.stream, data.line)
         habit = await planner_habits.from_task(db, user.id, today, item)
         if item.focus_week == week:
-            await planner_work.update_objective(db, user.id, today, data.stream, "", None, "", streams)
+            await planner_work.update_objective(db, user.id, today, data.stream, "", None, "", streams, week_start=cal.week_start)
         await planner_work.remove_item(db, user.id, data.stream, data.line)
         return habit.id
 
@@ -974,7 +1037,8 @@ async def post_pipeline_to_habit(data: PipelineRefIn, user: User = Depends(get_c
 async def put_plan_goals(data: PlanGoalsIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Replace a block's goal lines in a quarter: the current one or a later one (an absent quarter row is created, carrying the
     blocks of the latest earlier quarter with empty goals). A line's `product` must be a product of the block, else 422."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
     await _db_run(db, lambda: plan_v2.set_quarter_goals(db, user.id, data.stream, data.quarter, [g.model_dump() for g in data.goals], today))
     return EditResponse(commit="db", day=None)
@@ -1022,7 +1086,8 @@ async def delete_product(product_id: int, user: User = Depends(get_current_user)
 @router.put("/pipeline/label", response_model=EditResponse)
 async def put_pipeline_label(data: PipelineLabelIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Label an item with a month ('YYYY-MM') or a day; neither clears it. The legacy month checkpoint follows."""
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
     return await _day_write(db, lambda: plan_v2.set_label(db, user.id, data.stream, data.line, data.month, data.day, today))
 
@@ -1030,40 +1095,45 @@ async def put_pipeline_label(data: PipelineLabelIn, user: User = Depends(get_cur
 @router.put("/pipeline/reorder", response_model=EditResponse)
 async def put_pipeline_reorder(data: PipelineReorderIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Move an item one place up or down among its block's items in the same lane."""
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: plan_v2.reorder(db, user.id, data.stream, data.line, data.direction))
 
 
 @router.put("/pipeline/text", response_model=EditResponse)
 async def put_pipeline_text(data: PipelineTextIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
     return await _day_write(db, lambda: planner_work.set_text(db, user.id, data.stream, data.line, data.text, today))
 
 
 @router.put("/pipeline/description", response_model=EditResponse)
 async def put_pipeline_description(data: PipelineDescriptionIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: planner_work.set_description(db, user.id, data.stream, data.line, data.description))
 
 
 @router.put("/pipeline/blocked-by", response_model=EditResponse)
 async def put_pipeline_blocked_by(data: PipelineBlockedByIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: planner_work.set_blocked_by(db, user.id, data.stream, data.line, data.ids))
 
 
 @router.post("/pipeline/remove", response_model=EditResponse)
 async def post_pipeline_remove(data: PipelineRefIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, data.stream, today)
-    week = week_for(today)[2]
+    week = week_for(today, cal.week_start)[2]
     streams = await planner_store.streams_for(db, user.id, today)
 
     async def work():
         item = await planner_work.item_row(db, user.id, data.stream, data.line)
         if item.focus_week == week:
-            await planner_work.update_objective(db, user.id, today, data.stream, "", None, "", streams)
+            await planner_work.update_objective(db, user.id, today, data.stream, "", None, "", streams, week_start=cal.week_start)
         await planner_work.remove_item(db, user.id, data.stream, data.line)
 
     return await _day_write(db, work)
@@ -1073,41 +1143,47 @@ async def post_pipeline_remove(data: PipelineRefIn, user: User = Depends(get_cur
 
 @router.get("/notebooks", response_model=NotebooksResponse)
 async def get_notebooks(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    streams = await planner_store.streams_for(db, user.id, _local_now().date())
+    cal = await _calendar(db, user)
+    streams = await planner_store.streams_for(db, user.id, cal.today)
     return notebooks_response(streams, await planner_store.notebook_entries(db, user.id))
 
 
 @router.post("/notebook/{stream}/entries", response_model=EditResponse)
 async def post_notebook_entry(stream: str, data: NotebookAddIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _known_stream(db, user, stream, today)
     return await _day_write(db, lambda: planner_work.add_entry(db, user.id, stream, data.kind, data.title, data.body, today))
 
 
 @router.put("/notebook/entry", response_model=EditResponse)
 async def put_notebook_entry(data: NotebookEditIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: planner_work.set_entry(db, user.id, data.stream, data.line, data.title, data.body))
 
 
 @router.put("/notebook/blocker", response_model=EditResponse)
 async def put_notebook_blocker(data: NotebookBlockerIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: planner_work.set_blocker(db, user.id, data.stream, data.line, data.open))
 
 
 @router.post("/notebook/remove", response_model=EditResponse)
 async def post_notebook_remove(data: PipelineRefIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    await _known_stream(db, user, data.stream, _local_now().date())
+    cal = await _calendar(db, user)
+    await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: planner_work.remove_entry(db, user.id, data.stream, data.line))
 
 
 # --- Habits ---------------------------------------------------------------
 
 async def _habits(db: AsyncSession, user: User) -> HabitsResponse:
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     return HabitsResponse(today=today, installing_limit=planner_habits.INSTALLING_LIMIT,
-                          habits=await planner_habits.list_habits(db, user.id, today))
+                          habits=await planner_habits.list_habits(db, user.id, today, week_start=cal.habit_week_start))
 
 
 @router.get("/habits", response_model=HabitsResponse)
@@ -1117,20 +1193,22 @@ async def get_habits(user: User = Depends(get_current_user), db: AsyncSession = 
 
 @router.post("/habits", response_model=HabitsResponse)
 async def post_habit(data: HabitIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     await _db_run(db, lambda: planner_habits.add_habit(db, user.id, today, data.model_dump()))
     return await _habits(db, user)
 
 
 @router.put("/habits/{habit_id}", response_model=HabitsResponse)
 async def put_habit(habit_id: int, data: HabitFieldsIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = _local_now().date()
+    cal = await _calendar(db, user)
+    today = cal.today
     fields = data.model_dump(exclude_none=True, exclude={"clear_stream", "clear_goal", "force"})
     if data.clear_stream:
         fields["stream"] = None
     if data.clear_goal or data.clear_stream:
         fields["goal_ref"] = None
-    await _db_run(db, lambda: planner_habits.update_habit(db, user.id, today, habit_id, fields, data.force))
+    await _db_run(db, lambda: planner_habits.update_habit(db, user.id, today, habit_id, fields, data.force, week_start=cal.habit_week_start))
     return await _habits(db, user)
 
 
@@ -1142,6 +1220,7 @@ async def delete_habit(habit_id: int, user: User = Depends(get_current_user), db
 
 @router.put("/habits/{habit_id}/check", response_model=HabitsResponse)
 async def put_habit_check(habit_id: int, data: HabitCheckIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    _check_day(data.day)
+    cal = await _calendar(db, user)
+    _check_day(data.day, cal.today)
     await _db_run(db, lambda: planner_habits.set_check(db, user.id, habit_id, data.day, data.level))
     return await _habits(db, user)

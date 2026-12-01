@@ -1,5 +1,7 @@
 import pytest
 
+from app.services.rules import MONTHS
+
 V = "/api/v1/vault"
 
 
@@ -160,12 +162,16 @@ async def test_super_objective_and_streams(db_client):
     client, today = db_client
     res = await client.put(f"{V}/quarter", json={"text": "  New   objective ", "arabic": ""})
     assert res.status_code == 200 and res.json()["objective"] == "New objective" and res.json()["objective_ar"] == ""
+    # Update the seeded checkpoint and add a different one in the same quarter.
+    current = MONTHS[today.month - 1]
+    other = MONTHS[(today.month - 1) // 3 * 3 + today.month % 3]
     changed = await client.put(f"{V}/quarter/stream", json={"stream": "studio", "name": "Studio Hosting", "color": "teal", "weekly": False,
-                                                              "checkpoints": {"nov": "DNS live", "oct": "Router done"}})
+                                                              "checkpoints": {other: "DNS live", current: "Router done"}})
+    assert changed.status_code == 200, changed.text
     studio = next(s for s in changed.json()["streams"] if s["stream"] == "studio")
     assert (studio["name"], studio["color"], studio["weekly"]) == ("Studio Hosting", "teal", False)
     # The current month is listed first, so the order depends on today's date; compare as a set.
-    assert {(c["month"], c["text"]) for c in studio["checkpoints"]} == {("oct", "Router done"), ("nov", "DNS live")}
+    assert {(c["month"], c["text"]) for c in studio["checkpoints"]} == {(current, "Router done"), (other, "DNS live")}
     assert (await client.put(f"{V}/quarter/stream", json={"stream": "studio", "color": "plaid"})).status_code == 422
     assert (await client.put(f"{V}/quarter/stream", json={"stream": "sleep", "name": "x"})).status_code == 422
     added = await client.post(f"{V}/quarter/stream", json={"stream": "errands", "name": "Errands", "goal": "Clear the list"})

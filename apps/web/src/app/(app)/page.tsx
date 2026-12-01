@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api-client";
 import { useBlocks } from "@/lib/blocks";
 import { isAuthenticated } from "@/lib/auth";
 import { vaultApi } from "@/lib/vault-api";
-import { GoogleStatusData, QuarterData, VaultGoalsData, VaultObjectivesData, VaultDayData, VaultEventsData, HabitsData } from "@/lib/vault-types";
+import { GoogleStatusData, QuarterData, VaultGoalsData, PipelinesData, VaultObjectivesData, VaultDayData, VaultEventsData, HabitsData } from "@/lib/vault-types";
 import { dateInTz, hasLocation, nowMinutes, resolveDay, VaultScheduleData } from "@/lib/routine";
 import { useNow } from "@/hooks/use-now";
 import { currentBlock } from "@/lib/ring";
@@ -38,6 +38,7 @@ export default function OverviewPage() {
   });
   const [goals, setGoals] = useState<VaultGoalsData | null>(null);
   const [quarter, setQuarter] = useState<QuarterData | null>(null);
+  const [pipelines, setPipelines] = useState<PipelinesData | null>(null);
   const [objectives, setObjectives] = useState<VaultObjectivesData | null>(null);
   const [habits, setHabits] = useState<HabitsData | null>(null);
   const [habitsFailed, setHabitsFailed] = useState(false);
@@ -47,7 +48,7 @@ export default function OverviewPage() {
   const now = useNow(30_000);
   const dayToday = schedule ? dateInTz(now, schedule.meta.tz) : null;
   const streams = useMemo(() => quarter?.streams.map(toMeta) ?? [], [quarter]);
-  const week = useWeek(canEdit ? dayToday : null, calendarKey);
+  const week = useWeek(canEdit ? dayToday : null, calendarKey, schedule?.meta.week_start);
 
   const load = useCallback(() => {
     vaultApi
@@ -59,7 +60,7 @@ export default function OverviewPage() {
       .catch((err: unknown) => {
         setError(
           err instanceof Error && (err as ApiError).status === 404
-            ? "Calendar/Schedule.md is not in the synced vault yet. Push it and sync."
+            ? "Set up your schedule in Settings."
             : "Could not load the schedule — the API may be unreachable.",
         );
       })
@@ -98,6 +99,7 @@ export default function OverviewPage() {
     if (!canEdit || !dayKey) return;
     vaultApi.goals().then(setGoals).catch(() => setGoals(null));
     vaultApi.quarter().then(setQuarter).catch(() => setQuarter(null));
+    vaultApi.pipelines().then(setPipelines).catch(() => setPipelines(null));
     vaultApi.objectives().then(setObjectives).catch(() => setObjectives(null));
     vaultApi.habits().then((h) => { setHabits(h); setHabitsFailed(false); }).catch(() => { setHabits(null); setHabitsFailed(true); });
     vaultApi.today().then(setToday).catch(() => setToday(null));
@@ -174,7 +176,7 @@ export default function OverviewPage() {
                   <DayPreview schedule={schedule} known={knownBlocks} today={dayKey} todayDay={day} nowMin={nowMin} todayEvents={events?.events} canEdit />
                   {/* Mode and stars under the clock; while the sidebar is hidden they move into the calendar bar (barExtra). */}
                   <div className="mt-2"><TopBar look="row" dateLabel={dateLabel} city={schedule.meta.city} editDay={dayKey} today={today} onSaved={setToday} /></div>
-                  <div className="mt-4"><ThisWeek quarter={quarter} objectives={objectives} week={week} goals={goals?.items ?? null} onChanged={loadPlanner} onTick={async (id, done) => setGoals(await vaultApi.tickGoalItem(id, done))} /></div>
+                  <div className="mt-4"><ThisWeek quarter={quarter} objectives={objectives} pipelines={pipelines} week={week} goals={goals?.items ?? null} onChanged={() => { loadPlanner(); setCalendarKey((k) => k + 1); }} onTick={async (id, done) => setGoals(await vaultApi.tickGoalItem(id, done))} /></div>
                 </div>
                 <section aria-label="Calendar" className="min-w-0">
                   <CalendarView week={week} schedule={schedule} today={dayKey} nowMin={nowMin} streams={streams} google={google}

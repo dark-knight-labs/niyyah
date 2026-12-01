@@ -1,8 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 /**
- * The Life tree v2 against a plan that mirrors the owner's production counts (2026-11-06): Block -> Goals + Week + Products -> Lanes -> items.
- * Blocks kahf, finance and distribution are added to the seeded account; every count below is the one measured on prod.
+ * The Life tree v2 against a made-up plan: Block -> Goals + Week + Products -> Lanes -> items.
+ * Blocks work, business and study are added to the seeded account; every count below is the one this file creates.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -11,9 +11,11 @@ const EMAIL = process.env.E2E_EMAIL ?? "e2e@niyyah.app";
 const PASSWORD = process.env.E2E_PASSWORD ?? "e2e-pass-123";
 const OUT = "e2e/out";
 
+let month: string;
 let tokens: { access_token: string; refresh_token: string } | null = null;
 test.beforeEach(async ({ context, request }) => {
   if (!tokens) { const r = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } }); expect(r.ok()).toBeTruthy(); tokens = await r.json(); }
+  month = (await call(request, "/vault/quarter")).current_month;
   await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens!);
 });
 
@@ -45,59 +47,59 @@ const countOf = async (page: Page, k: string) => (await key(page, k).locator(".n
 const yOf = async (page: Page, k: string) => (await key(page, k).boundingBox())!.y;
 
 const addStream = (request: APIRequestContext, stream: string, name: string, color: string) =>
-  call(request, "/vault/quarter/stream", { method: "POST", data: { stream, name, goal: `${name} goal`, color, status: "committed", checkpoints: { nov: `${name} goal for November` } } });
+  call(request, "/vault/quarter/stream", { method: "POST", data: { stream, name, goal: `${name} goal`, color, status: "committed", checkpoints: { [month]: `${name} month goal` } } });
 const addItems = (request: APIRequestContext, stream: string, lane: string, texts: string[]) =>
   call(request, `/vault/pipeline/${stream}/items`, { method: "POST", data: { texts, lane } });
 
 /** [stream, lane, tag, n]: tag "" = untagged. The first item of every group also names a month. */
 const MIRROR: [string, string, string, number][] = [
-  ["kahf", "now", "", 4], ["kahf", "next", "", 6], ["kahf", "backlog", "", 2],
-  ["kahf", "now", "infra", 1], ["kahf", "backlog", "infra", 1], ["kahf", "next", "internet", 1], ["kahf", "backlog", "internet", 1], ["kahf", "backlog", "router", 4],
-  ["finance", "now", "", 1], ["finance", "backlog", "mec-payment", 1],
-  ["distribution", "now", "", 1], ["distribution", "next", "", 1], ["distribution", "backlog", "", 1], ["distribution", "now", "ai-harness", 1], ["distribution", "backlog", "opportunity", 1],
+  ["work", "now", "", 3], ["work", "next", "", 5], ["work", "backlog", "", 2],
+  ["work", "now", "infra", 1], ["work", "backlog", "infra", 2], ["work", "next", "internet", 2], ["work", "backlog", "internet", 1], ["work", "backlog", "router", 3],
+  ["business", "now", "", 2], ["business", "backlog", "invoices", 1],
+  ["study", "now", "", 2], ["study", "next", "", 1], ["study", "backlog", "", 2], ["study", "now", "tooling", 1], ["study", "backlog", "ideas", 1],
 ];
 const name = (stream: string, lane: string, tag: string, i: number) => `${stream} ${lane} ${tag || "plain"} ${i + 1}`;
 
-test("setup: the owner's production counts become a plan", async ({ request }) => {
-  await addStream(request, "kahf", "Kahf", "emerald");
-  await addStream(request, "finance", "Finance", "amber");
-  await addStream(request, "distribution", "Distribution", "sky");
+test("setup: the made-up counts become a plan", async ({ request }) => {
+  await addStream(request, "work", "Work", "emerald");
+  await addStream(request, "business", "Business", "amber");
+  await addStream(request, "study", "Study", "sky");
   for (const [stream, lane, tag, n] of MIRROR) {
-    // the tag is the item's first tag (typed as #word); the first item of a group names November
-    await addItems(request, stream, lane, Array.from({ length: n }, (_, i) => `${name(stream, lane, tag, i)}${tag ? ` #${tag}` : ""}${i === 0 ? " #nov" : ""}`));
+    // the tag is the item's first tag (typed as #word); the first item of a group names the seeded month
+    await addItems(request, stream, lane, Array.from({ length: n }, (_, i) => `${name(stream, lane, tag, i)}${tag ? ` #${tag}` : ""}${i === 0 ? ` #${month}` : ""}`));
   }
   const p = await pipeline(request);
-  expect(p.streams.find((s) => s.stream === "kahf")!.items).toHaveLength(20);
+  expect(p.streams.find((s) => s.stream === "work")!.items).toHaveLength(19);
 });
 
-test("Kahf: products infra / internet / router with their lanes, counts as measured on prod", async ({ page }) => {
-  await openLife(page, "&node=stream:kahf");
-  for (const k of ["prod:kahf:infra", "prod:kahf:internet", "prod:kahf:router"]) expect(await parentOf(page, k)).toBe("stream:kahf");
+test("Work: products infra / internet / router with their lanes and counts", async ({ page }) => {
+  await openLife(page, "&node=stream:work");
+  for (const k of ["prod:work:infra", "prod:work:internet", "prod:work:router"]) expect(await parentOf(page, k)).toBe("stream:work");
   const lanes: [string, string][] = [
-    ["lane:kahf:infra:now", "1"], ["lane:kahf:infra:backlog", "1"], ["lane:kahf:internet:next", "1"], ["lane:kahf:internet:backlog", "1"], ["lane:kahf:router:backlog", "4"],
-    ["lane:kahf:_:now", "4"], ["lane:kahf:_:next", "6"], ["lane:kahf:_:backlog", "2"],
+    ["lane:work:infra:now", "1"], ["lane:work:infra:backlog", "2"], ["lane:work:internet:next", "2"], ["lane:work:internet:backlog", "1"], ["lane:work:router:backlog", "3"],
+    ["lane:work:_:now", "3"], ["lane:work:_:next", "5"], ["lane:work:_:backlog", "2"],
   ];
   for (const [k, n] of lanes) { await expect(key(page, k)).toBeVisible(); expect(await countOf(page, k), k).toBe(n); }
   // product lanes sit under their product, the untagged lanes directly under the block, and only non-empty lanes exist
-  expect(await parentOf(page, "lane:kahf:infra:now")).toBe("prod:kahf:infra");
-  expect(await parentOf(page, "lane:kahf:router:backlog")).toBe("prod:kahf:router");
-  expect(await parentOf(page, "lane:kahf:_:now")).toBe("stream:kahf");
-  for (const k of ["lane:kahf:router:now", "lane:kahf:router:next", "lane:kahf:infra:next", "lane:kahf:_:done"]) await expect(key(page, k)).toHaveCount(0);
-  await expect(key(page, "prod:kahf:infra")).toContainText("infra");
-  await expect(key(page, "lane:kahf:infra:now")).toContainText("Now");
-  await expect(key(page, "lane:kahf:internet:backlog")).toContainText("Someday");
-  // 20 items, each under a lane; no item hangs on the block or a product
+  expect(await parentOf(page, "lane:work:infra:now")).toBe("prod:work:infra");
+  expect(await parentOf(page, "lane:work:router:backlog")).toBe("prod:work:router");
+  expect(await parentOf(page, "lane:work:_:now")).toBe("stream:work");
+  for (const k of ["lane:work:router:now", "lane:work:router:next", "lane:work:infra:next", "lane:work:_:done"]) await expect(key(page, k)).toHaveCount(0);
+  await expect(key(page, "prod:work:infra")).toContainText("infra");
+  await expect(key(page, "lane:work:infra:now")).toContainText("Now");
+  await expect(key(page, "lane:work:internet:backlog")).toContainText("Someday");
+  // 19 items, each under a lane; no item hangs on the block or a product
   const items = page.locator('[data-testid^="mind-task:"]');
-  expect(await items.evaluateAll((els) => els.filter((e) => (e.getAttribute("data-parent") ?? "").startsWith("lane:kahf:")).length)).toBe(20);
-  await page.screenshot({ path: `${OUT}/tree-kahf-expanded.png` });
+  expect(await items.evaluateAll((els) => els.filter((e) => (e.getAttribute("data-parent") ?? "").startsWith("lane:work:")).length)).toBe(19);
+  await page.screenshot({ path: `${OUT}/tree-work-expanded.png` });
 });
 
-test("Finance and Distribution mirror prod; blocks with only untagged items have lanes straight under the block", async ({ page }) => {
+test("Business and Study lanes and counts; blocks with only untagged items have lanes straight under the block", async ({ page }) => {
   await openLife(page);
-  expect(await parentOf(page, "lane:finance:mec-payment:backlog")).toBe("prod:finance:mec-payment");
-  expect(await countOf(page, "lane:finance:mec-payment:backlog")).toBe("1");
-  expect(await countOf(page, "lane:finance:_:now")).toBe("1");
-  for (const [k, n] of [["lane:distribution:ai-harness:now", "1"], ["lane:distribution:opportunity:backlog", "1"], ["lane:distribution:_:now", "1"], ["lane:distribution:_:next", "1"], ["lane:distribution:_:backlog", "1"]]) expect(await countOf(page, k), k).toBe(n);
+  expect(await parentOf(page, "lane:business:invoices:backlog")).toBe("prod:business:invoices");
+  expect(await countOf(page, "lane:business:invoices:backlog")).toBe("1");
+  expect(await countOf(page, "lane:business:_:now")).toBe("2");
+  for (const [k, n] of [["lane:study:tooling:now", "1"], ["lane:study:ideas:backlog", "1"], ["lane:study:_:now", "2"], ["lane:study:_:next", "1"], ["lane:study:_:backlog", "2"]]) expect(await countOf(page, k), k).toBe(n);
   // studio: "Wire the router" carries the tags Router and Studio, its first tag is the product; the rest are untagged
   await expect(page.locator('[data-testid^="mind-prod:studio:"]')).toHaveCount(1);
   await expect(key(page, "prod:studio:router")).toContainText("Router");
@@ -106,23 +108,23 @@ test("Finance and Distribution mirror prod; blocks with only untagged items have
 });
 
 test("order: Now above Next above Someday, products alphabetical, items in pipeline order, goals are leaves with a month", async ({ page }) => {
-  await openLife(page, "&node=stream:kahf");
+  await openLife(page, "&node=stream:work");
   const y = (k: string) => yOf(page, k);
-  expect(await y("lane:kahf:_:now")).toBeLessThan(await y("lane:kahf:_:next"));
-  expect(await y("lane:kahf:_:next")).toBeLessThan(await y("lane:kahf:_:backlog"));
-  expect(await y("prod:kahf:infra")).toBeLessThan(await y("prod:kahf:internet"));
-  expect(await y("prod:kahf:internet")).toBeLessThan(await y("prod:kahf:router"));
+  expect(await y("lane:work:_:now")).toBeLessThan(await y("lane:work:_:next"));
+  expect(await y("lane:work:_:next")).toBeLessThan(await y("lane:work:_:backlog"));
+  expect(await y("prod:work:infra")).toBeLessThan(await y("prod:work:internet"));
+  expect(await y("prod:work:internet")).toBeLessThan(await y("prod:work:router"));
   const ys: number[] = [];
-  for (let i = 0; i < 4; i++) ys.push((await node(page, name("kahf", "now", "", i)).boundingBox())!.y);
+  for (let i = 0; i < 3; i++) ys.push((await node(page, name("work", "now", "", i)).boundingBox())!.y);
   expect([...ys].sort((a, b) => a - b)).toEqual(ys);
-  // the November goal: a leaf, with its month tag; items name their month in a tag instead of hanging under it
-  const goal = key(page, "cp:kahf:nov");
-  await expect(goal).toContainText("Kahf goal for November");
-  await expect(goal.locator(".nm-tag")).toHaveText("NOV");
-  expect(await parentOf(page, "cp:kahf:nov")).toBe("stream:kahf");
-  await expect(page.locator('[data-parent="cp:kahf:nov"]')).toHaveCount(0);
-  await expect(node(page, name("kahf", "now", "", 0)).locator(".nm-tag")).toHaveText("NOV");
-  await expect(node(page, name("kahf", "now", "", 1)).locator(".nm-tag")).toHaveCount(0);
+  // the month goal: a leaf, with its month tag; items name their month in a tag instead of hanging under it
+  const goal = key(page, `cp:work:${month}`);
+  await expect(goal).toContainText("Work month goal");
+  await expect(goal.locator(".nm-tag")).toHaveText(month.toUpperCase());
+  expect(await parentOf(page, `cp:work:${month}`)).toBe("stream:work");
+  await expect(page.locator(`[data-parent="cp:work:${month}"]`)).toHaveCount(0);
+  await expect(node(page, name("work", "now", "", 0)).locator(".nm-tag")).toHaveText(month.toUpperCase());
+  await expect(node(page, name("work", "now", "", 1)).locator(".nm-tag")).toHaveCount(0);
 });
 
 test("tags group case-insensitively under the first spelling; a tag with spaces or non-ASCII still gets a product (hash key starting with _)", async ({ page, request }) => {
@@ -139,64 +141,64 @@ test("tags group case-insensitively under the first spelling; a tag with spaces 
 
 test("a collapsed lane whose last item moves away leaves no GONE item behind", async ({ page, request }) => {
   await openLife(page);
-  await key(page, "lane:finance:mec-payment:backlog").click();
+  await key(page, "lane:business:invoices:backlog").click();
   await page.keyboard.press("Control+.");
   await settled(page);
-  expect((await lifeBoard(request)).nodes.some((n) => n.ref_key === "lane:finance:mec-payment:backlog" && n.collapsed)).toBe(true);
-  const it = (await itemNamed(request, name("finance", "backlog", "mec-payment", 0)))!;
-  await call(request, "/vault/pipeline/move", { method: "PUT", data: { stream: "finance", line: it.item.line, hash: it.item.hash, lane: "now" } });
+  expect((await lifeBoard(request)).nodes.some((n) => n.ref_key === "lane:business:invoices:backlog" && n.collapsed)).toBe(true);
+  const it = (await itemNamed(request, name("business", "backlog", "invoices", 0)))!;
+  await call(request, "/vault/pipeline/move", { method: "PUT", data: { stream: "business", line: it.item.line, hash: it.item.hash, lane: "now" } });
   await page.reload();
   await page.waitForSelector(".nm-mind");
   await page.waitForTimeout(500);
-  await expect(key(page, "lane:finance:mec-payment:backlog")).toHaveCount(0);
-  await expect(key(page, "lane:finance:mec-payment:now")).toBeVisible();
+  await expect(key(page, "lane:business:invoices:backlog")).toHaveCount(0);
+  await expect(key(page, "lane:business:invoices:now")).toBeVisible();
   await expect(node(page, "Unplaced")).toHaveCount(0);
   await expect(page.getByText("PLAN ITEM GONE")).toHaveCount(0);
 });
 
 test("Make item under a product lane takes the lane, the product and the block from its place", async ({ page, request }) => {
-  await openLife(page, "&node=stream:kahf");
-  await key(page, "lane:kahf:infra:backlog").click();
+  await openLife(page, "&node=stream:work");
+  await key(page, "lane:work:infra:backlog").click();
   await page.keyboard.press("Tab");
   await editorReady(page);
   await page.keyboard.type("Replace the core switch");
   await page.keyboard.press("Escape");
   await node(page, "Replace the core switch").click();
   const make = page.getByTestId("make-item");
-  await expect(make.getByLabel("Block")).toHaveValue("kahf");
+  await expect(make.getByLabel("Block")).toHaveValue("work");
   await expect(make.getByLabel("Product")).toHaveValue("infra");
   await expect(make.locator('[data-mklane="backlog"]')).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("make-item-go").click();
-  await expect(page.getByTestId("toast")).toContainText("Added to Kahf · Someday");
+  await expect(page.getByTestId("toast")).toContainText("Added to Work · Someday");
   const made = (await itemNamed(request, "Replace the core switch"))!;
-  expect(made.stream).toBe("kahf");
+  expect(made.stream).toBe("work");
   expect(made.item.lane).toBe("backlog");
   expect(made.item.products?.[0]).toBe("infra");
   expect(made.item.checkpoint).toBeNull();
-  await expect.poll(async () => parentOf(page, `task:${made.item.line}`)).toBe("lane:kahf:infra:backlog");
-  expect(await countOf(page, "lane:kahf:infra:backlog")).toBe("2");
+  await expect.poll(async () => parentOf(page, `task:${made.item.line}`)).toBe("lane:work:infra:backlog");
+  expect(await countOf(page, "lane:work:infra:backlog")).toBe("3");
 });
 
 test("Make item: product can be chosen, lane is changeable; under a goal the month comes from the goal; under the block lane defaults to Next", async ({ page, request }) => {
-  await openLife(page, "&node=stream:kahf");
-  await key(page, "lane:kahf:_:now").click();
+  await openLife(page, "&node=stream:work");
+  await key(page, "lane:work:_:now").click();
   await page.keyboard.press("Tab");
   await editorReady(page);
-  await page.keyboard.type("Call the ISP");
+  await page.keyboard.type("Call the supplier");
   await page.keyboard.press("Escape");
-  await node(page, "Call the ISP").click();
+  await node(page, "Call the supplier").click();
   const make = page.getByTestId("make-item");
   await expect(make.getByLabel("Product")).toHaveValue("");
   await expect(make.locator('[data-mklane="now"]')).toHaveAttribute("aria-pressed", "true");
   await make.getByLabel("Product").selectOption("router");
   await make.locator('[data-mklane="next"]').click();
   await page.getByTestId("make-item-go").click();
-  await expect(page.getByTestId("toast")).toContainText("Added to Kahf · Next");
-  const made = (await itemNamed(request, "Call the ISP"))!;
+  await expect(page.getByTestId("toast")).toContainText("Added to Work · Next");
+  const made = (await itemNamed(request, "Call the supplier"))!;
   expect([made.item.lane, made.item.products?.[0]]).toEqual(["next", "router"]);
-  await expect.poll(async () => parentOf(page, `task:${made.item.line}`)).toBe("lane:kahf:router:next");
+  await expect.poll(async () => parentOf(page, `task:${made.item.line}`)).toBe("lane:work:router:next");
 
-  await openLife(page, "&node=cp:kahf:nov");                           // the goal is selected and centred
+  await openLife(page, `&node=cp:work:${month}`);                           // the goal is selected and centred
   await page.keyboard.press("Tab");
   await editorReady(page);
   await page.keyboard.type("Review the quarter");
@@ -204,15 +206,15 @@ test("Make item: product can be chosen, lane is changeable; under a goal the mon
   await node(page, "Review the quarter").click();
   await expect(page.getByTestId("make-item").locator('[data-mklane="next"]')).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("make-item-go").click();
-  await expect(page.getByTestId("toast")).toContainText("Added to Kahf · Next");
-  expect((await itemNamed(request, "Review the quarter"))!.item.checkpoint).toBe("nov");
+  await expect(page.getByTestId("toast")).toContainText("Added to Work · Next");
+  expect((await itemNamed(request, "Review the quarter"))!.item.checkpoint).toBe(month);
 });
 
 test("live items still snap back: dropping an item on another lane changes nothing", async ({ page, request }) => {
-  await openLife(page, "&node=stream:kahf");
-  const t = name("kahf", "next", "internet", 0);
+  await openLife(page, "&node=stream:work");
+  const t = name("work", "next", "internet", 0);
   const from = (await node(page, t).boundingBox())!;
-  const to = (await key(page, "lane:kahf:router:backlog").boundingBox())!;
+  const to = (await key(page, "lane:work:router:backlog").boundingBox())!;
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(from.x + 20, from.y + 20, { steps: 3 });
@@ -306,7 +308,7 @@ test("thoughts under a done item hide with it while Show done is off, and come b
   await expect(node(page, "Child thought")).toHaveCount(0);
 });
 
-test("Life board screenshots with the production-mirroring plan: paper light and dark", async ({ page }) => {
+test("Life board screenshots with the made-up plan: paper light and dark", async ({ page }) => {
   await openLife(page);
   await page.getByRole("button", { name: "Fit everything" }).click().catch(() => undefined);
   await page.waitForTimeout(500);

@@ -241,9 +241,10 @@ test("devices: Enter submits, Copy puts the token on the clipboard, and the 422 
   await section(page).getByLabel("Device name").press("Enter");
   const box = section(page).getByRole("status", { name: "New device token" });
   const raw = await box.getByLabel("Device token", { exact: true }).inputValue();
-  await box.getByRole("button", { name: "Copy" }).click();
-  await expect(box.getByRole("button", { name: "Copied" })).toBeVisible();
+  await box.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(box.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(raw);
+  await page.evaluate(() => navigator.clipboard.writeText(""));  // the browser's clipboard outlives the test: a token left there turns the Map's Ctrl+V into a text paste
 
   await page.route("**/api/v1/devices/tokens", (r) => r.request().method() === "POST"
     ? r.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ detail: "at most 20 device tokens; revoke one first" }) }) : r.continue());

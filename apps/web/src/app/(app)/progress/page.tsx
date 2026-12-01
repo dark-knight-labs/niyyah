@@ -5,11 +5,13 @@ import { HabitWeeks } from "@/components/progress/habit-weeks";
 import { WeeklyReport } from "@/components/progress/weekly-report";
 import { DayDock } from "@/components/progress/day-dock";
 import { StripChart } from "@/components/progress/strip-chart";
+import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
 import { useBlocks } from "@/lib/blocks";
 import { DayMap, GOOD_DAY_PCT, RANGES, Range, dayStreak, lastDays, logged, monthsBack, stats } from "@/lib/progress";
+import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
-import { PLANNER_TZ } from "@/lib/streams";
+import type { VaultScheduleData } from "@/lib/routine";
 import { vaultApi } from "@/lib/vault-api";
 import { resolveModeColor } from "@/lib/vault-constants";
 import type { VaultDayData } from "@/lib/vault-types";
@@ -19,8 +21,17 @@ const YEAR = 365;
 
 /** Progress: every logged day on one time axis (stars per block, mode), with a range picker and the picked day's detail. */
 export default function ProgressPage() {
+  const { user } = useAuth(false);
+  const [schedule, setSchedule] = useState<VaultScheduleData | null>(null);
+  // An account without a schedule (GET /schedule is a 404) keeps the defaults: its zone and Sunday. The page never waits on this.
+  useEffect(() => { vaultApi.schedule().then(setSchedule).catch(() => setSchedule(null)); }, []);
+  const { tz, weekStart } = calendarPrefs(schedule, user?.timezone);
+  return <Progress tz={tz} weekStart={weekStart} />;
+}
+
+function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
   const blocks = useBlocks();
-  const today = dateInTz(useNow(3_600_000), PLANNER_TZ);
+  const today = dateInTz(useNow(3_600_000), tz);
   const [map, setMap] = useState<DayMap>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -117,7 +128,7 @@ export default function ProgressPage() {
       <DayDock date={selected} day={map.get(selected)} isToday={selected === today}
         canPrev={idx > 0} canNext={idx >= 0 && idx < dates.length - 1}
         onStep={(by) => setPicked(dates[Math.max(0, Math.min(dates.length - 1, idx + by))])} onToday={() => setPicked(null)} />
-      <WeeklyReport today={today} />
+      <WeeklyReport today={today} weekStart={weekStart} />
       <HabitWeeks />
       <p className="mt-3 text-xs text-[var(--muted-foreground)]">A good day is {GOOD_DAY_PCT}% or more of the possible stars. Consistency is the share of logged days that were good.</p>
     </div>

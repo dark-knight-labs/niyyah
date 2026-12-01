@@ -109,6 +109,45 @@ test("weekly log: a long unbroken title scrolls inside its row on mobile", async
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
+test("Settings, Plan and Overview agree with the API for each week start", async ({ page, context, request }) => {
+  const { as } = await login(request);
+  await signIn(context, request);
+  const base = `${API}/api/v1/vault`;
+  const saved = await (await request.get(`${base}/schedule`, { headers: as })).json();
+  try {
+    // Nothing saved is Sunday (6): the page shows it and the log starts there. Then Monday and Saturday, and Sunday again, saved.
+    // The week start cannot be unset through the API (an older client's save keeps the choice), so the account ends on a saved Sunday.
+    for (const [index, first] of [6, 0, 5, 6].entries()) {
+      await page.goto("/settings");
+      const select = page.getByLabel("First day of the week");
+      if (index === 0 && !("week_start" in saved.meta)) await expect(select).toHaveValue("6");
+      else {
+        await select.selectOption(String(first));
+        const wrote = page.waitForResponse((r) => r.url().endsWith("/config/schedule") && r.request().method() === "PUT");
+        await page.getByRole("button", { name: "Save settings" }).click();
+        expect((await wrote).ok()).toBeTruthy();
+      }
+      const log = await (await request.get(`${base}/weekly-log`, { headers: as })).json();
+      expect((new Date(log.start + "T12:00:00Z").getUTCDay() + 6) % 7).toBe(first);
+      await page.goto("/plan");
+      const view = page.getByTestId("weekly-log");
+      await expect(view.locator("p[aria-live]")).toContainText(log.week);
+      await expect(view.locator("li[data-day]").first()).toHaveAttribute("data-day", log.start);
+      await expect(view.locator("li[data-day]").last()).toHaveAttribute("data-day", log.end);
+      await expect(page.locator("p").filter({ hasText: new RegExp("^" + log.week.slice(5) + " ·") })).toBeVisible();
+      const items = page.waitForRequest((r) => {
+        const url = new URL(r.url());
+        return url.pathname.endsWith("/vault/items") && url.searchParams.get("from") === log.start && url.searchParams.get("to") === log.end;
+      });
+      await page.goto("/");
+      await items;
+    }
+  } finally {
+    const restored = await request.put(`${base}/config/schedule`, { headers: as, data: { meta: saved.meta, ...saved.days } });
+    expect(restored.ok()).toBeTruthy();
+  }
+});
+
 // --- Create, edit, move, finish and delete from the log itself ---------------------------------------------------------------------
 const dhakaToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const shift = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -123,8 +162,8 @@ async function signIn(context: import("@playwright/test").BrowserContext, reques
 /** Walk the log, from the week it shows now, to the week that holds `iso`, with the Previous / Next buttons. */
 async function showWeek(log: import("@playwright/test").Locator, _today: string, iso: string) {
   const shown = (await log.locator("li[data-day]").first().getAttribute("data-day")) as string;
-  const sundayOfIso = shift(iso, -weekday(iso));
-  const weeks = Math.round((Date.parse(`${sundayOfIso}T00:00:00Z`) - Date.parse(`${shown}T00:00:00Z`)) / (7 * 86_400_000));
+  const startOfWeek = shift(iso, -weekday(iso));
+  const weeks = Math.round((Date.parse(`${startOfWeek}T00:00:00Z`) - Date.parse(`${shown}T00:00:00Z`)) / (7 * 86_400_000));
   const button = log.getByRole("button", { name: weeks < 0 ? "Previous week" : "Next week" });
   for (let i = 0; i < Math.abs(weeks); i++) {
     const label = await log.locator("p[aria-live]").innerText();

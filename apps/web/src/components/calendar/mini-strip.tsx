@@ -31,7 +31,7 @@ export function MiniStrip({ cd, colours, h, band = 12, bar = 9, labels = false }
         const w = (i.end_min as number) - (i.start_min as number);
         return (
           <button key={ref} type="button" {...itemAttrs(i, h)} onClick={() => h.onPick(i)} aria-pressed={h.picked === ref} aria-label={`Details: ${labelOf(i)}`}
-            className={`absolute z-[2] overflow-hidden whitespace-nowrap bg-[var(--foreground)] px-0.5 text-left text-[10px] text-[var(--background)] ${STATE_CLASS[itemState(i, cd)]} ${h.picked === ref ? "outline outline-2 outline-[var(--accent)]" : ""}`}
+            className={`absolute z-[2] overflow-hidden whitespace-nowrap bg-[var(--foreground)] px-0.5 text-left text-micro text-[var(--background)] ${STATE_CLASS[itemState(i, cd)]} ${h.picked === ref ? "outline outline-2 outline-[var(--accent)]" : ""}`}
             style={{ left: pct(i.start_min as number), width: `max(4px, ${pct(w)})`, top: band + 4 + l.lane.get(ref)!.lane * (bar + 2), height: bar, lineHeight: `${bar}px` }}>
             {labels && w >= 75 && <span data-title="">{i.title}</span>}
           </button>

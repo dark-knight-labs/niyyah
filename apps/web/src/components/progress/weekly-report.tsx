@@ -7,7 +7,7 @@ import { usePref } from "@/hooks/use-pref";
 import { colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import { PipelineStreamData, QuarterStreamData, VaultTaskData } from "@/lib/vault-types";
-import { addDays, fmtDay, sundayOf, weekDays } from "@/lib/week";
+import { addDays, fmtDay, startOfWeek, weekDays } from "@/lib/week";
 import { dayMarkdown, ReportItem, reportMarkdown, weeklyByDay, weeklyReport } from "@/lib/weekly-report";
 
 const BTN = "inline-flex min-h-8 items-center whitespace-nowrap border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40";
@@ -63,9 +63,10 @@ function Item({ item, done, edits, showDay = true }: { item: ReportItem; done: b
 }
 
 /** One week of work per stream: what got done (calendar tasks ticked, Plan items finished), what stayed open, and the tags it touched. */
-export function WeeklyReport({ today }: { today: string }) {
-  const thisWeek = sundayOf(today);
-  const [start, setStart] = useState(thisWeek);
+export function WeeklyReport({ today, weekStart }: { today: string; weekStart: number }) {
+  const thisWeek = startOfWeek(today, weekStart);
+  const [offset, setOffset] = useState(0);
+  const start = addDays(thisWeek, offset);
   const [tasks, setTasks] = useState<Record<string, VaultTaskData[]> | null>(null);
   const [streams, setStreams] = useState<QuarterStreamData[]>([]);
   const [pipelines, setPipelines] = useState<PipelineStreamData[]>([]);
@@ -94,7 +95,7 @@ export function WeeklyReport({ today }: { today: string }) {
   const done = report.reduce((n, g) => n + g.done.length, 0);
   const open = report.reduce((n, g) => n + g.open.length, 0);
 
-  useHotkeys({ "[": () => setStart(addDays(start, -7)), "]": () => setStart(addDays(start, 7)), t: () => setStart(thisWeek) });
+  useHotkeys({ "[": () => setOffset((n) => n - 7), "]": () => setOffset((n) => n + 7), t: () => setOffset(0) });
 
   /** An edit from the By-day view: write it, then read the week again. */
   async function edit(action: () => Promise<unknown>) {
@@ -121,9 +122,9 @@ export function WeeklyReport({ today }: { today: string }) {
         <span className="font-normal text-[var(--muted-foreground)]">{tasks ? `${done} done · ${open} open` : "Loading…"}</span>
         <span className="flex-1" />
         <span className="inline-flex" role="group" aria-label="Week">
-          <button type="button" onClick={() => setStart(addDays(start, -7))} aria-label="Previous week" title="Previous week ([)" className={`${BTN} px-1.5`}><ChevronLeft size={15} aria-hidden="true" /></button>
-          <button type="button" onClick={() => setStart(thisWeek)} disabled={start === thisWeek} title="Back to this week (t)" className={`${BTN} border-x-0 font-mono font-normal tabular-nums ${start === thisWeek ? "!text-[var(--foreground)] !opacity-100" : ""}`}>{label}</button>
-          <button type="button" onClick={() => setStart(addDays(start, 7))} aria-label="Next week" title="Next week (])" className={`${BTN} px-1.5`}><ChevronRight size={15} aria-hidden="true" /></button>
+          <button type="button" onClick={() => setOffset((n) => n - 7)} aria-label="Previous week" title="Previous week ([)" className={`${BTN} px-1.5`}><ChevronLeft size={15} aria-hidden="true" /></button>
+          <button type="button" onClick={() => setOffset(0)} disabled={start === thisWeek} title="Back to this week (t)" className={`${BTN} border-x-0 font-mono font-normal tabular-nums ${start === thisWeek ? "!text-[var(--foreground)] !opacity-100" : ""}`}>{label}</button>
+          <button type="button" onClick={() => setOffset((n) => n + 7)} aria-label="Next week" title="Next week (])" className={`${BTN} px-1.5`}><ChevronRight size={15} aria-hidden="true" /></button>
         </span>
         <span className="inline-flex" role="group" aria-label="Group by">
           {VIEWS.map((v) => (
@@ -140,11 +141,11 @@ export function WeeklyReport({ today }: { today: string }) {
           {d.blocks.map((b) => (
             <div key={b.id ?? "none"} data-report-block={b.id ?? "none"} className="mb-2 grid gap-x-6 gap-y-1 last:mb-0 md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
               <p className="flex items-center gap-2 text-small font-semibold"><span className="h-2 w-2 shrink-0" style={{ background: colorVar(b.color) }} aria-hidden="true" /><span className="truncate">{b.name}</span></p>
-              <div className="grid gap-1.5">
+              <div className="grid min-w-0 grid-cols-1 gap-1.5">
                 {b.products.map((p) => (
                   <div key={p.product ?? "none"} data-report-product={p.product ?? "none"}>
-                    {p.product && <p className="mono text-[var(--muted-foreground)]">#{p.product}</p>}
-                    <ul className="grid gap-1">{p.items.map((i, n) => <Item key={n} item={i} done={!!i.done} edits={edits} showDay={false} />)}</ul>
+                    {p.product && <p className="mono break-all text-[var(--muted-foreground)]">#{p.product}</p>}
+                    <ul className="grid min-w-0 grid-cols-1 gap-1">{p.items.map((i, n) => <Item key={n} item={i} done={!!i.done} edits={edits} showDay={false} />)}</ul>
                   </div>
                 ))}
               </div>
@@ -159,7 +160,7 @@ export function WeeklyReport({ today }: { today: string }) {
             <p className="mono mt-1 text-[var(--muted-foreground)]"><b className="font-medium text-[var(--foreground)]">{g.done.length}</b> done · {g.open.length} open</p>
             {g.tags.length > 0 && <p className="mono mt-1 flex flex-wrap gap-x-2 text-[var(--muted-foreground)]">{g.tags.slice(0, 6).map(([t, n]) => <span key={t}>#{t} {n}</span>)}</p>}
           </div>
-          <ul className="grid gap-1">
+          <ul className="grid min-w-0 grid-cols-1 gap-1">
             {g.done.map((i, n) => <Item key={`d${n}`} item={i} done />)}
             {g.open.map((i, n) => <Item key={`o${n}`} item={i} done={false} />)}
           </ul>

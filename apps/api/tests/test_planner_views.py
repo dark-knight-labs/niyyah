@@ -22,6 +22,6 @@ def test_pipelines_response_skips_streams_without_a_pipeline():
     streams[1].goal = False  # a stream with no quarter goal and no pipeline
     items = {"studio": [{"products": [], "product": None, "line": 1, "hash": "", "text": "One", "lane": "now", "checkpoint": None, "added": None, "done_on": None,
                        "focus": None, "done": False, "age_days": 0, "description": "", "blocked_by": [], "stale": False}]}
-    res = pipelines_response(streams, items, TODAY)
+    res = pipelines_response(streams, items, TODAY, week_start=6)
     assert [s.stream for s in res.streams] == ["studio"]
     assert res.streams[0].items[0].text == "One"

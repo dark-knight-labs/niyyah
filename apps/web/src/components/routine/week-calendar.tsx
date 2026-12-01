@@ -8,7 +8,7 @@ import { formatMinutes } from "@/lib/routine";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import { GoogleStatusData, ItemData } from "@/lib/vault-types";
-import { addDays, fmtDay, sundayOf, weekDays } from "@/lib/week";
+import { addDays, DEFAULT_WEEK_START, fmtDay, startOfWeek, weekDays } from "@/lib/week";
 import { ItemCard } from "@/components/routine/item-card";
 import { AddEventForm } from "@/components/routine/calendar-parts";
 
@@ -57,14 +57,14 @@ const eventPin = (day: string, e: ItemData) => `e:${e.event_id ?? `${e.title}|${
 const taskPin = (day: string, t: ItemData) => `t:${day}|${t.title}`;
 export const pinOf = (i: ItemData) => (i.kind === "task" ? taskPin(i.day as string, i) : eventPin(i.day as string, i));
 
-/** The week Sunday to Saturday around `today`, its items per day (one read of /vault/items), the picked item and the paging that changes it. */
-export function useWeek(today: string | null, refreshKey: number) {
+/** The configured week around `today`, its items per day (one read of /vault/items), the picked item and the paging that changes it. */
+export function useWeek(today: string | null, refreshKey: number, weekStart = DEFAULT_WEEK_START) {
   const [start, setStart] = useState<string | null>(null);
   const [pins, setPins] = useState<string[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
-  const first = start ?? (today ? sundayOf(today) : null);
-  const thisWeek = today ? sundayOf(today) : null;
+  const first = start ?? (today ? startOfWeek(today, weekStart) : null);
+  const thisWeek = today ? startOfWeek(today, weekStart) : null;
   const days = useMemo(() => (first ? weekDays(`${first}/${addDays(first, 6)}`) : []), [first]);
   const items = useItems(days, refreshKey);
   const { byDay } = items;
@@ -92,7 +92,7 @@ export function useWeek(today: string | null, refreshKey: number) {
     go: (n: number) => { setPicked(null); setStart(addDays(first as string, 7 * n)); },
     goToday: () => { setPicked(null); setStart(null); },
     /** Show the week that holds `iso` (the picked item stays when it is already this week). */
-    show: (iso: string) => { if (sundayOf(iso) === first) return; setPicked(null); setStart(sundayOf(iso) === thisWeek ? null : sundayOf(iso)); },
+    show: (iso: string) => { if (startOfWeek(iso, weekStart) === first) return; setPicked(null); setStart(startOfWeek(iso, weekStart) === thisWeek ? null : startOfWeek(iso, weekStart)); },
     /** Read the week's items again, in the background. */
     reload: items.refetch,
   };
@@ -430,7 +430,7 @@ export function WeekCalendar({ week, streams, nowMin, status, bandsFor, prayersF
             </div>
           ))}
 
-          <div className={`sticky top-[34px] z-20 flex items-center border-b border-[var(--border)] bg-[var(--surface)] pl-0.5 text-[9px] font-semibold uppercase leading-[1.1] tracking-[0.06em] text-[var(--muted-foreground)] ${strip}`}><span>All<br />day</span></div>
+          <div className={`sticky top-[34px] z-20 flex items-center border-b border-[var(--border)] bg-[var(--surface)] pl-0.5 text-micro font-semibold uppercase leading-[1.1] tracking-[0.06em] text-[var(--muted-foreground)] ${strip}`}><span>All<br />day</span></div>
           {days.map((day) => {
             const d = data[day];
             const evs = (d?.events ?? []).filter((e) => !isTimed(e));
@@ -454,7 +454,7 @@ export function WeekCalendar({ week, streams, nowMin, status, bandsFor, prayersF
                   </button>
                 )}
                 <button type="button" aria-label={`Add a task on ${dayName}`} title="Add a task for this day" onClick={() => { setListDay(null); setAdding(day); }}
-                  className={`flex h-6 shrink-0 items-center gap-0.5 px-0.5 text-micro text-[var(--muted-foreground)] opacity-40 hover:opacity-100 focus:opacity-100 group-hover:opacity-100 ${n === 0 ? "" : "w-5 justify-center"}`}>
+                  className={`flex h-6 shrink-0 items-center gap-0.5 px-0.5 text-micro text-[var(--muted-foreground)] hover:text-[var(--foreground)] ${n === 0 ? "" : "w-5 justify-center"}`}>
                   <Plus size={11} aria-hidden="true" />{n === 0 && "Task"}
                 </button>
                 {(n >= 2 || adding === day) && (
@@ -492,7 +492,7 @@ export function WeekCalendar({ week, streams, nowMin, status, bandsFor, prayersF
               {prayersFor(day).map((p) => (
                 <div key={p.name} data-prayer={p.name} data-min={p.min} title={`${p.label} ${formatMinutes(p.min)}`}
                   className="pointer-events-none absolute inset-x-0 border-t border-dashed border-[color-mix(in_srgb,var(--foreground)_35%,transparent)]" style={{ top: px(p.min) }}>
-                  <span aria-hidden="true" className="absolute right-0.5 -top-[7px] bg-[var(--surface)] px-0.5 font-mono text-[9px] font-semibold uppercase leading-[13px] text-[var(--muted-foreground)]">{p.label[0]}</span>
+                  <span aria-hidden="true" className="absolute right-0.5 -top-[7px] bg-[var(--surface)] px-0.5 font-mono text-micro font-semibold uppercase leading-[13px] text-[var(--muted-foreground)]">{p.label[0]}</span>
                 </div>
               ))}
               {place(all(day)).filter(({ item }) => item.kind === "event" || week.showDone || !item.done).map(({ item: e, key, lane, lanes }) => {

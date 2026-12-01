@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 
 from app.models.planner import PlannerBlock, PlannerHabit, PlannerHabitCheck
 from app.services import plan_v2
+from app.services.rules import week_for
 
 STAGES = ("installing", "rails", "retired")
 LEVELS = ("done", "min")
@@ -18,8 +19,8 @@ GONE = "this habit no longer exists; reload and try again"
 STREAM = re.compile(r"^[a-z][a-z0-9-]{1,23}$")
 
 
-def _week_start(day: date) -> date:
-    return day - timedelta(days=day.weekday())
+def _week_start(day: date, week_start: int) -> date:
+    return week_for(day, week_start)[0]
 
 
 def _clean(fields: dict) -> dict:
@@ -79,15 +80,15 @@ async def _find(db, user_id: int, habit_id: int) -> PlannerHabit:
     return row
 
 
-def _weeks(row: PlannerHabit, checks: dict[date, str], today: date) -> list[dict]:
+def _weeks(row: PlannerHabit, checks: dict[date, str], today: date, week_start: int) -> list[dict]:
     """The last HISTORY_WEEKS weeks, oldest first: how many days were checked and the share of the weekly target that is."""
-    first = _week_start(today) - timedelta(weeks=HISTORY_WEEKS - 1)
+    first = _week_start(today, week_start) - timedelta(weeks=HISTORY_WEEKS - 1)
     out = []
     for n in range(HISTORY_WEEKS):
         start = first + timedelta(weeks=n)
         count = sum(1 for d in range(7) if start + timedelta(days=d) in checks)
         pct = min(100, round(100 * count / row.per_week))
-        out.append({"start": start.isoformat(), "count": count, "pct": pct, "current": start == _week_start(today)})
+        out.append({"start": start.isoformat(), "count": count, "pct": pct, "current": start == _week_start(today, week_start)})
     return out
 
 
@@ -104,11 +105,11 @@ def _gate_run(row: PlannerHabit, weeks: list[dict]) -> int:
     return run
 
 
-def _tripwire(row: PlannerHabit, weeks: list[dict]) -> str | None:
+def _tripwire(row: PlannerHabit, weeks: list[dict], week_start: int) -> str | None:
     """None without a tripwire; 'fired' when each of the last trip_weeks finished weeks is under it, 'close' when all but one are."""
     if row.trip_pct is None or row.trip_weeks is None:
         return None
-    since = _week_start(row.started_on).isoformat()  # weeks before the habit existed are not misses
+    since = _week_start(row.started_on, week_start).isoformat()  # weeks before the habit existed are not misses
     last = [w for w in weeks if not w["current"] and w["start"] >= since][-row.trip_weeks:]
     if len(last) < row.trip_weeks:
         return "quiet"
@@ -127,29 +128,29 @@ def _streak(checks: dict[date, str], today: date) -> int:
     return n
 
 
-def _out(row: PlannerHabit, checks: dict[date, str], today: date, slugs: set[str] | None = None) -> dict:
-    weeks = _weeks(row, checks, today)
+def _out(row: PlannerHabit, checks: dict[date, str], today: date, week_start: int, slugs: set[str] | None = None) -> dict:
+    weeks = _weeks(row, checks, today, week_start)
     run = _gate_run(row, weeks)
-    span = HISTORY_WEEKS * 7 + today.weekday()
+    span = HISTORY_WEEKS * 7 + (today.weekday() - week_start) % 7
     return {
         "id": row.id, "name": row.name, "block": row.block, "anchor": row.anchor, "per_week": row.per_week, "minimum": row.minimum,
         "stage": row.stage, "stream": row.stream, "plan_block": plan_v2.plan_block(row.stream, row.block, slugs or set()), "goal_ref": row.goal_ref, "gate_pct": row.gate_pct, "gate_weeks": row.gate_weeks,
         "trip_pct": row.trip_pct, "trip_weeks": row.trip_weeks, "started_on": row.started_on.isoformat(),
         "today": checks.get(today), "streak": _streak(checks, today), "gate_run": run, "gate_met": run >= row.gate_weeks,
-        "tripwire": _tripwire(row, weeks) if row.stage == "rails" else None, "weeks": weeks,
+        "tripwire": _tripwire(row, weeks, week_start) if row.stage == "rails" else None, "weeks": weeks,
         "days": {d.isoformat(): lvl for d, lvl in checks.items() if (today - d).days < span},
     }
 
 
-async def list_habits(db, user_id: int, today: date, include_retired: bool = True) -> list[dict]:
+async def list_habits(db, user_id: int, today: date, *, week_start: int, include_retired: bool = True) -> list[dict]:
     rows = list((await db.execute(select(PlannerHabit).where(PlannerHabit.user_id == user_id)
                                   .order_by(PlannerHabit.position, PlannerHabit.id))).scalars().all())
-    since = _week_start(today) - timedelta(weeks=HISTORY_WEEKS - 1)
+    since = _week_start(today, week_start) - timedelta(weeks=HISTORY_WEEKS - 1)
     checks: dict[int, dict[date, str]] = {}
     for c in (await db.execute(select(PlannerHabitCheck).where(PlannerHabitCheck.user_id == user_id, PlannerHabitCheck.day >= since))).scalars():
         checks.setdefault(c.habit_id, {})[c.day] = c.level
     slugs = await plan_v2.plan_slugs(db, user_id, today)
-    return [_out(r, checks.get(r.id, {}), today, slugs) for r in rows if include_retired or r.stage != "retired"]
+    return [_out(r, checks.get(r.id, {}), today, week_start, slugs) for r in rows if include_retired or r.stage != "retired"]
 
 
 async def add_habit(db, user_id: int, today: date, fields: dict) -> PlannerHabit:
@@ -168,7 +169,7 @@ async def add_habit(db, user_id: int, today: date, fields: dict) -> PlannerHabit
     return row
 
 
-async def update_habit(db, user_id: int, today: date, habit_id: int, fields: dict, force: bool = False) -> PlannerHabit:
+async def update_habit(db, user_id: int, today: date, habit_id: int, fields: dict, force: bool = False, *, week_start: int) -> PlannerHabit:
     row = await _find(db, user_id, habit_id)
     fields = _clean(fields)
     if "block" in fields and fields["block"] not in await _block_keys(db, user_id):
@@ -193,7 +194,7 @@ async def update_habit(db, user_id: int, today: date, habit_id: int, fields: dic
         if trip_pct >= gate_pct:
             raise ValueError("the tripwire must sit below the gate, or the first ordinary dip sends the habit back")
         if not force:
-            current = next(h for h in await list_habits(db, user_id, today) if h["id"] == habit_id)
+            current = next(h for h in await list_habits(db, user_id, today, week_start=week_start) if h["id"] == habit_id)
             if not current["gate_met"]:
                 raise ValueError(f"the gate is not met yet: {current['gate_run']} of {row.gate_weeks} weeks at {row.gate_pct}%")
     for key, value in fields.items():

@@ -2,7 +2,7 @@ from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.vault import _known_stream, _local_now
+from app.api.v1.vault import _calendar, _known_stream
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.board import Board
@@ -73,7 +73,7 @@ async def post_ops(body: OpsIn, board: Board = Depends(owned_board), db: AsyncSe
 async def promote_node(node_id: str, body: PromoteIn, board: Board = Depends(owned_board), user: User = Depends(get_current_user),
                        db: AsyncSession = Depends(get_db)):
     """Make a thought a Plan item (a pipeline row); the node becomes a live ref to it. All or nothing."""
-    today = _local_now().date()
+    today = (await _calendar(db, user)).today
     await _known_stream(db, user, body.stream, today)
     try:
         return await boards_service.promote(db, user.id, board, node_id, body.stream, body.lane, body.checkpoint, today, body.product)

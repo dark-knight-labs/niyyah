@@ -27,7 +27,7 @@ export function WeekBlocks({ days, colours }: { days: CalDay[]; colours: (iso: s
         <thead>
           <tr>
             <th className="w-28" />
-            {days.map((cd) => <th key={cd.iso} scope="col" className={`px-1.5 pb-1.5 pt-1 text-left text-[10px] font-bold uppercase tracking-[0.09em] ${cd.today ? "text-[var(--accent)]" : "text-[var(--muted-foreground)]"}`}>{fmtDay(cd.iso, { weekday: "short", day: "numeric" })}</th>)}
+            {days.map((cd) => <th key={cd.iso} scope="col" className={`px-1.5 pb-1.5 pt-1 text-left text-micro font-bold uppercase tracking-[0.09em] ${cd.today ? "text-[var(--accent)]" : "text-[var(--muted-foreground)]"}`}>{fmtDay(cd.iso, { weekday: "short", day: "numeric" })}</th>)}
           </tr>
         </thead>
         <tbody>

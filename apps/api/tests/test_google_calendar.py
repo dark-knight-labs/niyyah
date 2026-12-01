@@ -5,9 +5,12 @@ from zoneinfo import ZoneInfo
 import pytest
 from httpx import AsyncClient
 from jose import jwt
+from sqlalchemy import select
 
 from app.core.config import settings
+from app.models.planner import PlannerScheduleSetting
 from app.services import google_calendar, calendar_events
+from tests.conftest import TestSession
 
 API = "/api/v1/vault"
 TZ = ZoneInfo("Asia/Dhaka")
@@ -29,6 +32,13 @@ def _today() -> str:
 
 async def _connect(auth_client: AsyncClient, monkeypatch, email="me@gmail.com"):
     user_id = (await auth_client.get("/api/v1/auth/me")).json()["id"]
+    async with TestSession() as db:  # events are read and written in the user's zone (the schedule's), not the server's
+        setting = (await db.scalars(select(PlannerScheduleSetting).where(PlannerScheduleSetting.user_id == user_id))).one_or_none()
+        if setting is None:
+            db.add(PlannerScheduleSetting(user_id=user_id, meta={"tz": "Asia/Dhaka"}))
+        else:
+            setting.meta = {**setting.meta, "tz": "Asia/Dhaka"}
+        await db.commit()
     monkeypatch.setattr(google_calendar, "exchange_code", lambda code: ("refresh-1", email))
     r = await auth_client.get(f"{API}/calendar/google/callback", params={"code": "c", "state": google_calendar.make_state(user_id)}, follow_redirects=False)
     assert r.headers["location"].endswith("/?calendar=connected")

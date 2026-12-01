@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   deleteWarning, firstSentence, habitLoss, gateShare, groupGoals, habitsByGoal, nextQuarter, planHabits, plainTags, quarterOf, quarterTabs, tabLabel, tagSlug,
-  taskProducts, weekChecks, weekLabel, weekStart,
+  taskProducts, weekLabel,
 } from "@/lib/plan-v3";
 import type { HabitData, ProductData } from "@/lib/vault-types";
 
@@ -71,17 +71,6 @@ describe("product tags on a task", () => {
 });
 
 describe("habit ticks", () => {
-  it("weeks start on Monday", () => {
-    expect(weekStart("2026-11-09")).toBe("2026-11-09"); // a Monday
-    expect(weekStart("2026-11-15")).toBe("2026-11-09"); // the Sunday after
-    expect(weekStart("2027-01-01")).toBe("2026-12-28");
-  });
-  it("counts the checked days of this week only", () => {
-    const h = { days: { "2026-11-08": "done", "2026-11-09": "done", "2026-11-11": "min", "2026-11-12": "done" } as HabitData["days"] };
-    expect(weekChecks(h, "2026-11-11")).toBe(2); // the 12th is after today, the 8th is last week
-    expect(weekChecks(h, "2026-11-15")).toBe(3);
-    expect(weekChecks({ days: {} }, "2026-11-11")).toBe(0);
-  });
   it("labels the week and the bar", () => {
     expect(weekLabel(habit())).toBe("wk 2/8");
     expect(weekLabel(habit({ gate_run: 11 }))).toBe("wk 8/8");

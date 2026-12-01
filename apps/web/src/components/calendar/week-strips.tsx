@@ -26,7 +26,7 @@ export function WeekStrips({ days, colours, h, onOpenDay }: { days: CalDay[]; co
             <span className="text-[10.5px] text-[var(--muted-foreground)]">{cd.day?.dayType ?? ""}</span>
           </div>
           <MiniStrip cd={cd} colours={colours(cd.iso)} h={h} band={16} bar={12} labels />
-          <div className="text-right font-mono text-[11px] text-[var(--muted-foreground)]">
+          <div className="text-right font-mono text-micro text-[var(--muted-foreground)]">
             <b className="block font-medium text-[var(--foreground)]">{formatDuration(bookedMin(cd.items))}</b>
             {timedItems(cd.items).length} timed · {allDayItems(cd.items).length} all day
           </div>

@@ -11,8 +11,9 @@ import { PlanHeader } from "@/components/planner/plan-header";
 import { PlanTable, Reveal } from "@/components/planner/plan-table";
 import { StreamEditor } from "@/components/planner/stream-editor";
 import { WeeklyLog } from "@/components/planner/weekly-log";
+import { useAuth } from "@/hooks/use-auth";
+import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
-import { PLANNER_TZ } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import { HabitsData, PipelineItemData, StreamChange } from "@/lib/vault-types";
 
@@ -28,6 +29,7 @@ function Strip({ n, title, aside }: { n: string; title: string; aside?: string }
 
 /** Plan: the Super Objective and the week, then one table of every block's quarter goals against Now, Next and Someday. */
 export default function PlanPage() {
+  const { user } = useAuth(false);
   const { loading, owner, quarter, quarterError, pipelines, objectives, notebooks, schedule, streams, error, reload } = usePlanner();
   // The page renders a spinner until the plan loads, so reading the browser here cannot cause a hydration mismatch.
   const [picked, setPicked] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("stream")));
@@ -107,9 +109,10 @@ export default function PlanPage() {
   }
 
   if (loading) return <Spinner />;
-  if (!owner) return <Notice>The plan is private to the vault owner.</Notice>;
+  if (!owner) return <Notice>Sign in to view your plan.</Notice>;
   if (!quarter || !pipelines) return <Notice>{quarterError ?? error ?? "Loading the plan."}</Notice>;
 
+  const today = dateInTz(now, calendarPrefs(schedule, user?.timezone).tz);
   const stream = streams.find((s) => s.id === picked) ? picked : null;
   const goal = stream ? quarter.streams.find((s) => s.stream === stream) : undefined;
 
@@ -128,7 +131,7 @@ export default function PlanPage() {
     <div className="w-full">
       <CompassBand streams={streams} />
       <AdvisorPanel onApplied={reload} />
-      <PlanHeader quarter={quarter} week={pipelines.week} objectives={objectives} streams={streams} schedule={schedule} today={dateInTz(now, PLANNER_TZ)} busy={busy}
+      <PlanHeader quarter={quarter} week={pipelines.week} objectives={objectives} streams={streams} schedule={schedule} today={today} busy={busy}
         onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))} />
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
@@ -156,13 +159,13 @@ export default function PlanPage() {
         <>
           <section id="plan-work" aria-label="Plan" className="border border-[var(--border)] bg-[var(--surface)]">
             <Strip n="01" title="Plan" aside={`${quarter.quarter.slice(5)} · every block against Now, Next and Someday`} />
-            <PlanTable streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={dateInTz(now, PLANNER_TZ)}
+            <PlanTable streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today}
               block={stream} onBlock={pick} editor={editor} onEdit={setEditing} onAddBlock={() => setEditing("new")}
               busy={busy} run={run} message={message} habits={habits} runHabits={runHabits} makeHabit={makeHabit} onAdd={addTo} reveal={reveal} />
           </section>
           <section id="plan-weekly-log" aria-label="Weekly log" className="mt-6 border border-[var(--border)] bg-[var(--surface)]">
             <Strip n="02" title="Weekly log" aside="finished per stream, and each day's tasks under their stream" />
-            <WeeklyLog reloadKey={pipelines} streams={streams} today={dateInTz(now, PLANNER_TZ)} />
+            <WeeklyLog reloadKey={pipelines} streams={streams} today={today} />
           </section>
         </>
       )}

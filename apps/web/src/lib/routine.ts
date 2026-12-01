@@ -18,6 +18,7 @@ export interface ScheduleMeta {
   madhab: string;
   /** Weekdays ("mon".."sun") that use the weekend schedule. */
   weekend_days: string[];
+  week_start?: number;
 }
 
 /** Prayer times need a location; a new account has none until it sets one in Settings. */

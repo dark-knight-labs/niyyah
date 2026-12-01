@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 
 /**
  * The Life board against the seeded plan (run.sh): the derived tree, thoughts hung on it, Make item, Show on map from Plan,
- * Hide and the hidden list, and what happens when a Plan item disappears. Seed: block "studio" (checkpoint Nov "Router live",
+ * Hide and the hidden list, and what happens when a Plan item disappears. Seed: block "studio" (current-month checkpoint "Router live",
  * item "Wire the router" under it, "Plan the DNS cutover" next, "Replace the switch" someday) and block "shop".
  */
 test.describe.configure({ mode: "serial" });
@@ -11,6 +11,14 @@ const API = process.env.E2E_API_URL ?? "http://localhost:8017";
 const EMAIL = process.env.E2E_EMAIL ?? "e2e@niyyah.app";
 const PASSWORD = process.env.E2E_PASSWORD ?? "e2e-pass-123";
 const OUT = "e2e/out";
+
+// The seed uses its local date; read the seeded quarter so midnight during the run is harmless.
+async function seededQuarter(request: APIRequestContext) {
+  const quarter = await call(request, "/vault/quarter");
+  const studio = quarter.streams.find((s: { stream: string }) => s.stream === "studio");
+  const month: string = studio.checkpoints.find((c: { text: string }) => c.text === "Router live").month;
+  return { quarter: quarter.quarter.split("-")[1], month };
+}
 
 let tokens: { access_token: string; refresh_token: string } | null = null;
 test.beforeEach(async ({ context, request }) => {
@@ -49,10 +57,11 @@ const hang = async (page: Page, under: string, text: string) => {
   await page.keyboard.press("Escape");
 };
 
-test("the Life board shows the plan: root, blocks, checkpoint, items with lane tags; done items stay out", async ({ page }) => {
+test("the Life board shows the plan: root, blocks, checkpoint, items with lane tags; done items stay out", async ({ page, request }) => {
+  const { quarter, month } = await seededQuarter(request);
   await openLife(page);
   await expect(page.getByTestId("board-name")).toHaveText("Life");
-  await expect(page.locator(".nm-sub")).toHaveText(/Q4 · Super Objective/i);
+  await expect(page.locator(".nm-sub")).toHaveText(new RegExp(`${quarter} · Super Objective`, "i"));
   for (const t of ["Studio", "Shop", "Router live", "Wire the router", "Plan the DNS cutover", "Replace the switch"]) await expect(node(page, t).first()).toBeVisible();
   // lanes are nodes now: Now / Next / Someday under the block (or its product), the item under its lane
   const parent = (text: string) => item(page, text).getAttribute("data-parent");
@@ -62,12 +71,12 @@ test("the Life board shows the plan: root, blocks, checkpoint, items with lane t
   await expect(page.getByTestId("mind-lane:studio:_:next")).toContainText("Next");
   await expect(node(page, "Order the modem")).toHaveCount(0);
   // the month is a tag on the item, and the card names the goal
-  await expect(item(page, "Wire the router").locator(".nm-tag")).toHaveText("NOV");
+  await expect(item(page, "Wire the router").locator(".nm-tag")).toHaveText(month.toUpperCase());
   await item(page, "Wire the router").click();
   const card = page.getByTestId("side-card");
   await expect(card).toContainText("Plan item · live");
   await expect(card).toContainText("Studio");
-  await expect(card).toContainText("NOV");
+  await expect(card).toContainText(month.toUpperCase());
   await page.screenshot({ path: `${OUT}/map-life-paper-light.png` });
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await page.screenshot({ path: `${OUT}/map-life-paper-dark.png` });
@@ -127,6 +136,7 @@ test("collapsing a derived node stores one state row; Make item turns a thought 
 });
 
 test("Make item under a checkpoint: one node, under that checkpoint, children kept", async ({ page, request }) => {
+  const { month } = await seededQuarter(request);
   await openLife(page);
   await hang(page, "Router live", "Test the failover");
   await hang(page, "Test the failover", "Pull the cable");
@@ -137,12 +147,12 @@ test("Make item under a checkpoint: one node, under that checkpoint, children ke
   await expect(page.locator(".nm-mind", { hasText: "Test the failover" })).toHaveCount(1);
   await expect(node(page, "Pull the cable")).toBeVisible();            // the child follows it
   const made = (await itemNamed(request, "Test the failover"))!;
-  expect(made.item.checkpoint).toBe("nov");                            // taken from the branch it sat in
+  expect(made.item.checkpoint).toBe(month);                            // taken from the branch it sat in
   await page.reload();
   await page.waitForSelector(".nm-mind");
   await expect(page.locator(".nm-mind", { hasText: "Test the failover" })).toHaveCount(1);
   await node(page, "Test the failover").click();
-  await expect(page.getByTestId("side-card")).toContainText("NOV");
+  await expect(page.getByTestId("side-card")).toContainText(month.toUpperCase());
   await expect(node(page, "Pull the cable")).toBeVisible();
   const b = await lifeBoard(request);
   expect(b.nodes.filter((n) => n.text === "Test the failover" && n.kind === "ref")).toHaveLength(1);

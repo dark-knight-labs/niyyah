@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_WEEK_START } from "@/lib/week";
 import { ScheduleMetaIn } from "@/lib/vault-types";
 import { CHIP, FIELD, MICRO, SettingsSection } from "@/components/settings/section";
 
@@ -38,6 +39,11 @@ export function LocationSection({ meta, onChange }: Props) {
         <Field label="Latitude"><input className={`${FIELD} font-mono`} type="number" step="any" value={meta.lat ?? ""} onChange={(e) => set({ lat: num(e.target.value) })} /></Field>
         <Field label="Longitude"><input className={`${FIELD} font-mono`} type="number" step="any" value={meta.lon ?? ""} onChange={(e) => set({ lon: num(e.target.value) })} /></Field>
         <Field label="Time zone"><input className={`${FIELD} font-mono`} value={meta.tz} onChange={(e) => set({ tz: e.target.value })} placeholder="Asia/Dhaka" /></Field>
+        <Field label="First day of the week">
+          <select className={FIELD} value={meta.week_start ?? DEFAULT_WEEK_START} onChange={(e) => set({ week_start: Number(e.target.value) })}>
+            {DAYS.map(([key, label], index) => <option key={key} value={index}>{label}</option>)}
+          </select>
+        </Field>
         <Field label="Calculation method">
           <select className={FIELD} value={meta.method} onChange={(e) => set({ method: e.target.value })}>
             {METHODS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}

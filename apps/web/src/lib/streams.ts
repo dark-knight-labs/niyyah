@@ -28,8 +28,6 @@ export interface StreamMeta {
   status: string;
 }
 
-export const PLANNER_TZ = "Asia/Dhaka";
-
 export const ICONS: Record<string, LucideIcon> = {
   moon: Moon, dumbbell: Dumbbell, server: Server, "shopping-bag": ShoppingBag, clapperboard: Clapperboard, users: Users,
   landmark: Landmark, bed: BedDouble, briefcase: Briefcase, "book-open": BookOpen, heart: Heart, home: House, car: Car,

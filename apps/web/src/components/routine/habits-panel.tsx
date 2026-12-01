@@ -94,7 +94,7 @@ export function HabitsPanel({ day: todayKey, current, data, today: todayData, on
               <span className="h-2 w-2 shrink-0" style={{ background: color }} aria-hidden="true" />
               <span className="mono text-[var(--foreground)]">{blocks.label(key)}</span>
               {countsForStars && (
-                <span role="group" aria-label={`${blocks.label(key)} vote`} className={`mono ml-auto flex items-center gap-2 text-[var(--muted-foreground)] transition-opacity ${isToday && current && current !== key ? "opacity-60" : ""}`}>
+                <span role="group" aria-label={`${blocks.label(key)} vote`} className={`mono ml-auto flex items-center gap-2 ${isToday && current === key ? "text-[var(--foreground)]" : "text-[var(--muted-foreground)]"}`}>
                   <span className="tabular-nums">{stars} of 3 stars</span>
                   {suggested !== stars && habits.length > 0 && (
                     <button type="button" disabled={busy} onClick={() => void apply(key, suggested)}
@@ -119,7 +119,7 @@ export function HabitsPanel({ day: todayKey, current, data, today: todayData, on
                   <button type="button" disabled={busy} aria-label={h.today === "done" ? `Uncheck ${h.name}` : `Check ${h.name}`}
                     onClick={() => void check(h, h.today === "done" ? null : "done")}
                     className="grid h-5 w-5 shrink-0 place-items-center">
-                    <span className={`grid h-4 w-4 place-items-center border text-[11px] leading-none ${h.today === "done" ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]" : h.today === "min" ? "border-[var(--warn)] bg-[var(--warn)] text-[var(--accent-fg)]" : "border-[var(--rule)] bg-[var(--surface)]"}`}>
+                    <span className={`grid h-4 w-4 place-items-center border text-micro leading-none ${h.today === "done" ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]" : h.today === "min" ? "border-[var(--warn)] bg-[var(--warn)] text-[var(--accent-fg)]" : "border-[var(--rule)] bg-[var(--surface)]"}`}>
                       {h.today === "done" ? "✓" : h.today === "min" ? "–" : ""}
                     </span>
                   </button>

@@ -185,6 +185,14 @@ export const STATE_CLASS: Record<ItemState, string> = {
   past: "opacity-60",
   open: "",
 };
+/** The same states for text on paper: a muted colour instead of opacity, which pushed the small text under AA contrast. */
+export const TEXT_STATE_CLASS: Record<ItemState, string> = {
+  done: "text-[var(--muted-foreground)] [&_[data-title]]:line-through",
+  skipped: "text-[var(--muted-foreground)] italic [&_[data-title]]:line-through",
+  live: STATE_CLASS.live,
+  past: "text-[var(--muted-foreground)]",
+  open: "",
+};
 
 export interface PrayerMark { name: Prayer; label: string; min: number; next: boolean; }
 /** The day's five prayers; on today the next one is marked. */

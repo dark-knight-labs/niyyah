@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useBlocks } from "@/lib/blocks";
-import { CalDay, itemState, lanes, pieces, prayerMarks, STATE_CLASS, timedItems, tint } from "@/lib/calendar";
+import { CalDay, itemState, lanes, pieces, prayerMarks, TEXT_STATE_CLASS, timedItems, tint } from "@/lib/calendar";
 import { itemRef, subtaskStat } from "@/lib/items";
 import { formatMinutes } from "@/lib/routine";
 import { AllDayStrip, Badge, ItemHandlers, itemAttrs, labelOf, StatusBox } from "@/components/calendar/item-bits";
@@ -39,13 +39,13 @@ export function DayGrid({ cd, colours, h }: { cd: CalDay; colours: string[]; h: 
             const near = prayers.some((p) => Math.abs(p.min - hr * 60) * PX < 22);
             return (
               <div key={hr} aria-hidden="true" className="pointer-events-none absolute inset-x-0 z-[3] border-t border-[color-mix(in_srgb,var(--foreground)_9%,transparent)]" style={{ top: hr * 60 * PX }}>
-                {!near && hr > 0 && <span className="absolute left-0 -top-[7px] w-14 bg-[var(--surface)] pr-1.5 text-right font-mono text-[10px] text-[var(--muted-foreground)]">{pad2(hr)}:00</span>}
+                {!near && hr > 0 && <span className="absolute left-0 -top-[7px] w-14 bg-[var(--surface)] pr-1.5 text-right font-mono text-micro text-[var(--muted-foreground)]">{pad2(hr)}:00</span>}
               </div>
             );
           })}
           {prayers.map((p) => (
             <div key={p.name} aria-hidden="true" className={`pointer-events-none absolute left-0 z-[7] w-14 border bg-[var(--surface)] py-px text-center leading-tight ${p.next ? "border-[var(--accent)]" : "border-[var(--foreground)]"}`} style={{ top: p.min * PX - 12 }}>
-              <b className={`block text-[10px] font-bold ${p.next ? "text-[var(--accent)]" : ""}`}>{p.label}</b>
+              <b className={`block text-micro font-bold ${p.next ? "text-[var(--accent)]" : ""}`}>{p.label}</b>
               <span className="block font-mono text-[9.5px] text-[var(--muted-foreground)]">{formatMinutes(p.min)}</span>
             </div>
           ))}
@@ -71,17 +71,17 @@ export function DayGrid({ cd, colours, h }: { cd: CalDay; colours: string[]; h: 
               const subs = subtaskStat(i.checklist);
               return (
                 <button key={ref} type="button" {...itemAttrs(i, h)} onClick={() => h.onPick(i)} aria-pressed={h.picked === ref} aria-label={`Details: ${labelOf(i)}`}
-                  className={`absolute z-[5] flex items-start gap-1.5 overflow-hidden border border-l-4 border-[var(--foreground)] bg-[var(--surface)] px-1.5 py-px text-left text-[11px] leading-4 ${i.kind === "task" ? "border-dashed" : ""} ${STATE_CLASS[state]} ${h.picked === ref ? "z-[6] outline outline-2 outline-[var(--accent)]" : ""}`}
+                  className={`absolute z-[5] flex items-start gap-1.5 overflow-hidden border border-l-4 border-[var(--foreground)] bg-[var(--surface)] px-1.5 py-px text-left text-micro leading-4 ${i.kind === "task" ? "border-dashed" : ""} ${TEXT_STATE_CLASS[state]} ${h.picked === ref ? "z-[6] outline outline-2 outline-[var(--accent)]" : ""}`}
                   style={{ top: (i.start_min as number) * PX + 1, height: Math.max(((i.end_min as number) - (i.start_min as number)) * PX - 2, 18), left: `${62 + l * w}%`, width: `calc(${w}% - 3px)`, borderLeftColor: h.colourOf(i) }}>
                   <Badge n={n.get(ref)!} live={state === "live"} />
                   {cols < 3 && (
                     <span className="min-w-0 flex-1 overflow-hidden">
                       {i.status !== "open" && <span className="mr-1 inline-block align-[-2px]"><StatusBox status={i.status} /></span>}
                       <b className="font-semibold" data-title="">{i.title}</b>
-                      <span className="ml-1 font-mono text-[10px] text-[var(--muted-foreground)]">{formatMinutes(i.start_min as number)}</span>
+                      <span className="ml-1 font-mono text-micro text-[var(--muted-foreground)]">{formatMinutes(i.start_min as number)}</span>
                     </span>
                   )}
-                  {cols < 3 && subs.total > 0 && <span className="shrink-0 font-mono text-[9px] font-bold text-[var(--muted-foreground)]">{subs.done}/{subs.total}</span>}
+                  {cols < 3 && subs.total > 0 && <span className="shrink-0 font-mono text-micro font-bold text-[var(--muted-foreground)]">{subs.done}/{subs.total}</span>}
                 </button>
               );
             })}

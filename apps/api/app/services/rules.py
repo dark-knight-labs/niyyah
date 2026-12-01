@@ -99,10 +99,32 @@ def validate_field(key: str, value: str) -> str:
 
 MAX_OBJECTIVE_CHARS = 200
 
-def week_for(day: date) -> tuple[date, date, str]:
-    """(Sunday, Saturday, 'YYYY-Www') of the week holding `day`; numbered by the ISO week of its Tuesday."""
-    start = day - timedelta(days=(day.weekday() + 1) % 7)
-    year, number, _ = (start + timedelta(days=2)).isocalendar()
+DEFAULT_WEEK_START = 6  # Sunday, as every installation has always counted weeks. Monday (0) is planned for Phase 2.
+
+
+def _stored_week_start(meta: dict) -> int | None:
+    start = meta.get("week_start")
+    return start if type(start) is int and 0 <= start <= 6 else None
+
+
+def configured_week_start(meta: dict) -> int:
+    """The week start of the planner pages: the user's setting, Sunday while none is saved (no backfill, no migration)."""
+    stored = _stored_week_start(meta)
+    return DEFAULT_WEEK_START if stored is None else stored
+
+
+def habit_week_start(meta: dict) -> int:
+    """The week start of the habit counts. Habits have always counted Monday to Sunday, so they stay on Monday until the user saves a week start."""
+    stored = _stored_week_start(meta)
+    return 0 if stored is None else stored
+
+
+def week_for(day: date, week_start: int = DEFAULT_WEEK_START) -> tuple[date, date, str]:
+    """Range and label of the week containing day (Monday=0). The ISO week of its Tuesday is the durable label.
+    Out-of-tree callers omit week_start and get the default Sunday week; the planner passes the user's setting."""
+    start = day - timedelta(days=(day.weekday() - week_start) % 7)
+    tuesday = start + timedelta(days=(1 - week_start) % 7)
+    year, number, _ = tuesday.isocalendar()
     return start, start + timedelta(days=6), f"{year}-W{number:02d}"
 
 def weekly_streams(streams: list[Stream]) -> list[Stream]:
