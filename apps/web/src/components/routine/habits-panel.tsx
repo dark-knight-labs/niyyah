@@ -104,7 +104,7 @@ export function HabitsPanel({ day: todayKey, current, data, today: todayData, on
                     {[1, 2, 3].map((n) => (
                       <button key={n} type="button" disabled={busy} aria-pressed={stars === n} aria-label={`${blocks.label(key)} ${n} ${n === 1 ? "star" : "stars"}`}
                         onClick={() => void apply(key, stars === n ? 0 : n)} className="group grid h-10 w-8 place-items-center disabled:opacity-60">
-                        <span className="grid h-6 w-6 place-items-center bg-[var(--surface)] text-micro font-semibold text-[var(--muted-foreground)] transition-colors group-hover:bg-[var(--border)] group-aria-pressed:text-white"
+                        <span className="grid h-6 w-6 place-items-center bg-[var(--surface)] text-micro font-semibold text-[var(--muted-foreground)] transition-colors group-hover:bg-[var(--border)] group-aria-pressed:text-[var(--accent-fg)]"
                           style={stars === n ? { background: color } : undefined}>{n}</span>
                       </button>
                     ))}

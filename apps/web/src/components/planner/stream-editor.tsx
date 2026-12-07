@@ -66,7 +66,7 @@ export function StreamEditor({ quarter, stream, busy, onSave, onCancel }: Props)
               <button key={c} type="button" role="radio" aria-checked={c === color} aria-label={c} onClick={() => setColor(c)}
                 className="grid h-9 w-9 place-items-center rounded-none border-2 transition active:scale-90"
                 style={{ background: colorVar(c), borderColor: c === color ? "var(--foreground)" : "transparent" }}>
-                {c === color && <Check size={15} className="text-white" aria-hidden="true" />}
+                {c === color && <Check size={15} className="text-[var(--accent-fg)]" aria-hidden="true" />}
               </button>
             ))}
           </div>
@@ -104,7 +104,7 @@ export function StreamEditor({ quarter, stream, busy, onSave, onCancel }: Props)
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={busy || !name.trim()} className="min-h-11 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-fg)] disabled:opacity-50">{stream ? "Save" : "Add block"}</button>
+        <button type="submit" disabled={busy || !name.trim()} className="min-h-11 rounded-xl bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-fg)] disabled:opacity-50">{stream ? "Save" : "Add stream"}</button>
         <button type="button" onClick={onCancel} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 text-sm font-semibold"><X size={15} aria-hidden="true" /> Cancel</button>
         {stream && (
           <button type="button" disabled={busy} onClick={(e) => save(e as unknown as React.FormEvent, "archived")}

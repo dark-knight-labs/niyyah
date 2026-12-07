@@ -11,7 +11,7 @@ const REFRESH_MS = 60_000;
 
 export interface Planner {
   loading: boolean;
-  /** Plans are private: only the vault owner's session can read them. */
+  /** Plans are private: only the owner's session can read them. */
   owner: boolean;
   quarter: QuarterData | null;
   quarterError: string | null;
@@ -21,7 +21,7 @@ export interface Planner {
   notebooks: NotebooksData | null;
   /** The weekly schedule: which stream owns the slot on each day of the week strip. */
   schedule: VaultScheduleData | null;
-  /** The live blocks (quarter goal and pipeline), in quarter-note order; archived ones are left out. */
+  /** The live streams (quarter goal and pipeline), in quarter-note order; archived ones are left out. */
   streams: StreamMeta[];
   error: string | null;
   reload: () => Promise<void>;
@@ -31,7 +31,7 @@ function message(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-/** Quarter, pipelines and week objectives from the vault, refreshed every minute and after each edit. */
+/** Quarter, pipelines and week objectives from the API, refreshed every minute and after each edit. */
 export function usePlanner(): Planner {
   const [loading, setLoading] = useState(true);
   const [owner, setOwner] = useState(false);
@@ -56,7 +56,7 @@ export function usePlanner(): Planner {
       const [q, p, o, n, sc] = await Promise.allSettled([vaultApi.quarter(), vaultApi.pipelines(), vaultApi.objectives(), vaultApi.notebooks(), vaultApi.schedule()]);
       if (mine !== seq.current) return;
       if (q.status === "fulfilled") { setQuarter(q.value); setQuarterError(null); }
-      else setQuarterError((q.reason as ApiError).status === 404 ? "No plan for this quarter yet." : message(q.reason, "Could not load the quarter."));
+      else setQuarterError((q.reason as ApiError).status === 404 ? "No plan for this quarter yet. Add a stream to start one." : message(q.reason, "Could not load the quarter."));
       if (p.status === "fulfilled") setPipelines(p.value);
       if (o.status === "fulfilled") setObjectives(o.value);
       if (n.status === "fulfilled") setNotebooks(n.value);

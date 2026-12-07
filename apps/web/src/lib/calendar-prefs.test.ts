@@ -10,6 +10,10 @@ describe("calendarPrefs", () => {
     expect(calendarPrefs({ meta: { tz: "Asia/Dhaka" } }).weekStart).toBe(6); // a schedule that never saved a week start
   });
   it("ignores a week start outside 0 to 6, as the API does", () => expect(calendarPrefs({ meta: { tz: "UTC", week_start: 9 } }).weekStart).toBe(6));
+  it("ignores an invalid IANA zone and falls back to the account zone or UTC", () => {
+    expect(calendarPrefs({ meta: { tz: "Not/AZone" } }, "Europe/London").tz).toBe("Europe/London");
+    expect(calendarPrefs({ meta: { tz: "Not/AZone" } }, "Still/Invalid").tz).toBe("UTC");
+  });
 });
 
 // The same cases as the API's BOUNDARY table (apps/api/tests/test_audit_consistency.py): the week holding a day, by week start.

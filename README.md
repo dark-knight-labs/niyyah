@@ -23,14 +23,14 @@ It is small on purpose. No notifications, no streak guilt, no feed. You open it,
 | | |
 |---|---|
 | **Overview** | Today at a glance: your day on a 24-hour ring with prayer times and the block you are in now, the day's mode, a vote per block, tasks, a timestamped log, calendar events and your goals. |
-| **Plan** | One objective for the quarter. Streams of work under it, each with a goal and month checkpoints, a weekly objective (the *small domino*), a pipeline (Now / Next / Backlog / Done) and a notebook for ideas, meetings and blockers. |
-| **Vault** | The long view: this week's spread, a monthly heatmap, block trends over 30 days, the modes you have chosen, and streaks. |
+| **Plan** | One objective for the quarter. Streams of work under it, each with a goal and month checkpoints, a weekly objective (the *small domino*), a pipeline (Now / Next / Someday / Done) and a notebook for ideas, meetings and blockers. |
+| **Progress** | The long view: every logged day on one time axis (stars per block, the day's mode), a range picker, the modes you have chosen, and streaks. |
 | **Settings** | Where you are and how prayer times are calculated, the blocks of your day, the weekly schedule with a live preview of the ring, calendars, goals, API tokens and theme. |
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/plan.png" alt="The Plan page"></td>
-<td width="50%"><img src="docs/images/vault.png" alt="The Vault page"></td>
+<td width="50%"><img src="docs/images/vault.png" alt="The Progress page"></td>
 </tr>
 <tr>
 <td><img src="docs/images/settings.png" alt="Settings"></td>
@@ -43,7 +43,7 @@ It is small on purpose. No notifications, no streak guilt, no feed. You open it,
 - **Blocks** are the parts of your day (Soul, Body, Deep work, Family, Sleep, whatever yours are). You define them, give each a colour, and lay them out on a weekly schedule. Prayer times anchor the schedule (`fajr`, `dhuhr+25`, `asr-15`), so the ring follows the sun.
 - **Votes and stars.** At the end of a block you give it 0 to 3 stars. A day's ceiling comes from its **mode** (full, yellow, compressed, minimal, off, ramadan, fasting): a hard day has a lower bar, and you are measured against it, not against a perfect day.
 - **Streams** are the long-running threads of your life or work. Each has one goal per quarter, month checkpoints, one **small domino** per week, and a pipeline. A stream can own a slot of your schedule, so the Overview knows what today's deep-work block is *for*.
-- **Pipeline lanes** keep you honest: at most three things in *Now*, a queue in *Next*, and a *Backlog* that tells you when an item has gone stale.
+- **Pipeline lanes** keep you honest: at most three things in *Now*, a queue in *Next*, and *Someday* for parked items, which tells you when one has gone stale.
 - **Blockers** in a stream's notebook link to the pipeline items they hold up, so "waiting on legal" shows on the card.
 
 New accounts start from a sensible template (Soul, Body, Deep work, Planning, Family and friends, Sleep, with a prayer-anchored schedule). Everything is editable and nothing is hard-coded.

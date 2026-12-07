@@ -35,6 +35,15 @@
   --stream-sky: #0284c7;
   --warn: #7f5812;
   --warn-light: #f5ead2;
+  /* Day modes (Progress, header badge): muted editorial tones on paper. */
+  --mode-full: #1e7a5c;
+  --mode-yellow: #b57a14;
+  --mode-compressed: #28689c;
+  --mode-minimal: #6a4fb3;
+  --mode-off: #8c5a53;
+  --mode-ramadan: #15787e;
+  --mode-fasting: #a86418;
+  --mode-unknown: #71717a;
 
   /* Map stickies: pastel on light, deep on dark. */
   --map-sticky-yellow: #f6e7a8;
@@ -85,6 +94,15 @@
   --stream-sky: #38bdf8;
   --warn: #e0b15a;
   --warn-light: #3a2f17;
+  /* Day modes: luminous, desaturated tones on charcoal. */
+  --mode-full: #4cc39a;
+  --mode-yellow: #e5b44e;
+  --mode-compressed: #5bb2e5;
+  --mode-minimal: #a58df0;
+  --mode-off: #c98a82;
+  --mode-ramadan: #4cc4cc;
+  --mode-fasting: #e09a4c;
+  --mode-unknown: #8f9a95;
   --map-sticky-yellow: #4a4220;
   --map-sticky-green: #233a2a;
   --map-sticky-blue: #22314a;
@@ -274,6 +292,14 @@
   color-scheme: dark;
   --warn: #e0b15a;
   --warn-light: #3a2f17;
+  --mode-full: #4cc39a;
+  --mode-yellow: #e5b44e;
+  --mode-compressed: #5bb2e5;
+  --mode-minimal: #a58df0;
+  --mode-off: #c98a82;
+  --mode-ramadan: #4cc4cc;
+  --mode-fasting: #e09a4c;
+  --mode-unknown: #8f9a95;
   --r-xs: 6; --r-sm: 8; --r-md: 12; --r-lg: 14; --r-xl: 18; --r-2xl: 24; --r-3xl: 32;
   --map-sticky-yellow: #4a4220;
   --map-sticky-green: #233a2a;

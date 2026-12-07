@@ -26,7 +26,7 @@ export default function PrivacyPage() {
       <h2 className="text-lg font-semibold">Google user data</h2>
       <p>
         Niyyah asks for the Google Calendar events permission and your email address. It uses them only to create events you
-        enter on the routine page and to display your events on the daily ring. Google data is not shared with anyone, not
+        enter on the Overview page and to display your events on the daily ring. Google data is not shared with anyone, not
         sold, not used for advertising, and not used to train AI models. Niyyah&apos;s use of information received from Google
         APIs adheres to the{" "}
         <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
