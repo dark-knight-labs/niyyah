@@ -1,3 +1,4 @@
+import { resolveTz } from "@/lib/timezone";
 import { DEFAULT_WEEK_START } from "@/lib/week";
 
 /** The zone and week start every page counts days and weeks in.
@@ -7,5 +8,5 @@ export interface CalendarPrefs { tz: string; weekStart: number; }
 
 export function calendarPrefs(schedule: { meta: { tz?: string | null; week_start?: number | null } } | null | undefined, accountTz?: string | null): CalendarPrefs {
   const start = schedule?.meta.week_start;
-  return { tz: schedule?.meta.tz || accountTz || "UTC", weekStart: Number.isInteger(start) && start! >= 0 && start! <= 6 ? start! : DEFAULT_WEEK_START };
+  return { tz: resolveTz(schedule?.meta.tz, accountTz), weekStart: Number.isInteger(start) && start! >= 0 && start! <= 6 ? start! : DEFAULT_WEEK_START };
 }

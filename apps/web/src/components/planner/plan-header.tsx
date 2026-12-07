@@ -7,6 +7,7 @@ import { PageTitle } from "@/components/planner/page-title";
 import { VaultScheduleData, noonInTz, slotOwnerFor } from "@/lib/routine";
 import { monthText, quarterText, weekText } from "@/lib/plan-v2";
 import { StreamMeta } from "@/lib/streams";
+import { resolveTz } from "@/lib/timezone";
 import { fmtDay, weekDays } from "@/lib/week";
 import { QuarterData, VaultObjectivesData } from "@/lib/vault-types";
 
@@ -24,7 +25,7 @@ interface Props {
   onSaveObjective: (text: string) => Promise<boolean>;
 }
 
-/** The quarter's Super Objective with its ring, and the week's seven days showing which block owns OT. */
+/** The quarter's Super Objective with its ring, and the week's seven days showing which stream owns OT. */
 export function PlanHeader({ quarter, week, objectives, streams, schedule, today, busy, onSaveObjective }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -64,9 +65,9 @@ export function PlanHeader({ quarter, week, objectives, streams, schedule, today
         }
       />
       {days.length > 0 && schedule && (
-        <ol className="mb-4 grid grid-cols-7 border border-[var(--border)] bg-[var(--surface)]" aria-label="Days of the week and the block that owns OT">
+        <ol className="mb-4 grid grid-cols-7 border border-[var(--border)] bg-[var(--surface)]" aria-label="Days of the week and the stream that owns each day's work slot">
           {days.map((d) => {
-            const ownerId = slotOwnerFor(schedule, noonInTz(d, schedule.meta.tz));
+            const ownerId = slotOwnerFor(schedule, noonInTz(d, resolveTz(schedule.meta.tz)));
             const owner = streams.find((s) => s.id === ownerId);
             const isToday = d === today;
             return (

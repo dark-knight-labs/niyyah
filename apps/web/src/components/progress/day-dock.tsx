@@ -29,7 +29,7 @@ export function DayDock({ date, day, isToday, onStep, onToday, canPrev, canNext 
   const title = <h3 className="mt-0.5 font-serif text-xl font-medium leading-tight">{fmtDate(date, true)}</h3>;
 
   if (!day) {
-    return <div className="mt-4 border-t border-[var(--border)] pt-3.5" aria-live="polite">{eyebrow}{title}<p className="mt-1 text-sm text-[var(--muted-foreground)]">Not logged. Nothing synced for this day.</p>{nav}</div>;
+    return <div className="mt-4 border-t border-[var(--border)] pt-3.5" aria-live="polite">{eyebrow}{title}<p className="mt-1 text-sm text-[var(--muted-foreground)]">Not logged. No votes for this day.</p>{nav}</div>;
   }
   const list = blocks.forDay(day.blocks);
   const half = Math.ceil(list.length / 2);

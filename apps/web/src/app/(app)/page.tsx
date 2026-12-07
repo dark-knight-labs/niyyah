@@ -8,7 +8,9 @@ import { isAuthenticated } from "@/lib/auth";
 import { vaultApi } from "@/lib/vault-api";
 import { GoogleStatusData, QuarterData, VaultGoalsData, PipelinesData, VaultObjectivesData, VaultDayData, VaultEventsData, HabitsData } from "@/lib/vault-types";
 import { dateInTz, hasLocation, nowMinutes, resolveDay, VaultScheduleData } from "@/lib/routine";
+import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
+import { resolveTz } from "@/lib/timezone";
 import { currentBlock } from "@/lib/ring";
 import { TopBar } from "@/components/routine/top-bar";
 import { DayPreview } from "@/components/routine/day-preview";
@@ -20,8 +22,9 @@ import { toMeta } from "@/lib/streams";
 
 const REFRESH_MS = 60_000;
 
-/** Overview, the home page: the day's clock, lists, habits and votes, with Now / Next / Someday across every block at the end. */
+/** Overview, the home page: the day's clock, lists, habits and votes, with Now / Next / Someday across every stream at the end. */
 export default function OverviewPage() {
+  const { user } = useAuth(false);
   const blocks = useBlocks();
   const [schedule, setSchedule] = useState<VaultScheduleData | null>(null);
   const [today, setToday] = useState<VaultDayData | null>(null);
@@ -46,7 +49,7 @@ export default function OverviewPage() {
   /** The left sidebar (clock, now, this week); hidden, the calendar takes the full width. */
   const [sidebar, setSidebar] = useState(true);
   const now = useNow(30_000);
-  const dayToday = schedule ? dateInTz(now, schedule.meta.tz) : null;
+  const dayToday = schedule ? dateInTz(now, resolveTz(schedule.meta.tz, user?.timezone)) : null;
   const streams = useMemo(() => quarter?.streams.map(toMeta) ?? [], [quarter]);
   const week = useWeek(canEdit ? dayToday : null, calendarKey, schedule?.meta.week_start);
 
@@ -67,7 +70,7 @@ export default function OverviewPage() {
       .finally(() => setLoading(false));
 
     // Mode is private decoration: only fetched with a session. 404 just means
-    // no daily note synced yet.
+    // no day logged yet.
     if (isAuthenticated()) {
       vaultApi.today().then(setToday).catch(() => setToday(null));
       vaultApi.editAccess().then((a) => setCanEdit(a.allowed)).catch(() => setCanEdit(false));
@@ -91,8 +94,8 @@ export default function OverviewPage() {
     }
   }, [schedule, needsLocation, now, knownBlocks]);
 
-  // Tasks and weekly objectives are private note text: only the vault owner's session can read them.
-  const dayKey = schedule ? dateInTz(now, schedule.meta.tz) : null;
+  // Tasks and weekly objectives are private note text: only the owner's session can read them.
+  const dayKey = schedule ? dateInTz(now, resolveTz(schedule.meta.tz, user?.timezone)) : null;
   // The calendar (today's events, Google status, the week grid) is slow, since it reads outside calendars; the rest is local and fast.
   // Edits to a pipeline, goal or task reload only the planner, so they never repeat the calendar fetch.
   const loadPlanner = useCallback(() => {
@@ -142,11 +145,12 @@ export default function OverviewPage() {
     ...(resolved?.day?.warnings ?? []),
   ];
 
+  const tz = resolveTz(schedule?.meta.tz, user?.timezone);
   const dateLabel = schedule
-    ? new Intl.DateTimeFormat("en-GB", { timeZone: schedule.meta.tz, weekday: "short", day: "numeric", month: "short" }).format(now)
+    ? new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(now)
     : "";
   const day = resolved?.day ?? null;
-  const nowMin = schedule ? nowMinutes(now, schedule.meta.tz) : 0;
+  const nowMin = schedule ? nowMinutes(now, tz) : 0;
   const block = day ? currentBlock(day, nowMin) : undefined;
   const owner = canEdit && !!dayKey && !!day;
   return (

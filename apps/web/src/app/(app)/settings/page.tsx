@@ -66,10 +66,13 @@ export default function SettingsPage() {
   if (!draft) {
     return error ? <p className="text-sm text-[var(--destructive)]">{error}</p> : <div className="grid h-64 place-items-center"><div className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent" /></div>;
   }
-  const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
+  const set = (patch: Partial<Draft>) => {
+    setError(null);
+    setDraft({ ...draft, ...patch });
+  };
 
   return (
-    <div className="w-full pb-24">
+    <div className="w-full pb-8">
       <h1 className="font-serif text-display leading-tight">Settings</h1>
       <p className="mb-5 mt-1 max-w-[62ch] text-sm text-[var(--muted-foreground)]">Where you are, the blocks of your day, the schedule on your clock and the calendars you read. Streams are edited on the Plan page.</p>
       <LocationSection meta={draft.meta} onChange={(meta) => set({ meta })} />
@@ -80,11 +83,14 @@ export default function SettingsPage() {
       <TokensSection />
       <DevicesSection />
       <AppearanceSection />
-      <div className="fixed inset-x-0 bottom-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
-        <span role="status" className={`mr-auto text-sm ${error ? "text-[var(--destructive)]" : "text-[var(--muted-foreground)]"}`}>{error ?? (dirty ? "Unsaved changes" : "All changes saved")}</span>
-        <button type="button" disabled={!dirty || busy} onClick={() => setDraft(JSON.parse(saved))} className="min-h-9 rounded-lg border border-[var(--border)] px-3 text-xs font-semibold disabled:opacity-50">Discard</button>
-        <button type="button" disabled={!dirty || busy} onClick={() => void save()} className="min-h-9 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-50">{busy ? "Saving…" : "Save settings"}</button>
-      </div>
+      {(dirty || error || busy) && (
+        // Scoped to the Settings column and lifted above the phone bottom nav + iOS safe-area inset.
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-4 z-30 mt-6 flex flex-wrap items-center justify-end gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 shadow-sm">
+          <span role="status" className={`mr-auto text-sm ${error ? "text-[var(--destructive)]" : "text-[var(--muted-foreground)]"}`}>{error ?? (busy ? "Saving…" : "Unsaved changes")}</span>
+          <button type="button" disabled={(!dirty && !error) || busy} onClick={() => { setError(null); setDraft(JSON.parse(saved)); }} className="min-h-9 rounded-lg border border-[var(--border)] px-3 text-xs font-semibold disabled:opacity-50">Discard</button>
+          <button type="button" disabled={!dirty || busy} onClick={() => void save()} className="min-h-9 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-50">{busy ? "Saving…" : "Save settings"}</button>
+        </div>
+      )}
     </div>
   );
 }

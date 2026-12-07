@@ -45,7 +45,7 @@ export function ItemDetail({ title, eyebrow, fields, description, actions, onClo
           <p className="mb-1 text-micro font-bold uppercase tracking-[0.09em] text-[var(--muted-foreground)]">Notes</p>
           {description
             ? <p className="whitespace-pre-wrap text-small leading-relaxed">{description}</p>
-            : <p className="text-small text-[var(--muted-foreground)]">No notes. Add indented lines under the task in the vault.</p>}
+            : <p className="text-small text-[var(--muted-foreground)]">No notes yet.</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {actions}

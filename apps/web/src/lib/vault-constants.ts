@@ -1,11 +1,12 @@
+/** Every known day mode, as a theme token: the hexes live in globals.css (light and dark), not here. */
 export const MODE_COLORS: Record<string, string> = {
-  full: "#059669",
-  yellow: "#eab308",
-  compressed: "#3b82f6",
-  minimal: "#8b5cf6",
-  off: "#ef4444",
-  ramadan: "#06b6d4",
-  fasting: "#f59e0b",
+  full: "var(--mode-full)",
+  yellow: "var(--mode-yellow)",
+  compressed: "var(--mode-compressed)",
+  minimal: "var(--mode-minimal)",
+  off: "var(--mode-off)",
+  ramadan: "var(--mode-ramadan)",
+  fasting: "var(--mode-fasting)",
 };
 
 // Older vault notes (pre-taxonomy) used "green" as a synonym for "full" —
@@ -14,7 +15,7 @@ export const MODE_COLORS: Record<string, string> = {
 // a flat gray everywhere this vault's real history is rendered.
 const MODE_ALIASES: Record<string, string> = { green: "full" };
 
-const FALLBACK_MODE_COLOR = "#71717a";
+const FALLBACK_MODE_COLOR = "var(--mode-unknown)";
 
 // Single source of truth for "what color is this mode" — every widget that
 // renders a mode (header badge, weekly bars, monthly heatmap, mode
