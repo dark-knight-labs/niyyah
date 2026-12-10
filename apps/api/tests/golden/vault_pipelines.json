@@ -16,6 +16,7 @@
           "age_days": 9,
           "blocked_by": [],
           "checkpoint": "nov",
+          "deadline_at": null,
           "description": "",
           "done": false,
           "done_on": null,
@@ -26,17 +27,21 @@
           "label_month": null,
           "lane": "now",
           "line": 1,
+          "link": null,
           "product": null,
           "products": [],
           "stale": false,
           "subtasks": 0,
-          "text": "Write the first page"
+          "text": "Write the first page",
+          "timer_started_at": null,
+          "tracked_seconds": 0
         },
         {
           "added": "2026-10-01",
           "age_days": 40,
           "blocked_by": [],
           "checkpoint": null,
+          "deadline_at": null,
           "description": "",
           "done": false,
           "done_on": null,
@@ -47,11 +52,14 @@
           "label_month": null,
           "lane": "next",
           "line": 2,
+          "link": null,
           "product": null,
           "products": [],
           "stale": true,
           "subtasks": 0,
-          "text": "Collect sources"
+          "text": "Collect sources",
+          "timer_started_at": null,
+          "tracked_seconds": 0
         }
       ],
       "name": "Alpha",
@@ -88,6 +96,7 @@
           "age_days": 21,
           "blocked_by": [],
           "checkpoint": null,
+          "deadline_at": null,
           "description": "",
           "done": true,
           "done_on": "2026-10-25",
@@ -98,11 +107,14 @@
           "label_month": null,
           "lane": "done",
           "line": 3,
+          "link": null,
           "product": null,
           "products": [],
           "stale": false,
           "subtasks": 0,
-          "text": "Name the project"
+          "text": "Name the project",
+          "timer_started_at": null,
+          "tracked_seconds": 0
         }
       ],
       "name": "Beta",
