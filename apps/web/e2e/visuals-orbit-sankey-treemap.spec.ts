@@ -41,6 +41,7 @@ test.beforeEach(async ({ context, page, request }) => {
   await context.addInitScript((s) => {
     localStorage.setItem("access_token", s.access_token);
     localStorage.setItem("refresh_token", s.refresh_token);
+    localStorage.setItem("niy-plan-view", "cards");   // the stream cards (the Matrix default has its own spec)
     localStorage.setItem("niy-desk-mode", "focus");
   }, session);
 });
