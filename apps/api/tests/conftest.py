@@ -74,6 +74,8 @@ async def auth_client(client: AsyncClient) -> AsyncClient:
 @pytest_asyncio.fixture
 async def db_client(auth_client: AsyncClient):
     """The logged-in user with the sample account (tests/sample_snapshot.py) loaded into their rows."""
+    from zoneinfo import ZoneInfo
+
     from sqlalchemy import select
 
     from app.api.v1.vault import _local_now
@@ -82,7 +84,8 @@ async def db_client(auth_client: AsyncClient):
     from app.services.planner_import import import_snapshot
     from tests.sample_snapshot import sample_snapshot
 
-    today = _local_now().date()
+    # Match sample_snapshot's schedule.meta.tz ("Asia/Dhaka") so _calendar().today agrees with the seeded day across UTC midnight.
+    today = _local_now().astimezone(ZoneInfo("Asia/Dhaka")).date()
     async with TestSession() as db:
         user_id = (await db.execute(select(User.id))).scalar_one()
         await import_snapshot(db, user_id, Snapshot.model_validate(sample_snapshot(today)))

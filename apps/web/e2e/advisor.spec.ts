@@ -206,6 +206,6 @@ test("leaving the page aborts an ask in flight", async ({ page }) => {
   await panel(page).getByLabel("Ask the advisor").fill("slow");
   await panel(page).getByRole("button", { name: "Send" }).click();
   await expect(panel(page).getByRole("status")).toBeVisible();
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.getByRole("link", { name: "Focus" }).first().click();
   await expect.poll(() => aborted).toBe(true);
 });

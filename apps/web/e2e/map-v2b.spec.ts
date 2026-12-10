@@ -248,7 +248,7 @@ test("Ctrl+F finds a thought and selects it; outside the canvas the browser keep
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("search-bar")).toHaveCount(0);
   // focus outside the canvas (the nav): the app does not take Ctrl+F
-  await page.getByRole("link", { name: "Overview" }).focus();
+  await page.getByRole("link", { name: "Focus" }).focus();
   await page.evaluate(() => { (window as unknown as { __f: boolean }).__f = false; window.addEventListener("keydown", (e) => { if (e.key.toLowerCase() === "f") (window as unknown as { __f: boolean }).__f = e.defaultPrevented; }); });
   await page.keyboard.press("Control+f");
   await expect(page.getByTestId("search-bar")).toHaveCount(0);

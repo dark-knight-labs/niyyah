@@ -24,14 +24,21 @@ describe("shortcut registry", () => {
     for (const s of SHORTCUTS.filter((x) => !x.combo.includes(" "))) expect(firstKeys.has(s.combo), `${s.scope} ${s.combo}`).toBe(false);
   });
 
-  it("keeps a chord's second key out of the capture-phase single keys, which would swallow the chord", () => {
-    for (const s of SHORTCUTS.filter((x) => x.via === "hotkeys" && !x.combo.includes(" "))) expect(secondKeys.has(s.combo), `${s.scope} ${s.combo}`).toBe(false);
+  it("keeps a chord's second key out of page-scoped capture-phase single keys, which would swallow the layout's chord", () => {
+    // Everywhere's own single keys (like `c`) share the same useHotkeys map as the `g *` chords, where chords are matched before single keys.
+    for (const s of SHORTCUTS.filter((x) => x.scope !== "Everywhere" && x.via === "hotkeys" && !x.combo.includes(" "))) {
+      expect(secondKeys.has(s.combo), `${s.scope} ${s.combo}`).toBe(false);
+    }
   });
 
   it("gives every row a label and a shown key, and every page its own scope on top of Everywhere", () => {
     for (const s of SHORTCUTS) { expect(s.label).not.toBe(""); expect(s.show).not.toBe(""); }
+    expect(shortcutsFor("/").some((s) => s.scope === "Focus")).toBe(true);
+    expect(shortcutsFor("/calendar").some((s) => s.scope === "Calendar" && s.combo === "shift+d")).toBe(true);
     expect(shortcutsFor("/plan").some((s) => s.scope === "Plan")).toBe(true);
-    expect(shortcutsFor("/").some((s) => s.combo === "shift+d")).toBe(true);
+    expect(shortcutsFor("/progress").some((s) => s.scope === "Progress")).toBe(true);
     expect(shortcutsFor("/settings").every((s) => s.scope === "Everywhere")).toBe(true);
+    expect(shortcutsFor("/habits").every((s) => s.scope === "Everywhere")).toBe(true);
+    expect(shortcutsFor("/stash").every((s) => s.scope === "Everywhere")).toBe(true);
   });
 });

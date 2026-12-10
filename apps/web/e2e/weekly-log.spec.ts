@@ -139,7 +139,7 @@ test("Settings, Plan and Overview agree with the API for each week start", async
         const url = new URL(r.url());
         return url.pathname.endsWith("/vault/items") && url.searchParams.get("from") === log.start && url.searchParams.get("to") === log.end;
       });
-      await page.goto("/");
+      await page.goto("/calendar");
       await items;
     }
   } finally {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countdown, isEvening, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { chunkIds, countdown, isEvening, movePatch, nextPrayer, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -64,10 +64,10 @@ describe("desk: undo bodies", () => {
     expect(restoreFollowUp(task({ title: "Plain" }))).toBeNull();
   });
 
-  it("restores a deleted dated pipeline item in its lane, then back onto its day and time, with its link and deadline", () => {
+  it("restores a deleted dated pipeline item in its lane, then back onto its day and time, with its link, deadline, tracked time and live timer", () => {
     const item = task({ title: "Pulled", stream: "ops", lane: "now", all_day: false, start_min: 540, end_min: 600,
-      link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120 });
-    expect(restoreBody(item)).toEqual({ text: "Pulled", stream: "ops", lane: "now", link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120 });
+      link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120, timer_started_at: "2026-12-10T10:00:00Z" });
+    expect(restoreBody(item)).toEqual({ text: "Pulled", stream: "ops", lane: "now", link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120, timer_started_at: "2026-12-10T10:00:00Z" });
     expect(restoreFollowUp(item)).toEqual({ lane: "now", day: today, start_min: 540, end_min: 600 });
   });
 });
@@ -143,5 +143,50 @@ describe("desk: the prayer strip", () => {
     expect(isEvening(day, 1049)).toBe(false);
     expect(isEvening(day, 1050)).toBe(true);
     expect(isEvening(null, 18 * 60)).toBe(true);
+  });
+});
+
+describe("desk: batch chunkIds", () => {
+  it("slices ID lists into <= 200-item chunks so bulk Stash archive respects the API cap", () => {
+    expect(chunkIds([])).toEqual([]);
+    expect(chunkIds([1, 2, 3])).toEqual([[1, 2, 3]]);
+    const exact = Array.from({ length: 200 }, (_, i) => i + 1);
+    expect(chunkIds(exact)).toHaveLength(1);
+    const over = Array.from({ length: 405 }, (_, i) => i + 1);
+    const chunks = chunkIds(over);
+    expect(chunks.map((c) => c.length)).toEqual([200, 200, 5]);
+    expect(chunks.flat()).toEqual(over);
+  });
+});
+
+describe("desk: planCalendarDayMove preserves separate due_on/start_on", () => {
+  it("uses PATCH (never PUT /vault/tasks/move) when moving a scheduled task that has a separate due_on or start_on", () => {
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-08", start_on: null }, "2026-12-07", "2026-12-08")).toEqual({
+      strategy: "patch",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-08", start_on: null }, "2026-12-07", "2026-12-09")).toEqual({
+      strategy: "patch",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: null, start_on: "2026-12-06" }, "2026-12-07", "2026-12-09")).toEqual({
+      strategy: "patch",
+      canUndo: true,
+    });
+  });
+
+  it("keeps PUT /vault/tasks/move when no separate date would be clobbered, and disables Undo if a due-copy collides onto scheduled_on", () => {
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: null, start_on: null }, "2026-12-07", "2026-12-08")).toEqual({
+      strategy: "move",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-07", start_on: null }, "2026-12-07", "2026-12-08")).toEqual({
+      strategy: "move",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-08", start_on: null }, "2026-12-08", "2026-12-07")).toEqual({
+      strategy: "move",
+      canUndo: false,
+    });
   });
 });

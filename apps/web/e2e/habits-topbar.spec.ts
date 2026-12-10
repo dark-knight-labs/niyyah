@@ -42,10 +42,11 @@ test("Habits page: reachable from the nav and by g h; the board works; Plan no l
   await expect(page.locator("#plan-habits")).toHaveCount(0);
   await expect(page.locator("[data-habit]").filter({ hasText: name })).toBeVisible();   // still under goals in the block column
   const main = page.getByRole("navigation", { name: "Main" }).first();
-  await expect(main.getByRole("link")).toHaveText(["Overview", "Plan", "Habits", "Map", "Progress"]);
+  await expect(main.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Stash"]);
 
   await main.getByRole("link", { name: "Habits" }).click();
   await expect(page).toHaveURL(/\/habits$/);
+  await expect(page.getByTestId("habits-today-strip")).toBeVisible();
   const board = page.getByRole("region", { name: "Habits" });
   await expect(board).toContainText("Installing");
   await expect(board).toContainText(name);
@@ -66,7 +67,7 @@ test("Habits page: reachable from the nav and by g h; the board works; Plan no l
   }
 });
 
-test("Overview votes through the habit group headers, including a counted block with no habit and a stale vote key, and Progress reflects it", async ({ page, request }) => {
+test("Stash evening votes cover every counted block including bare and stale vote keys, and Progress reflects it", async ({ page, request }) => {
   const blocks = (await (await request.get(`${V}/config/blocks`, { headers: headers() })).json()).blocks as { key: string; label: string; counts_for_stars: boolean; archived?: boolean }[];
   const counted = blocks.filter((b) => b.counts_for_stars && !b.archived);
   expect(counted.length, "the seeded account has counted blocks").toBeGreaterThan(0);
@@ -84,9 +85,8 @@ test("Overview votes through the habit group headers, including a counted block 
     made.push(...((await r.json()).habits as { id: number; block: string; name: string }[]).filter((h) => h.block === withHabit.key).map((h) => h.id));
   }
   try {
-    await page.goto("/");
-    await expect(page.getByRole("region", { name: "Votes" })).toHaveCount(0);   // the old strip is gone
-    const panel = page.getByRole("region", { name: "Habits" });
+    await page.goto("/stash?tab=reflection");
+    const panel = page.getByRole("region", { name: "Evening votes" });
     const group = panel.getByRole("group", { name: `${bare.label} vote` });
     await expect(group).toBeVisible();
     const star = group.getByRole("button", { name: `${bare.label} 2 stars` });
@@ -98,7 +98,7 @@ test("Overview votes through the habit group headers, including a counted block 
     expect(await stored()).toBe(2);
     await page.goto("/progress");
     await expect(page.getByRole("group", { name: "Range" })).toBeVisible();
-    await page.goto("/");
+    await page.goto("/stash?tab=reflection");
     await expect(group).toContainText("2 of 3 stars");
     await star.click();                                  // tapping the current level clears it
     await expect(group).toContainText("0 of 3 stars");
@@ -117,7 +117,7 @@ test("Overview votes through the habit group headers, including a counted block 
       const day = await res.json();
       await route.fulfill({ response: res, json: { ...day, blocks: { ...day.blocks, [ghost]: 1 } } });
     });
-    await page.goto("/");
+    await page.goto("/stash?tab=reflection");
     const gg = panel.getByRole("group", { name: `${ghost} vote` });
     await expect(gg).toContainText("1 of 3 stars");
     await expect(gg.getByRole("button", { name: `${ghost} 1 star` })).toHaveAttribute("aria-pressed", "true");
@@ -214,13 +214,15 @@ for (const width of [768, 1024]) {
 }
 
 for (const width of [390, 768, 1024, 1280, 1440, 1920]) {
-  for (const path of ["/", "/plan", "/habits"]) {
+  for (const path of ["/", "/calendar", "/plan", "/habits", "/stash"]) {
     test(`top bar ${path} at ${width}px: no horizontal overflow, one 44px row`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(path);
-      if (path === "/") await expect(page.getByRole("region", { name: "Habits" })).toBeVisible({ timeout: 30_000 });
+      if (path === "/") await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
+      else if (path === "/calendar") await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
       else if (path === "/plan") await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
-      else await expect(page.getByRole("region", { name: "Habits" })).toBeVisible();
+      else if (path === "/stash") await expect(page.getByTestId("stash-page")).toBeVisible();
+      else await expect(page.getByTestId("habits-today-strip")).toBeVisible();
       await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       const box = (await headerBox(page))!;
@@ -232,10 +234,11 @@ for (const width of [390, 768, 1024, 1280, 1440, 1920]) {
       });
       expect(outside).toEqual([]);
       if (width < 768) {
-        await expect(page.getByTestId("page-title")).toHaveText(path === "/" ? "Overview" : path === "/plan" ? "Plan" : "Habits");
+        const expectedTitle = { "/": "Focus", "/calendar": "Calendar", "/plan": "Plan", "/habits": "Habits", "/stash": "Stash" }[path]!;
+        await expect(page.getByTestId("page-title")).toHaveText(expectedTitle);
         await expect(page.locator("header").getByText("Niyyah", { exact: true })).toBeHidden();
       }
-      await page.screenshot({ path: `${OUT}/${path === "/" ? "overview" : path.slice(1)}-${width}.png` }).catch(() => undefined);
+      await page.screenshot({ path: `${OUT}/${path === "/" ? "focus" : path.slice(1)}-${width}.png` }).catch(() => undefined);
     });
   }
 }

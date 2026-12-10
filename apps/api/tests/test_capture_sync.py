@@ -1,6 +1,7 @@
 """Capture extras (link, deadline_at, tracked_seconds, timer_started_at, done at create) and the device's own sync routes."""
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -11,10 +12,11 @@ from tests.conftest import TestSession
 from tests.test_device_tokens import ITEMS, bearer, make_device
 
 TASKS = "/api/v1/capture/tasks"
+DHAKA = ZoneInfo("Asia/Dhaka")
 
 
 def body(**extra) -> dict:
-    return {"text": "ship the report", "day": _local_now().date().isoformat(), **extra}
+    return {"text": "ship the report", "day": _local_now().astimezone(DHAKA).date().isoformat(), **extra}
 
 
 def lane(**extra) -> dict:
@@ -280,11 +282,10 @@ WEEKLY = "/api/v1/vault/weekly-log"
 
 async def add_streams(*rows):
     """Streams in the current quarter, bypassing the Plan page: (slug, name, has_pipeline, status)."""
-    from app.api.v1.vault import _local_now
     from app.models.planner import QuarterStream
     from app.services.rules import quarter_for
     async with TestSession() as db:
-        label = quarter_for(_local_now().date())
+        label = quarter_for(_local_now().astimezone(DHAKA).date())
         for n, (slug, name, goal, status) in enumerate(rows, start=50):
             db.add(QuarterStream(user_id=1, quarter=label, slug=slug, name=name, color="violet", icon="circle-dot", slot="", weekly=True,
                                  has_pipeline=goal, in_note=True, goal="", goal_checklist=[], status=status, checkpoints=[], position=n))

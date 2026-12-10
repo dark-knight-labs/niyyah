@@ -197,6 +197,56 @@ export function nowMinutes(now: Date, tz: string): number {
   return minutesInTz(now, tz);
 }
 
+/** Approximate longitude matching `tz`'s UTC offset so sample prayer times sit at natural local hours in any timezone. */
+function approxLonForTz(tz: string, date: Date): number {
+  try {
+    const parts = formatter("en-US", tz, { timeZoneName: "shortOffset" }).formatToParts(date);
+    const label = parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+    const match = /GMT([+-])(\d{1,2})(?::(\d{2}))?/.exec(label);
+    if (!match) return 0;
+    const sign = match[1] === "-" ? -1 : 1;
+    const hours = Number(match[2]) + Number(match[3] ?? 0) / 60;
+    return Math.max(-180, Math.min(180, sign * hours * 15));
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Static sample 24-hour rhythm for signed-out visitors on `/` (when `/vault/schedule` returns 401).
+ * Uses `lat: 25` + timezone-matched longitude so Fajr/Sunrise/Dhuhr/Asr/Maghrib/Isha never overlap fixed blocks in any season or zone.
+ */
+export function buildPublicPreviewSchedule(tz: string, date: Date = new Date()): VaultScheduleData {
+  return {
+    meta: {
+      city: null,
+      lat: 25,
+      lon: approxLonForTz(tz, date),
+      tz,
+      method: "mwl",
+      madhab: "shafi",
+      weekend_days: ["sat", "sun"],
+      week_start: 0,
+    },
+    days: {
+      weekday: [
+        { block: "Soul", start: "fajr", end: "sunrise", what: "Fajr, Quran & quiet reflection" },
+        { block: "Focus", start: "08:30", end: "12:00", what: "Deep work & core priorities" },
+        { block: "Build", start: "13:30", end: "16:45", what: "Projects, reviews & collaboration" },
+        { block: "Family", start: "maghrib", end: "isha+30", what: "Evening wind-down & family time" },
+        { block: "Sleep", start: "23:00", end: "fajr-15", what: "Rest & recovery" },
+      ],
+      weekend: [
+        { block: "Soul", start: "fajr", end: "sunrise+15", what: "Fajr & unhurried morning" },
+        { block: "Family", start: "10:00", end: "13:00", what: "Family, errands & community" },
+        { block: "Rest", start: "14:00", end: "16:30", what: "Reading, walks & recharge" },
+        { block: "Sleep", start: "23:00", end: "fajr-15", what: "Rest & recovery" },
+      ],
+    },
+    errors: [],
+  };
+}
+
 /** The stream that owns the schedule's slot on `date`: the first row of that day's schedule that names one. */
 export function slotOwnerFor(schedule: VaultScheduleData, date: Date): string | null {
   const type = dayTypeFor(date, schedule.meta.tz, schedule.meta.weekend_days ?? ["fri", "sat"]);

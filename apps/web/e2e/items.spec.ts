@@ -64,7 +64,7 @@ async function showDone(page: Page) {
 }
 
 async function openOverview(page: Page) {
-  await page.goto("/");
+  await page.goto("/calendar");
   // The week has loaded once the fixture's daily standup shows on today.
   await expect(grid(page, today).getByText("Daily standup")).toBeVisible({ timeout: 30_000 });
 }
@@ -314,7 +314,7 @@ function watchErrors(page: Page): string[] {
 async function openCalendar(page: Page, start: (typeof VIEWS)[number]) {
   await page.addInitScript((v) => { if (!sessionStorage.getItem("e2e-view-set")) { localStorage.setItem("niy-calendar-view", v); sessionStorage.setItem("e2e-view-set", "1"); } }, start);
   const loaded = page.waitForResponse((r) => r.url().includes("/vault/items?from="));
-  await page.goto("/");
+  await page.goto("/calendar");
   expect((await loaded).ok()).toBeTruthy();
   await expect(view(page)).toHaveAttribute("data-cal-view", start, { timeout: 30_000 });
 }
@@ -470,26 +470,25 @@ test("calendar: screenshots of every view, light and dark", async ({ page }) => 
 
 const todayDay = day3(today);
 
-test("/calendar redirects to / and the stored view still applies", async ({ page }) => {
+test("/calendar is the dedicated calendar page and the stored view applies", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("niy-calendar-view", "day-agenda"));
   await page.goto("/calendar");
   await expect(view(page)).toHaveAttribute("data-cal-view", "day-agenda", { timeout: 30_000 });
-  expect(new URL(page.url()).pathname).toBe("/");
-  // The old nav entry is gone; the home page is the calendar.
-  await expect(page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Calendar" })).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toBe("/calendar");
+  await expect(page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Calendar" })).toBeVisible();
 });
 
-test("bar: in the 44px app header at 1440x900, one row even with a long line typed; ‹ › and Today move the range", async ({ page }) => {
+test("bar: full-width sticky top bar at 1440x900, preview floats above sticky headers; ‹ › and Today move the range", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openOverview(page);
-  await expect(page.locator("header [data-cal-bar]")).toHaveAttribute("data-cal-bar", "header");
+  await expect(bar(page)).toHaveAttribute("data-cal-bar", "page");
   expect((await page.locator("header").first().boundingBox())!.height).toBe(44);
   const box0 = await bar(page).boundingBox();
-  expect(box0!.height).toBeLessThanOrEqual(44);
+  expect(box0!.height).toBeLessThanOrEqual(52);
   await page.locator("#quick-add-title").fill("Plan the quarterly review tomorrow 14:00-15:30 #work @studio");
   await expect(page.locator("#quick-add-preview")).toBeVisible();
   const box = await bar(page).boundingBox();
-  expect(box!.height, "bar height with text typed").toBeLessThanOrEqual(44);
+  expect(box!.height, "bar height with text typed").toBeLessThanOrEqual(52);
   // The preview floats under the input, above the calendar's sticky head.
   const pv = (await page.locator("#quick-add-preview").boundingBox())!;
   expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("#quick-add-preview"), [pv.x + 4, pv.y + pv.height / 2])).toBe(true);
@@ -500,10 +499,10 @@ test("bar: in the 44px app header at 1440x900, one row even with a long line typ
   const first = (await range.textContent()) as string;
   await bar(page).getByRole("button", { name: "Next week" }).click();
   await expect(range).not.toHaveText(first);
-  await expect(bar(page).getByRole("button", { name: "Today", exact: true })).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "Today", exact: true })).toBeEnabled();
   await page.keyboard.press("t");
   await expect(range).toHaveText(first);
-  await expect(bar(page).getByRole("button", { name: "Today", exact: true })).toHaveCount(0);
+  await expect(bar(page).getByRole("button", { name: "Today", exact: true })).toBeDisabled();
   await page.screenshot({ path: `${OUT}/home-1440.png`, fullPage: true });
 });
 
@@ -549,30 +548,14 @@ test("bar: Day | Week, week headers open the day in the last day style, display 
   await expect(bar(page).getByRole("button", { name: /^View options/ })).not.toHaveAccessibleName(/tag #/);
 });
 
-test("rail: Ctrl+B and the sidebar button hide and show it; mode and stars sit under the clock, in the bar while it is hidden; a goal item ticks", async ({ page }) => {
-  await openOverview(page);
+test("rail on Focus: This week sits on the Focus left rail, mode and stars update from Stash votes, and a goal item ticks", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
   const rail = page.getByRole("region", { name: "This week" });
   await expect(rail).toBeVisible();
   // A01: the undated Now item belongs here; the Next item belongs only on Plan.
   await expect(rail.getByRole("link", { name: "Wire the router" })).toBeVisible();
   await expect(rail.getByText("Plan the DNS cutover")).toHaveCount(0);
-  // A vote makes today's note, which carries the mode and the stars.
-  const voted = page.waitForResponse((r) => r.url().includes("/vault/") && r.request().method() !== "GET");
-  await page.getByRole("group", { name: "Soul vote" }).getByRole("button", { name: "Soul 1 star" }).click();
-  await voted;
-  const facts = page.getByRole("group", { name: "Today" });
-  await expect(facts).toHaveCount(1);
-  await expect(facts.getByRole("progressbar", { name: "Stars today" })).toBeVisible();
-  await expect(bar(page).getByRole("group", { name: "Today" })).toHaveCount(0);
-  await page.keyboard.press("Control+b");
-  await expect(rail).toBeHidden();
-  await expect(bar(page).getByRole("group", { name: "Today" }).getByRole("button", { name: /^Day mode/ })).toBeVisible();
-  await expect(bar(page).getByRole("progressbar", { name: "Stars today" })).toBeVisible();
-  await expect(bar(page).getByRole("button", { name: "Show the sidebar" })).toBeVisible();
-  await bar(page).getByRole("button", { name: "Show the sidebar" }).click();
-  await expect(rail).toBeVisible();
-  await expect(bar(page).getByRole("group", { name: "Today" })).toHaveCount(0);
-  await page.getByRole("group", { name: "Soul vote" }).getByRole("button", { name: "Soul 1 star" }).click(); // undo the vote
   // Goals section of the rail: open a goal with a checklist and tick a line.
   await rail.getByRole("button", { name: /Zero debt/ }).click();
   const line = rail.getByRole("checkbox", { name: /Pay the card/ });
@@ -581,6 +564,17 @@ test("rail: Ctrl+B and the sidebar button hide and show it; mode and stars sit u
   await line.click();
   expect((await ticked).ok()).toBeTruthy();
   await expect(line).toBeChecked();
+  // Voting on Stash updates today's stars shown under the Focus clock.
+  await page.goto("/stash?tab=reflection");
+  const voted = page.waitForResponse((r) => r.url().includes("/vault/") && r.request().method() !== "GET");
+  await page.getByRole("group", { name: "Soul vote" }).getByRole("button", { name: "Soul 1 star" }).click();
+  await voted;
+  await page.goto("/");
+  const facts = page.getByRole("group", { name: "Today" });
+  await expect(facts).toHaveCount(1);
+  await expect(facts.getByRole("progressbar", { name: "Stars today" })).toBeVisible();
+  await page.goto("/stash?tab=reflection");
+  await page.getByRole("group", { name: "Soul vote" }).getByRole("button", { name: "Soul 1 star" }).click(); // undo the vote
 });
 
 test("?calendar=connected shows a note once and leaves the URL", async ({ page }) => {
@@ -752,7 +746,7 @@ test("phone 390px: no sideways scroll, the bar wraps, quick add preview sits und
 
 test("first open with no stored view: day grid on a phone, week grid on a desktop; a stored choice wins", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/calendar");
   await expect(view(page)).toHaveAttribute("data-cal-view", "day-grid", { timeout: 30_000 });
   expect(await page.evaluate(() => localStorage.getItem("niy-calendar-view"))).toBeNull(); // the default is not stored
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -775,24 +769,18 @@ test("first open with no stored view: day grid on a phone, week grid on a deskto
   await expect(view(page)).toHaveAttribute("data-cal-view", "day-agenda", { timeout: 30_000 });
 });
 
-// ---- One bar (Overview variant B): the bar in the header, the all-day row as counts, the calendar status. ----
+// ---- Full-page Calendar: sticky top bar, edge-to-edge grid filling calc(100vh - 44px), all-day counts, calendar status. ----
 
-test("one bar: the bar sits in the header from 1280px and above the calendar below it; the grid refits when it moves", async ({ page }) => {
-  await page.setViewportSize({ width: 1279, height: 800 });
+test("full-page bar: sticky top bar and grid fill the viewport cleanly at 1280px and 1440px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await openOverview(page);
   await expect(bar(page)).toHaveAttribute("data-cal-bar", "page");
-  await expect(page.locator("header [data-cal-bar]")).toHaveCount(0);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(page.locator("header [data-cal-bar]")).toHaveAttribute("data-cal-bar", "header");
-  expect((await bar(page).boundingBox())!.height, "one row in the header at 1280").toBeLessThanOrEqual(44);
   expect(await noPageScrollX(page)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: `${OUT}/home-1280.png` });
-  // Grid fills the window under the header (bottom gap 16px; whole-pixel hours leave up to one pixel per hour), at 1440x900 too.
-  // A fit left from the page placement would end about one bar height (~45px) short.
   await page.setViewportSize({ width: 1440, height: 900 });
   const scroller = page.getByRole("grid", { name: "Week schedule" });
-  await expect.poll(async () => Math.round((await scroller.boundingBox())!.y + (await scroller.boundingBox())!.height)).toBeGreaterThanOrEqual(900 - 16 - 26);
-  expect(Math.round((await scroller.boundingBox())!.y + (await scroller.boundingBox())!.height)).toBeLessThanOrEqual(900);
+  await expect.poll(async () => Math.round((await scroller.boundingBox())!.y + (await scroller.boundingBox())!.height)).toBeGreaterThanOrEqual(890);
+  expect(Math.round((await scroller.boundingBox())!.y + (await scroller.boundingBox())!.height)).toBeLessThanOrEqual(902);
   // The all-day row is one 28px row however many items a day has.
   expect(Math.round((await allDay(page, today).boundingBox())!.height)).toBe(28);
 });

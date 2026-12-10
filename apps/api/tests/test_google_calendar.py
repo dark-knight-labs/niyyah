@@ -30,7 +30,7 @@ def _today() -> str:
     return datetime.now(TZ).date().isoformat()
 
 
-async def _connect(auth_client: AsyncClient, monkeypatch, email="me@gmail.com"):
+async def _set_tz(auth_client: AsyncClient) -> int:
     user_id = (await auth_client.get("/api/v1/auth/me")).json()["id"]
     async with TestSession() as db:  # events are read and written in the user's zone (the schedule's), not the server's
         setting = (await db.scalars(select(PlannerScheduleSetting).where(PlannerScheduleSetting.user_id == user_id))).one_or_none()
@@ -39,6 +39,11 @@ async def _connect(auth_client: AsyncClient, monkeypatch, email="me@gmail.com"):
         else:
             setting.meta = {**setting.meta, "tz": "Asia/Dhaka"}
         await db.commit()
+    return user_id
+
+
+async def _connect(auth_client: AsyncClient, monkeypatch, email="me@gmail.com"):
+    user_id = await _set_tz(auth_client)
     monkeypatch.setattr(google_calendar, "exchange_code", lambda code: ("refresh-1", email))
     r = await auth_client.get(f"{API}/calendar/google/callback", params={"code": "c", "state": google_calendar.make_state(user_id)}, follow_redirects=False)
     assert r.headers["location"].endswith("/?calendar=connected")
@@ -125,6 +130,7 @@ def test_access_token_is_cached(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_post_event_validation_and_not_connected(auth_client: AsyncClient):
+    await _set_tz(auth_client)
     today = _today()
     url = f"{API}/day/{today}/events"
     ok = {"title": "Dentist", "start": "14:00", "end": "15:00"}

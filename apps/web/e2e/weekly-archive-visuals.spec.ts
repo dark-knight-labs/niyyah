@@ -115,11 +115,11 @@ test("weekly bucket: a streamless 'this week' capture lands in This week, and w 
     await expect(page.getByTestId("undo-toast")).toContainText(`This week: ${moved}`);
     await expect.poll(async () => (await find(request, moved))?.target_week).toBe(week);
 
-    await page.keyboard.press("w");   // nothing picked: the drawer
+    // This week is now forward on the Focus left rail — no hidden drawer needed!
     const bucket = page.getByTestId("week-bucket");
     await expect(bucket).toContainText(captured);
     await expect(bucket).toContainText(moved);
-    // pull one back onto today from the drawer
+    // pull one back onto today from the left rail
     await bucket.getByRole("button", { name: `Today: ${moved}` }).click();
     await expect(row(page, moved)).toBeVisible();
     await expect.poll(async () => (await find(request, moved))?.target_week ?? null).toBeNull();
@@ -149,8 +149,8 @@ test("archive: a archives with Undo, the Archive searches and restores, delete a
     await expect(row(page, b)).toHaveCount(0);
 
     await page.keyboard.press("Escape");
-    await page.getByTestId("archive-trigger").click();
-    const sheet = page.getByTestId("archive-sheet");
+    await page.goto("/stash?tab=archive");
+    const sheet = page.getByTestId("archive-vault");
     await expect(sheet).toBeVisible();
     await sheet.getByRole("textbox", { name: "Search the archive" }).fill("100%_x");   // LIKE wildcards are literal
     await expect(sheet.locator("[data-archive-row]")).toHaveCount(1);
@@ -165,8 +165,7 @@ test("archive: a archives with Undo, the Archive searches and restores, delete a
     await sheet.getByRole("button", { name: `Delete: ${b}` }).click();
     await sheet.getByRole("button", { name: `Confirm delete: ${b}` }).click();
     await expect(sheet.locator("[data-archive-row]")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(sheet).toHaveCount(0);
+    await openDesk(page);
     await expect(row(page, a)).toBeVisible();
     expect(await find(request, b)).toBeUndefined();
   } finally {
@@ -218,7 +217,10 @@ test("evening sweep: harvest the wins, triage the rest, then a clean slate with 
 });
 
 test("capacity vessel: an over-full day shows the overflow; relief marks the lightest rows and w retracts the vessel", async ({ page, request }) => {
+  // Isolate today's open load from earlier specs so weekend schedules (Fri/Sat: 90m free after 09:00) still retract cleanly once light is moved.
+  const before = (await todays(request)).filter((i) => i.status === "open");
   const heavy = uniq("Vessel heavy"), light = uniq("Vessel light");
+  if (before.length) await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "archive", ids: before.map((i) => i.id) } });
   await addItem(request, { day: isoIn(0), text: heavy, weight: 3, est_minutes: 60 });
   await addItem(request, { day: isoIn(0), text: light, weight: 0, est_minutes: 1440 });
   try {
@@ -243,18 +245,19 @@ test("capacity vessel: an over-full day shows the overflow; relief marks the lig
     await expect(v).not.toHaveAttribute("data-state", "over");   // relief freed enough: the overflow retracts
     await expect(v.getByTestId("vessel-overflow")).toHaveCount(0);
   } finally {
+    const ids = before.map((i) => i.id);
+    if (ids.length) await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "restore", ids } });
+    for (const i of before) await request.patch(`${V}/items/${i.id}`, { headers: headers(), data: { day: isoIn(0) } });
     await removeByTitle(request, [heavy, light]);
   }
 });
 
-test("domino matrix: Streams × days in the This week drawer and on Plan; a cell click schedules for that stream and day", async ({ page, request }) => {
+test("domino matrix: Streams × days on Plan; a cell click schedules for that stream and day and shows on Focus", async ({ page, request }) => {
   const text = uniq("Matrix cell");
   try {
-    await openDesk(page);
-    await blur(page);
-    await page.keyboard.press("w");
-    const m = page.getByTestId("domino-matrix");
-    await expect(m).toBeVisible();
+    await page.goto("/plan");
+    const m = page.getByTestId("plan-week-matrix").getByTestId("domino-matrix");
+    await expect(m).toBeVisible({ timeout: 30_000 });
     await expect(m.locator("[data-matrix-row=studio]")).toBeVisible();
     const cell = m.locator(`[data-matrix-cell="studio|${isoIn(0)}"]`);
     const glyphs = await cell.locator("i").count();
@@ -266,12 +269,10 @@ test("domino matrix: Streams × days in the This week drawer and on Plan; a cell
     await expect(page.getByTestId("matrix-capture")).toHaveCount(0);
     await expect.poll(async () => find(request, text)).toMatchObject({ stream: "studio", scheduled_on: isoIn(0) });
     await expect.poll(async () => cell.locator("i").count()).toBeGreaterThan(Math.min(glyphs, 2));
-    await expect(row(page, text)).toBeVisible();
     await shot(page, "b165-i2-weekly-matrix.png");
 
-    await page.goto("/plan");
-    await expect(page.getByTestId("plan-week-matrix")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId("plan-week-matrix").locator(`[data-matrix-cell="studio|${isoIn(0)}"]`)).toBeVisible();
+    await openDesk(page);
+    await expect(row(page, text)).toBeVisible();
   } finally {
     await removeByTitle(request, [text]);
   }
@@ -305,14 +306,11 @@ test("no sideways overflow with the new visuals at 1440 and 390", async ({ page 
     await page.setViewportSize(size);
     await openDesk(page);
     await expect(page.getByTestId("capacity-vessel")).toBeVisible();
-    await blur(page);
-    await page.keyboard.press("w");
-    await expect(page.getByTestId("domino-matrix")).toBeVisible();
+    await expect(page.getByTestId("focus-this-week")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `desk at ${size.width}`).toBeLessThanOrEqual(0);
-    await page.getByTestId("archive-trigger").click();
-    await expect(page.getByTestId("archive-sheet")).toBeVisible();
+    await page.goto("/stash?tab=archive");
+    await expect(page.getByTestId("archive-vault")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `archive at ${size.width}`).toBeLessThanOrEqual(0);
-    await page.keyboard.press("Escape");
     await page.goto("/progress");
     await expect(page.getByTestId("rhythm-row")).toBeVisible({ timeout: 30_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `progress at ${size.width}`).toBeLessThanOrEqual(0);
@@ -370,20 +368,20 @@ test("review r1 history: a swept win stays in the Weekly report and the matrix; 
     await page.goto("/progress");
     await expect(page.getByRole("region", { name: "Weekly report" })).toContainText(win, { timeout: 30_000 });
 
+    await page.goto("/plan");
+    await expect(page.getByTestId("plan-week-matrix").locator(`[data-matrix-cell="studio|${isoIn(0)}"]`)).toHaveAttribute("aria-label", /\d+ done/, { timeout: 30_000 });
+
     await openDesk(page);
-    await blur(page);
-    await page.keyboard.press("w");
-    await expect(page.getByTestId("domino-matrix").locator(`[data-matrix-cell="studio|${isoIn(0)}"]`)).toHaveAttribute("aria-label", /\d+ done/);
     await expect(page.getByTestId("week-bucket")).not.toContainText(win);
 
-    await page.getByTestId("archive-trigger").click();
-    const sheet = page.getByTestId("archive-sheet");
+    await page.goto("/stash?tab=archive");
+    const sheet = page.getByTestId("archive-vault");
     await sheet.getByRole("textbox", { name: "Search the archive" }).fill(win);
     await expect(sheet.getByRole("button", { name: `Restore to this week: ${win}` })).toHaveCount(0);   // never → Week for a finished item
     await sheet.getByRole("button", { name: `Restore: ${win}` }).click();
     await expect(sheet.locator("[data-archive-row]")).toHaveCount(0);
     await expect.poll(async () => find(request, win)).toMatchObject({ archived_at: null, done: true, scheduled_on: isoIn(0) });
-    await page.keyboard.press("Escape");
+    await openDesk(page);
     await expect(row(page, win)).toBeVisible();               // back on its day, still done: never in limbo
   } finally {
     await removeByTitle(request, [win]);
@@ -411,9 +409,9 @@ for (const skin of ["paper", "oled"]) {
       await expect(over).toBeVisible();
       const hatch = await page.getByTestId("capacity-vessel").evaluate((el) => [...el.querySelectorAll("*")].map((n) => getComputedStyle(n).backgroundImage).find((b) => b.includes("gradient")) ?? "");
       expect(hatch, `overflow hatch on ${skin}`).toMatch(/gradient\(.*rgb/);
-      await blur(page);
-      await page.keyboard.press("w");
-      const tint = await page.getByTestId("domino-matrix").locator(`td:has([data-matrix-cell$="|${isoIn(0)}"])`).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+      await page.goto("/plan");
+      await expect(page.getByTestId("plan-week-matrix")).toBeVisible({ timeout: 30_000 });
+      const tint = await page.getByTestId("plan-week-matrix").locator(`td:has([data-matrix-cell$="|${isoIn(0)}"])`).first().evaluate((el) => getComputedStyle(el).backgroundColor);
       expect(empty, `today's column tint on ${skin}`).not.toContain(tint);
     } finally {
       await removeByTitle(request, [heavy]);
@@ -438,9 +436,8 @@ test("review r2 archive paging: Load more asks by offset (limit 50, never over 2
     if (u.pathname.endsWith("/vault/archive") && u.searchParams.get("q") === tag) asked.push({ limit: Number(u.searchParams.get("limit")), offset: Number(u.searchParams.get("offset")) });
   });
   try {
-    await openDesk(page);
-    await page.getByTestId("archive-trigger").click();
-    const sheet = page.getByTestId("archive-sheet");
+    await page.goto("/stash?tab=archive");
+    const sheet = page.getByTestId("archive-vault");
     await sheet.getByRole("textbox", { name: "Search the archive" }).fill(tag);
     const rows = sheet.locator("[data-archive-row]");
     await expect(rows).toHaveCount(50);

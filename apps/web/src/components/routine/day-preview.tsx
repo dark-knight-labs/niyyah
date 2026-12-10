@@ -54,7 +54,7 @@ export function DayPreview({ schedule, known, today, todayDay, nowMin, todayEven
       {day ? (
         <>
           <div className="font-clock">
-            <RoutineRing day={day} nowMin={nowMin} events={events}
+            <RoutineRing day={day} nowMin={nowMin} dateLabel={label} events={events}
               preview={shown ? { big: fmtDay(iso, { weekday: "short" }), lines: [fmtDay(iso, { day: "numeric", month: "short" }), day.dayType] } : undefined} />
           </div>
           <div className="font-clock"><NowCard day={day} nowMin={nowMin} preview={shown ? label : undefined} /></div>

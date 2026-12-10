@@ -64,6 +64,7 @@ export function restoreBody(item: ItemData): ItemCreate {
     ...(item.link ? { link: item.link } : {}),
     ...(item.deadline_at ? { deadline_at: item.deadline_at } : {}),
     ...(item.tracked_seconds ? { tracked_seconds: item.tracked_seconds } : {}),
+    ...(item.timer_started_at ? { timer_started_at: item.timer_started_at } : {}),
   };
   const lane = openLane(item.lane);
   const day = item.scheduled_on ?? item.day;
@@ -118,6 +119,45 @@ export function movePatch(item: Pick<ItemData, "status" | "scheduled_on" | "day"
       // A pipeline item cannot be skipped: it goes to Someday instead.
       return lane ? { patch: { lane: "backlog" }, undo: back } : { patch: { status: "skipped" }, undo: { status: item.status } };
   }
+}
+
+export const MAX_BATCH_IDS = 200;
+
+/** Split a list of IDs into slices of at most `size` (API batch cap is 200). */
+export function chunkIds<T>(list: readonly T[], size = MAX_BATCH_IDS): T[][] {
+  const step = Math.max(1, Math.floor(size));
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += step) out.push(list.slice(i, i + step));
+  return out;
+}
+
+export interface DayMovePlan {
+  /** "patch" updates scheduled_on only via PATCH /vault/items/{id} so separate due_on/start_on stay intact; "move" calls PUT /vault/tasks/move. */
+  strategy: "patch" | "move";
+  /** False when a due/start-only copy moves onto scheduled_on, where PUT /vault/tasks/move merges both dates and cannot losslessly undo. */
+  canUndo: boolean;
+}
+
+/**
+ * Choose how to move a task from `fromDay` to `toDay` on the calendar without clobbering separate `due_on`/`start_on` dates on move or Undo.
+ */
+export function planCalendarDayMove(
+  item: Pick<ItemData, "scheduled_on" | "due_on" | "start_on">,
+  fromDay: string,
+  toDay: string,
+): DayMovePlan {
+  const hasSeparateDate =
+    (item.due_on != null && item.due_on !== fromDay) ||
+    (item.start_on != null && item.start_on !== fromDay);
+  if (item.scheduled_on === fromDay && hasSeparateDate) {
+    return { strategy: "patch", canUndo: true };
+  }
+  const collidesOnTarget =
+    item.scheduled_on === toDay && (item.due_on === fromDay || item.start_on === fromDay);
+  if (collidesOnTarget) {
+    return { strategy: "move", canUndo: false };
+  }
+  return { strategy: "move", canUndo: true };
 }
 
 /** The next prayer after now (tomorrow's Fajr after Isha), with minutes to go. */

@@ -105,9 +105,13 @@ export function useItems(days: string[], refreshKey: number) {
     patch: (item: ItemData, change: ItemPatch) => {
       const id = item.id as number;
       const base = template(item);
-      const { day, start_min, end_min, text, ...fields } = change;
+      const { day, start_min, end_min, text, link, deadline_at, tracked_seconds, timer_started_at, ...fields } = change;
       const next = withFields(base, fields as ItemFields);
       if (text !== undefined) next.title = text;
+      if (link !== undefined) next.link = link;
+      if (deadline_at !== undefined) next.deadline_at = deadline_at;
+      if (tracked_seconds !== undefined) next.tracked_seconds = tracked_seconds;
+      if (timer_started_at !== undefined) next.timer_started_at = timer_started_at;
       if (day !== undefined) next.scheduled_on = day;
       if (start_min !== undefined || end_min !== undefined) { next.start_min = start_min ?? null; next.end_min = end_min ?? null; }
       else if (day !== undefined || base.day !== base.scheduled_on) { next.start_min = base.day === base.scheduled_on ? base.start_min : null; next.end_min = base.day === base.scheduled_on ? base.end_min : null; }

@@ -9,7 +9,7 @@ import { StreamMeta } from "@/lib/streams";
 import type { ItemCreate } from "@/lib/vault-types";
 import { fmtDay } from "@/lib/week";
 
-const INPUT = "min-h-9 min-w-0 rounded-none border border-[var(--border)] bg-[var(--surface)] px-3.5 text-small placeholder:text-[var(--muted-foreground)]";
+const INPUT = "min-h-9 min-w-0 rounded-none border border-[var(--control-border)] bg-[var(--surface)] px-3.5 text-small placeholder:text-[var(--muted-foreground)]";
 
 /** The next half hour as HH:MM, for the new event's default start (capped so +1h stays on the same day). */
 function nextHalfHour(): string {
@@ -23,7 +23,7 @@ function plusHour(hhmm: string): string {
   return `${String(hour).padStart(2, "0")}${hhmm.slice(2)}`;
 }
 
-/** Add an event to Google Calendar (primary) for `day`, from `start` to `end` when a grid slot was drawn; the list reloads through `onChanged`. */
+/** Add an event to Google Calendar (primary) for `day`, from `start` to `end`; kept for any external caller. */
 export function AddEventForm({ day, start: initial, end: initialEnd, onChanged, onCancel }: { day: string; start?: string; end?: string; onChanged: () => void; onCancel?: () => void }) {
   const [title, setTitle] = useState("");
   const [start, setStart] = useState(initial ?? nextHalfHour);
@@ -56,7 +56,7 @@ export function AddEventForm({ day, start: initial, end: initialEnd, onChanged, 
       <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="End time" className={`${INPUT} w-28`} />
       <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location (optional)" maxLength={200} aria-label="Location" className={`${INPUT} min-w-[8rem] flex-1`} />
       <button type="submit" disabled={busy || !title.trim() || !start || !end} className="min-h-9 rounded-none bg-[var(--accent)] px-3.5 text-small font-bold text-[var(--accent-fg)] disabled:opacity-50">Add event</button>
-      {onCancel && <button type="button" onClick={onCancel} className="min-h-9 border border-[var(--border)] px-3 text-small font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)]">Cancel</button>}
+      {onCancel && <button type="button" onClick={onCancel} className="min-h-9 border border-[var(--control-border)] px-3 text-small font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)]">Cancel</button>}
       {error && <p role="alert" className="w-full text-xs text-[var(--destructive)]">{error}</p>}
     </form>
   );
@@ -76,7 +76,7 @@ export function ConnectButton() {
 
   return (
     <div className="mt-2.5">
-      <button type="button" onClick={connect} className="min-h-11 rounded-xl bg-[var(--accent)] px-4 text-small font-bold text-[var(--accent-fg)]">Connect Google Calendar</button>
+      <button type="button" onClick={connect} className="min-h-11 bg-[var(--accent)] px-4 text-small font-bold text-[var(--accent-fg)]">Connect Google Calendar</button>
       {error && <p role="alert" className="mt-2 text-xs text-[var(--destructive)]">{error}</p>}
     </div>
   );
@@ -100,13 +100,13 @@ export function quickPreview(p: QuickParse, day: string, google = false): string
 }
 
 /**
- * One line adds an item. `#tag` words become tags; `14:00-15:00` or `14:00 45m` makes it timed (no time = all day); `today`,
- * `tomorrow` or a weekday of the shown week picks the day (none = the focused day), and with a day, `@stream` sets the stream.
- * A timed line can go to Google Calendar instead of Niyyah (the toggle shows when Google is connected). The preview says where it lands.
+ * Top-Bar Quick Create: one sleek inline line directly in the Calendar top bar.
+ * `#tag` words become tags; `14:00-15:00` or `14:00 45m` makes it timed (no time = all day);
+ * `today`, `tomorrow` or a weekday of the shown week picks the day (none = focused day), and with a day, `@stream` sets the stream.
+ * Preview, errors, and Google Calendar toggle float cleanly right below the input (never pushing the top bar height or rendering below the grid).
  */
-export function QuickAdd({ focus, today, days, connected, streams, onCreate, onAdded, floating = false }: {
+export function QuickAdd({ focus, today, days, connected, streams, onCreate, onAdded, floating = true }: {
   focus: string; today: string; days: string[]; connected: boolean; streams: StreamMeta[]; onCreate: (item: ItemCreate) => Promise<boolean>; onAdded: () => void;
-  /** In the app header: a narrow input with Enter as the add key, and the preview, errors and Google toggle in a panel under it. */
   floating?: boolean;
 }) {
   const [title, setTitle] = useState("");
@@ -143,19 +143,34 @@ export function QuickAdd({ focus, today, days, connected, streams, onCreate, onA
   const preview = quickPreview(parsed, day, toGoogle);
   const googleToggle = connected && timed && (
     <button type="button" aria-pressed={google} onClick={() => setGoogle(!google)} title="Make a Google Calendar event instead of a Niyyah item"
-      className="min-h-8 shrink-0 justify-self-start whitespace-nowrap border border-[var(--border)] px-2 text-xs font-semibold text-[var(--muted-foreground)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]">Put in Google Calendar</button>
+      className="min-h-8 shrink-0 justify-self-start whitespace-nowrap border border-[var(--control-border)] px-2 text-xs font-semibold text-[var(--muted-foreground)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]">Put in Google Calendar</button>
   );
 
   if (floating) {
     return (
-      <form onSubmit={submit} className="relative flex w-full min-w-[8rem] max-w-[44rem] flex-1 items-center" aria-label="Add a task or event">
-        <input id="quick-add-title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} maxLength={300}
-          placeholder="Add: fri 14:00-15:00 call #work" aria-label="Add a task or event" aria-describedby="quick-add-preview"
-          className="min-h-8 w-full border border-[var(--border)] bg-[var(--surface)] pl-2.5 pr-9 text-small placeholder:text-[var(--muted-foreground)]" />
-        <button type="submit" disabled={busy || !parsed.title} aria-label="Add item" title="Add (Enter)"
-          className="absolute right-1 top-1/2 grid h-6 min-w-6 -translate-y-1/2 place-items-center border border-[var(--border)] px-1 font-mono text-micro text-[var(--muted-foreground)] enabled:border-[var(--accent)] enabled:bg-[var(--accent)] enabled:text-[var(--accent-fg)] disabled:opacity-60">⏎</button>
+      <form onSubmit={submit} className="relative flex w-full min-w-[10rem] max-w-[34rem] flex-1 items-center" aria-label="Add a task or event">
+        <input
+          id="quick-add-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }}
+          maxLength={300}
+          placeholder="Add event or task… e.g. Design review 14:00-15:00 @studio"
+          aria-label="Add a task or event"
+          aria-describedby="quick-add-preview"
+          className="min-h-8 w-full border border-[var(--control-border)] bg-[var(--background)] pl-2.5 pr-9 text-small text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--accent)] focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={busy || !parsed.title}
+          aria-label="Add item"
+          title="Add (Enter)"
+          className="absolute right-1 top-1/2 grid h-6 min-w-6 -translate-y-1/2 place-items-center border border-[var(--control-border)] px-1 font-mono text-micro text-[var(--muted-foreground)] enabled:border-[var(--accent)] enabled:bg-[var(--accent)] enabled:text-[var(--accent-fg)] disabled:opacity-55"
+        >
+          ⏎
+        </button>
         {(title.trim() || error) && (
-          <div className="absolute left-0 top-full z-40 mt-1 grid w-[max(100%,24rem)] gap-1.5 border border-[var(--border)] bg-[var(--surface)] p-2 shadow-[0_12px_30px_rgb(0_0_0/0.2)]">
+          <div className="absolute left-0 top-full z-40 mt-1 grid w-[min(max(100%,22rem),calc(100vw-1rem))] gap-1.5 border border-[var(--control-border)] bg-[var(--surface)] p-2.5 shadow-xl">
             {title.trim() && <p id="quick-add-preview" aria-live="polite" title={preview} className={`font-mono text-micro ${parsed.bad ? "text-[var(--warn)]" : "text-[var(--muted-foreground)]"}`}>{preview}</p>}
             {error && <p role="alert" className="text-xs text-[var(--destructive)]">{error}</p>}
             {googleToggle}
@@ -168,18 +183,25 @@ export function QuickAdd({ focus, today, days, connected, streams, onCreate, onA
   return (
     <form onSubmit={submit} className="flex min-w-[14rem] flex-1 items-start gap-1.5" aria-label="Add a task or event">
       <div className="relative min-w-0 flex-1">
-        <input id="quick-add-title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }} maxLength={300}
-          placeholder="Add: fri 14:00-15:00 call #work" aria-label="Add a task or event" aria-describedby="quick-add-preview" style={title.trim() ? { paddingRight: "min(52%, 24rem)" } : undefined}
-          className="min-h-8 w-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-small placeholder:text-[var(--muted-foreground)] max-lg:!pr-2.5" />
-        {title.trim() && (
-          <p id="quick-add-preview" aria-live="polite" title={preview}
-            className={`pointer-events-none px-0.5 pt-0.5 font-mono text-micro lg:absolute lg:inset-y-0 lg:right-2 lg:flex lg:max-w-[50%] lg:items-center lg:truncate lg:p-0 ${parsed.bad ? "text-[var(--warn)]" : "text-[var(--muted-foreground)]"}`}>
-            <span className="truncate">{preview}</span>
-          </p>
+        <input
+          id="quick-add-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") e.currentTarget.blur(); }}
+          maxLength={300}
+          placeholder="Add event or task… e.g. Design review 14:00-15:00 @studio"
+          aria-label="Add a task or event"
+          aria-describedby="quick-add-preview"
+          className="min-h-8 w-full border border-[var(--control-border)] bg-[var(--background)] px-2.5 text-small text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--accent)] focus:outline-none"
+        />
+        {(title.trim() || error) && (
+          <div className="absolute left-0 top-full z-40 mt-1 grid w-[min(max(100%,22rem),calc(100vw-1rem))] gap-1.5 border border-[var(--control-border)] bg-[var(--surface)] p-2.5 shadow-xl">
+            {title.trim() && <p id="quick-add-preview" aria-live="polite" title={preview} className={`font-mono text-micro ${parsed.bad ? "text-[var(--warn)]" : "text-[var(--muted-foreground)]"}`}>{preview}</p>}
+            {error && <p role="alert" className="text-xs text-[var(--destructive)]">{error}</p>}
+            {googleToggle}
+          </div>
         )}
-        {error && <p role="alert" className="pt-0.5 text-xs text-[var(--destructive)]">{error}</p>}
       </div>
-      {googleToggle}
       <button type="submit" disabled={busy || !parsed.title} aria-label="Add item" className="inline-flex min-h-8 shrink-0 items-center gap-1 bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-50"><Plus size={13} aria-hidden="true" />Add</button>
     </form>
   );

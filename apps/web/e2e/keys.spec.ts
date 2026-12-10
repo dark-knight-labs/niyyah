@@ -30,8 +30,8 @@ async function addTasks(request: APIRequestContext, texts: string[], lane: "now"
 
 const calView = (page: Page) => page.locator("[data-cal-view]");
 const sheet = (page: Page) => page.getByTestId("shortcut-help");
-async function openOverview(page: Page) {
-  await page.goto("/");
+async function openCalendar(page: Page) {
+  await page.goto("/calendar");
   await expect(calView(page)).toBeVisible({ timeout: 30_000 });
 }
 async function openPlan(page: Page) {
@@ -46,8 +46,8 @@ async function showDoneOn(page: Page) {
   return on === "true";
 }
 
-test("hotkeys overview: w and d switch Week and Day, Shift+D toggles done, g p still navigates, typing in quick add is ignored", async ({ page }) => {
-  await openOverview(page);
+test("hotkeys calendar: w and d switch Week and Day, Shift+D toggles done, g p still navigates, typing in quick add is ignored", async ({ page }) => {
+  await openCalendar(page);
   await page.locator("body").click({ position: { x: 5, y: 400 } });
   await page.keyboard.press("w");
   await expect(calView(page)).toHaveAttribute("data-cal-view", "week-grid");
@@ -108,23 +108,23 @@ test("hotkeys plan: 1 2 3 pick a column, n adds there, g s still opens Settings,
   await expect(page).toHaveURL(/\/settings$/);
 });
 
-test("hotkeys help: ? opens the list on Overview and Plan, Esc and ? close it, keys do nothing behind it", async ({ page }) => {
-  await openOverview(page);
+test("hotkeys help: ? opens the list on Calendar and Plan, Esc and ? close it, keys do nothing behind it", async ({ page }) => {
+  await openCalendar(page);
   await page.locator("body").click({ position: { x: 5, y: 400 } });
   await page.keyboard.press("d");
   await expect(page.locator("[data-cal-bar]").getByRole("button", { name: "Day", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("?");
   await expect(sheet(page)).toBeVisible();
-  await expect(sheet(page).locator('[data-scope="Overview"]')).toContainText("Show or hide done tasks");
+  await expect(sheet(page).locator('[data-scope="Calendar"]')).toContainText("Show or hide done tasks");
   await expect(sheet(page).locator('[data-scope="Everywhere"]')).toContainText("Go to Plan");
   await expect(sheet(page).locator('[data-scope="Plan"]')).toHaveCount(0);
   // keys do nothing behind it: w would switch to Week, g p would leave the page
   await page.keyboard.press("w");
   await page.keyboard.press("g");
   await page.keyboard.press("p");
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/calendar$/);
   await expect(calView(page)).not.toHaveAttribute("data-cal-view", "week-grid"); // the page behind is aria-hidden, so read the attribute
-  // Esc closes it on Overview, where the page has an Escape key of its own
+  // Esc closes it on Calendar, where the page has an Escape key of its own
   await page.keyboard.press("Escape");
   await expect(sheet(page)).toHaveCount(0);
   await page.keyboard.press("?");
@@ -140,7 +140,7 @@ test("hotkeys help: ? opens the list on Overview and Plan, Esc and ? close it, k
   await page.keyboard.press("?");
   await expect(sheet(page)).toBeVisible();
   await expect(sheet(page).locator('[data-scope="Plan"]')).toContainText("Pick the first task in Next");
-  await expect(sheet(page).locator('[data-scope="Overview"]')).toHaveCount(0);
+  await expect(sheet(page).locator('[data-scope="Calendar"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(sheet(page)).toHaveCount(0);
 });

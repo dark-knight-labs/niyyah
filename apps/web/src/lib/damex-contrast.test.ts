@@ -118,3 +118,34 @@ describe("B-165 studio token contract", () => {
     expect(readFileSync(join(__dirname,file),"utf8")).not.toMatch(/#[a-f\d]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/i);
   });
 });
+
+describe("B-166 calendar/focus/habits/stash token contract", () => {
+  const files = [
+    "calendar-layout.ts",
+    "capture-meta.ts",
+    "routine.ts",
+    "../hooks/use-live-timer.ts",
+    "../app/(app)/layout.tsx",
+    "../app/(app)/page.tsx",
+    "../app/(app)/calendar/page.tsx",
+    "../app/(app)/habits/page.tsx",
+    "../app/(app)/stash/page.tsx",
+    "../components/calendar/calendar-toolbar.tsx",
+    "../components/calendar/calendar-view.tsx",
+    "../components/calendar/day-grid.tsx",
+    "../components/calendar/grid-popovers.tsx",
+    "../components/calendar/item-panel.tsx",
+    "../components/routine/fullscreen-clock.tsx",
+    "../components/routine/routine-ring.tsx",
+    "../components/routine/day-preview.tsx",
+    "../components/routine/week-calendar.tsx",
+    "../components/routine/calendar-parts.tsx",
+    "../components/routine/item-card.tsx",
+    "../components/routine/this-week.tsx",
+    "../components/desk/focus-desk.tsx",
+    "../components/desk/desk-sheets.tsx",
+  ];
+  it.each(files)("%s uses semantic CSS tokens only (zero hex/rgb/hsl literals)", (file) => {
+    expect(readFileSync(join(__dirname, file), "utf8")).not.toMatch(/#[a-f\d]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/i);
+  });
+});
