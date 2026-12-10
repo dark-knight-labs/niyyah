@@ -22,7 +22,7 @@ test.beforeEach(async ({ context, request, page }) => {
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.route("**/api/v1/advisor/**", (route) => route.fulfill({ json: [] }));
   if (!tokens) { const r = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } }); expect(r.ok()).toBeTruthy(); tokens = await r.json(); }
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens!);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens!);
 });
 test.afterEach(() => { expect(errors, "browser console errors").toEqual([]); });
 

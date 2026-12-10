@@ -36,7 +36,7 @@ test.beforeEach(async ({ context, request, page }) => {
   if (!tokens) { const r = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } }); expect(r.ok()).toBeTruthy(); tokens = await r.json(); }
   // No niy-desk-mode and no niy-skin: the defaults (Focus desk, Damex) are what is under test. The theme is remembered as light.
   await context.addInitScript((t) => {
-    localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token);
+    localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards");
     if (!sessionStorage.getItem("b165-init")) { localStorage.removeItem("niy-desk-mode"); localStorage.removeItem("niy-skin"); sessionStorage.setItem("b165-init", "1"); }
   }, tokens!);
 });

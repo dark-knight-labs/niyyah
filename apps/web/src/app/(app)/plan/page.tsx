@@ -23,6 +23,10 @@ import { vaultApi } from "@/lib/vault-api";
 import { HabitsData, PipelineItemData, QuarterStreamData, StreamChange } from "@/lib/vault-types";
 import { quarterText } from "@/lib/plan-v2";
 
+const VIEW_KEY = "niy-plan-view";
+const LENSES = ["Matrix", "Cards", "Orbit", "Treemap"] as const;
+type PlanLens = (typeof LENSES)[number];
+
 /** A numbered mono strip that titles a section of the sheet. */
 function Strip({ n, title, aside }: { n: string; title: string; aside?: string }) {
   return (
@@ -69,7 +73,9 @@ function PlanSheet() {
   const { user } = useAuth(false);
   const { loading, owner, quarter, quarterError, pipelines, objectives, notebooks, schedule, streams, error, reload } = usePlanner();
   const picked = useSearchParams().get("stream");
-  const [lens,setLens] = useState<"Table"|"Orbit"|"Treemap">("Table");
+  // Matrix is the default lens; Matrix or Cards is remembered on this device (Orbit and Treemap are visits, not a home).
+  const [lens, setLens] = useState<PlanLens>("Matrix");
+  const [home, setHome] = useState<"Matrix" | "Cards">("Matrix");
   const [editing, setEditing] = useState<string | null>(null); // a stream id, "new", or null
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -78,6 +84,20 @@ function PlanSheet() {
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [pickDomino, setPickDomino] = useState<{ stream: string; line: number; seq: number } | null>(null);
   const now = useNow(60_000);
+
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from storage after mount (no SSR mismatch)
+      if (localStorage.getItem(VIEW_KEY) === "cards") { setLens("Cards"); setHome("Cards"); }
+    } catch { /* default Matrix */ }
+  }, []);
+  function chooseLens(next: PlanLens) {
+    setLens(next);
+    if (next === "Matrix" || next === "Cards") {
+      setHome(next);
+      try { localStorage.setItem(VIEW_KEY, next.toLowerCase()); } catch { /* still applies for this visit */ }
+    }
+  }
 
   // A quick capture from anywhere (c / Cmd+K) lands on this page at once, not at the next poll.
   useEffect(() => {
@@ -154,10 +174,12 @@ function PlanSheet() {
     if (ok) { setEditing(null); if (isNew) pick(id); }
   }
 
+  // Edit opens for the stream whose Edit was pressed (the Matrix shows every stream at once, not only the picked one).
+  const edited = editing && editing !== "new" ? quarter.streams.find((s) => s.stream === editing) ?? (editing === stream ? goal : undefined) : undefined;
   const editor = editing === "new"
     ? <StreamEditor quarter={quarter} busy={busy} onCancel={() => setEditing(null)} onSave={(c, id) => save(id, c, true)} />
-    : editing && editing === stream && goal
-      ? <StreamEditor quarter={quarter} stream={goal} busy={busy} onCancel={() => setEditing(null)} onSave={(c, id) => save(id, c, false)} />
+    : edited
+      ? <StreamEditor key={edited.stream} quarter={quarter} stream={edited} busy={busy} onCancel={() => setEditing(null)} onSave={(c, id) => save(id, c, false)} />
       : null;
 
   return (
@@ -166,9 +188,9 @@ function PlanSheet() {
       <AdvisorPanel onApplied={reload} />
       <OneThingBanner quarter={quarter} pipelines={pipelines} streams={streams} busy={busy}
         onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))}
-        onPick={(s, line) => { setLens("Table"); setPickDomino({ stream: s, line, seq: (pickDomino?.seq ?? 0) + 1 }); }} />
-      <LensPicker choices={["Table","Orbit","Treemap"] as const} value={lens} onChange={setLens} label="Plan lens"/>
-      {lens !== "Table" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens("Table");}}/> : <>
+        onPick={(s, line) => { setLens(home); setPickDomino({ stream: s, line, seq: (pickDomino?.seq ?? 0) + 1 }); }} />
+      <LensPicker choices={LENSES} value={lens} onChange={chooseLens} label="Plan lens"/>
+      {lens === "Orbit" || lens === "Treemap" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens(home);}}/> : <>
       {streams.length > 0 && <WeekMatrixPanel quarter={quarter} objectives={objectives} schedule={schedule} today={today} version={pipelines} />}
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
@@ -195,10 +217,12 @@ function PlanSheet() {
       ) : (
         <>
           <section id="plan-work" aria-label="Plan" className="scroll-mt-14 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-            <Strip n="01" title="Streams" aside={`${quarterText(quarter.quarter)} goals per stream and product · Now, Next, Someday`} />
+            <Strip n="01" title={lens === "Matrix" ? "ONE Thing Matrix" : "Streams"} aside={lens === "Matrix"
+              ? "Someday quarter goals ▸ Next month milestones ▸ Now, per stream and product"
+              : `${quarterText(quarter.quarter)} goals per stream and product · Now, Next, Someday`} />
             <PlanBoard streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={calendarPrefs(schedule, user?.timezone).tz}
               block={stream} onBlock={pick} editor={editor} onEdit={setEditing} onAddBlock={() => setEditing("new")}
-              busy={busy} run={run} message={message} makeHabit={makeHabit} reveal={reveal} pick={pickDomino}
+              busy={busy} run={run} message={message} makeHabit={makeHabit} reveal={reveal} pick={pickDomino} mode={lens === "Cards" ? "cards" : "matrix"}
               onAdd={(column) => setIntent({ column, seq: (intent?.seq ?? 0) + 1 })} />
           </section>
           <section id="plan-weekly-log" aria-label="Weekly log" className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">

@@ -12,7 +12,7 @@ const OUT = "e2e/out";
 let tokens: { access_token: string; refresh_token: string } | null = null;
 test.beforeEach(async ({ context, request }) => {
   if (!tokens) { const r = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } }); expect(r.ok()).toBeTruthy(); tokens = await r.json(); }
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens!);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); }, tokens!);
 });
 
 const proposal = (id: number, over: Record<string, unknown> = {}) => ({

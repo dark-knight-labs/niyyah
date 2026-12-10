@@ -42,7 +42,7 @@ export interface LaneHandlers {
 }
 
 /** Link, deadline and tracked time (live while the Mac timer runs) of a captured task, in one quiet mono line. */
-function CaptureLine({ item, tz }: { item: PipelineItemData; tz?: string }) {
+export function CaptureLine({ item, tz }: { item: PipelineItemData; tz?: string }) {
   const { nowMs, liveTick } = useLiveTimer(!!item.timer_started_at, !!item.deadline_at);
   const href = safeHttpUrl(item.link);
   const due = formatDeadline(item.deadline_at, nowMs, tz);

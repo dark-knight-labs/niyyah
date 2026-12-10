@@ -30,7 +30,7 @@ test.beforeEach(async ({ context, request, page }) => {
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.route("**/api/v1/advisor/**", (route) => route.fulfill({ json: [] })); // no advisor plugin in the seeded API
   if (!tokens) { const r = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } }); expect(r.ok()).toBeTruthy(); tokens = await r.json(); }
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens!);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); }, tokens!);
 });
 test.afterEach(() => {
   // A refused write (409) is a console error by design in the products test; it is whitelisted there by name.

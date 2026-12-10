@@ -44,7 +44,7 @@ test("weekly log: a captured task appears under its stream, and finishing it cou
     const created = await request.post(`${API}/api/v1/vault/items`, { headers: asDevice, data: { text, stream: stream.slug, client_id: key } });
     expect(created.status()).toBe(201);
 
-    await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens);
+    await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens);
     await page.goto("/plan");
     const log = page.locator("#plan-weekly-log");
     await expect(log.getByRole("heading", { name: /Weekly log/ })).toBeVisible();
@@ -63,7 +63,7 @@ test("weekly log: a captured task appears under its stream, and finishing it cou
 
 test("weekly log: previous and next are disabled at the supported year boundaries", async ({ page, context, request }) => {
   const { tokens, as } = await login(request);
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); }, tokens);
   let edge = "2000-W01";
   await page.route(/\/api\/v1\/vault\/weekly-log(?:\?.*)?$/, async (route) => {
     if (new URL(route.request().url()).searchParams.has("week")) return route.continue();
@@ -95,7 +95,7 @@ test("weekly log: a long unbroken title scrolls inside its row on mobile", async
   const text = `overflow-check-${"x".repeat(250)}`;
   const created = await request.post(`${API}/api/v1/vault/items`, { headers: as, data: { text, day: today, stream: "studio" } });
   expect(created.status()).toBe(201);
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); }, tokens);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/plan");
   const log = page.locator("#plan-weekly-log");
@@ -155,7 +155,7 @@ const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay(); // 0 
 
 async function signIn(context: import("@playwright/test").BrowserContext, request: import("@playwright/test").APIRequestContext) {
   const { tokens, as } = await login(request);
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-plan-view", "cards"); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens);
   return as;
 }
 

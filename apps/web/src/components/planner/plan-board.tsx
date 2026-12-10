@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/routine/checkbox";
 import { LaneBoard, LaneHandlers, Sel, noteKey } from "@/components/planner/lane-board";
 import { StreamGoals, link, pill } from "@/components/planner/stream-goals";
 import { ItemCard, NoteCard } from "@/components/planner/work-card";
+import { OneThingMatrix } from "@/components/planner/onething-matrix";
 import {
   COLUMNS, Column, Layout, ProductFilter, boardColumns, dominoFirst, goalProgress, matchesProduct, ordered, productCounts, productOf,
   productSections, quickAdd, somedayNotes,
@@ -54,10 +55,13 @@ interface Props {
   onAdd: (column: Column) => void;
   /** Turn a task into a habit (the task is deleted). */
   makeHabit: (stream: string, item: PipelineItemData) => Promise<number | null>;
+  /** The ONE Thing Matrix (default) or the stream cards. */
+  mode?: "matrix" | "cards";
 }
 
-/** The ONE Thing Plan: a spacious section per stream (header, quarter goals by product, Now · Next · Someday), Done as its own view. */
-export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, block, onBlock, editor, onEdit, onAddBlock, busy, run, message, reveal = null, pick = null, onAdd, makeHabit }: Props) {
+/** The ONE Thing Plan: the Matrix (Stream | Someday | Next | Now) or a spacious card section per stream (header, quarter goals by product,
+ * Now · Next · Someday); Done as its own view. */
+export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, block, onBlock, editor, onEdit, onAddBlock, busy, run, message, reveal = null, pick = null, onAdd, makeHabit, mode = "matrix" }: Props) {
   const [view, setView] = useState<"plan" | "done">("plan");
   const [label, setLabel] = useState<LabelFilter>("all");
   const [sel, setSel] = useState<Sel>(null);
@@ -314,12 +318,12 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
           {streams.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
       </label>
-      {view === "plan" && visible.some((s) => productsOf(s.id).length) && (
+      {view === "plan" && mode === "cards" && visible.some((s) => productsOf(s.id).length) && (
         <button type="button" aria-pressed={allProductMode} title="Group every stream's board by product"
           onClick={() => saveLayout(Object.fromEntries(visible.map((s) => [s.id, allProductMode ? "flat" : "product"])))} className={`${pill} min-h-8 shrink-0`}>By product</button>
       )}
       <button type="button" onClick={onAddBlock} aria-label="Add a block" title="Add a stream" className={`${pill} min-h-8 shrink-0`}><Plus size={11} aria-hidden="true" /><span className="max-lg:sr-only">Stream</span></button>
-      {anyFocus && view === "plan" && <button type="button" aria-pressed="true" onClick={() => setFocus({})} className={`${pill} min-h-8 shrink-0`}>One goal ×</button>}
+      {anyFocus && view === "plan" && mode === "cards" && <button type="button" aria-pressed="true" onClick={() => setFocus({})} className={`${pill} min-h-8 shrink-0`}>One goal ×</button>}
       <button type="button" aria-pressed={view === "done"} onClick={() => { setView(view === "done" ? "plan" : "done"); setSel(null); requestAnimationFrame(() => document.getElementById("plan-work")?.scrollIntoView({ block: "start" })); }} className={`${pill} min-h-8 shrink-0`}>
         {view === "done" ? "Back to Plan" : `Done ${doneItems.length}`}
       </button>
@@ -333,7 +337,11 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
 
       <div className={`grid ${selected ? "lg:grid-cols-[minmax(0,1fr)_23rem]" : ""}`}>
         <div className="min-w-0" data-testid="plan-scroll">
-          {view === "plan" ? (
+          {view === "plan" && mode === "matrix" ? (
+            <OneThingMatrix streams={visible} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={tz} label={label} busy={busy} run={run}
+              sel={sel} onSelect={setSel} onDone={(stream, item) => void setDone(stream, item)}
+              onEdit={(id) => { onEdit(id); requestAnimationFrame(() => document.getElementById("plan-work")?.scrollIntoView({ block: "start" })); }} />
+          ) : view === "plan" ? (
             <div aria-label="Streams" data-testid="plan-streams">
               {visible.map(streamSection)}
             </div>
