@@ -34,7 +34,7 @@ describe("quick capture: the full example", () => {
   it("reads Ship DNS probe @burak #ops tmr !2 ~30m with a clean title", () => {
     const r = ready("Ship DNS probe @burak #ops tmr !2 ~30m");
     expect(r).toMatchObject({ title: "Ship DNS probe", day: "2026-12-11", stream: "burak", tags: ["ops"], weight: 2, estimate: 30, error: null });
-    expect(toItemCreate(r)).toEqual({ text: "Ship DNS probe", day: "2026-12-11", stream: "burak", products: ["ops"], weight: 2, description: "~30m estimate" });
+    expect(toItemCreate(r)).toEqual({ text: "Ship DNS probe", day: "2026-12-11", stream: "burak", products: ["ops"], weight: 2, est_minutes: 30 });
   });
 });
 
@@ -77,8 +77,17 @@ describe("quick capture: dates and horizons", () => {
     expect(p.warnings.length).toBe(2);
   });
 
-  it("a lane needs a stream; with one it posts lane + stream and no day", () => {
-    expect(ready("Draft memo this week").error).toMatch(/This week needs a stream/);
+  it("this week with no stream is a weekly item (target_week); next / someday still need a stream", () => {
+    const weekly = ready("Draft memo this week");
+    expect(weekly).toMatchObject({ error: null, week: true, lane: null, day: null, stream: null });
+    expect(toItemCreate(weekly, "2026-W50")).toEqual({ text: "Draft memo", target_week: "2026-W50" });
+    expect(toItemCreate(ready("Pay rent @week ~45m"), "2026-W50")).toEqual({ text: "Pay rent", target_week: "2026-W50", est_minutes: 45 });
+    expect(pills(weekly, { today, streams })[0]).toEqual({ kind: "when", label: "This week" });
+    expect(ready("Draft memo next").error).toMatch(/Next needs a stream/);
+    expect(resolveCapture(parse("Draft memo"), { when: { lane: "now" } }, today)).toMatchObject({ week: true, error: null });
+  });
+
+  it("a lane with a stream posts lane + stream and no day", () => {
     const r = ready("Draft memo @studio this week");
     expect(r.error).toBeNull();
     expect(toItemCreate(r)).toEqual({ text: "Draft memo", lane: "now", stream: "studio" });
@@ -160,16 +169,18 @@ describe("quick capture: time and duration", () => {
     expect(p.warnings[0]).toMatch(/not a time range/);
   });
 
-  it("reads ~15m ~45m ~1h ~1h30m and keeps them out of the title but in the notes", () => {
+  it("reads ~15m ~45m ~1h ~1h30m and keeps them out of the title, as est_minutes", () => {
     expect(parse("a ~15m").estimate).toBe(15);
     expect(parse("a ~1h").estimate).toBe(60);
     const p = parse("a ~1h30m");
     expect(p).toMatchObject({ estimate: 90, title: "a" });
-    expect(toItemCreate(resolveCapture(p, {}, today)).description).toBe("~1h30m estimate");
+    const body = toItemCreate(resolveCapture(p, {}, today));
+    expect(body.est_minutes).toBe(90);
+    expect(body).not.toHaveProperty("description");
     expect(parse("approx ~ 5").title).toBe("approx ~ 5");
   });
 
-  it("round-trips the estimate through the notes", () => {
+  it("still reads a legacy estimate note as a fallback", () => {
     expect(formatEstimate(45)).toBe("45m");
     expect(formatEstimate(60)).toBe("1h");
     expect(readEstimate(estimateNote(90))).toBe(90);

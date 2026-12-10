@@ -94,3 +94,19 @@ describe("damex dark fallback", () => {
     expect(ratio("#C43D2F", SPEC.light["--surface-2"])).toBeLessThan(4.6);
   });
 });
+
+describe.each([["light", light], ["dark", dark]] as const)("damex %s: B-165 iteration 2 visuals", (name, t) => {
+  // Text the vessel, matrix, sweep, archive and rhythm strip draw, on the fill under it.
+  it.each([
+    ["--error", "--paper"], ["--muted-foreground", "--paper"], ["--foreground", "--accent-soft"], ["--muted-foreground", "--accent-soft"],
+    ["--foreground", "--surface"], ["--muted-foreground", "--surface"], ["--background", "--foreground"],
+  ])("text %s on %s >= 4.6", (fg, bg) => {
+    expect(ratio(t[fg], t[bg]), `${name} ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.6);
+  });
+  // Marks that carry meaning (vessel fill, ceiling hairline, ■ done, □ open, rhythm line) against paper and the tinted today column.
+  // --line-strong on --accent-soft is 2.99:1, so today's hollow □ uses --muted-foreground instead (domino-matrix.tsx Glyphs).
+  it.each([["--accent", "--paper"], ["--accent", "--accent-soft"], ["--foreground", "--paper"], ["--line-strong", "--paper"], ["--muted-foreground", "--accent-soft"], ["--accent", "--surface"]])(
+    "mark %s on %s >= 3.0", (fg, bg) => {
+      expect(ratio(t[fg], t[bg]), `${name} ${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
+    });
+});

@@ -2,16 +2,27 @@
 
 import { useState } from "react";
 import { Column, DayMap, blockAvg, colTotals, columns, fmtDate, logged } from "@/lib/progress";
+import { BAND_HIGH, BAND_LOW, columnAlignment, columnRhythm, rhythmPath, rhythmY } from "@/lib/rhythm";
 import { resolveModeColor } from "@/lib/vault-constants";
+import type { AlignmentPoint, RhythmPoint } from "@/lib/vault-types";
 
 export interface ChartBlock { key: string; label: string; color: string }
 
 const MODE_ORDER = ["full", "yellow", "compressed", "minimal", "fasting", "ramadan", "off"];
 const COL = 10; // viewBox units per column
+const RH = 28; // rhythm row height (viewBox units)
 
 /** One shared time axis: capacity against actual stars on top, a row per block below, then the day's mode. Scrub, click or use the arrow keys to pick a day. */
-export function StripChart({ map, dates, blocks, selected, onSelect }: { map: DayMap; dates: string[]; blocks: ChartBlock[]; selected: string; onSelect: (d: string) => void }) {
+export function StripChart({ map, dates, blocks, selected, onSelect, rhythm, alignment }: {
+  map: DayMap; dates: string[]; blocks: ChartBlock[]; selected: string; onSelect: (d: string) => void;
+  /** The 14-day mode-normalized rhythm by date (GET /vault/progress-summary). */
+  rhythm?: ReadonlyMap<string, RhythmPoint>;
+  /** The share of finished items that served a stream, by date. */
+  alignment?: ReadonlyMap<string, AlignmentPoint>;
+}) {
   const cols = columns(dates);
+  const rhythmCols = rhythm ? columnRhythm(cols, rhythm) : null;
+  const alignCols = alignment ? columnAlignment(cols, alignment) : null;
   const n = cols.length;
   const W = n * COL;
   const [hover, setHover] = useState<number | null>(null);
@@ -64,6 +75,20 @@ export function StripChart({ map, dates, blocks, selected, onSelect }: { map: Da
           </svg>
         </div>
 
+        {rhythmCols && (
+          <div className="mb-1.5 flex h-7 items-center" data-testid="rhythm-row">
+            <span className={`${label} self-start pt-0.5`}>rhythm<br />14 days</span>
+            <svg viewBox={`0 0 ${W} ${RH}`} preserveAspectRatio="none" className="h-full min-w-0 flex-1" role="img"
+              aria-label={`14-day rhythm, mode-normalized: rest days keep it. Target band ${Math.round(BAND_LOW * 100)} to ${Math.round(BAND_HIGH * 100)} percent.`}>
+              <rect x={0} y={rhythmY(BAND_HIGH, RH)} width={W} height={rhythmY(BAND_LOW, RH) - rhythmY(BAND_HIGH, RH)} fill="var(--accent-soft)" data-testid="rhythm-band" />
+              <line x1={0} x2={W} y1={rhythmY(BAND_LOW, RH)} y2={rhythmY(BAND_LOW, RH)} stroke="var(--line-strong)" strokeDasharray="1 3" vectorEffect="non-scaling-stroke" />
+              {cols.map((c, i) => (rhythm && c.dates.some((d) => rhythm.get(d)?.rest)
+                ? <rect key={c.end} x={i * COL + 3.5} y={RH - 3} width={3} height={1.5} fill="var(--muted-foreground)" /> : null))}
+              <path d={rhythmPath(rhythmCols, COL, RH)} fill="none" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" data-testid="rhythm-line" />
+            </svg>
+          </div>
+        )}
+
         {blocks.map((b) => (
           <div key={b.key} className="flex h-5 items-center">
             <span className={label}><i className="h-[7px] w-[7px] rounded-none" style={{ background: b.color }} />{b.label}</span>
@@ -77,6 +102,17 @@ export function StripChart({ map, dates, blocks, selected, onSelect }: { map: Da
             </svg>
           </div>
         ))}
+
+        {alignCols && (
+          <div className="mt-1 flex h-3 items-center" data-testid="alignment-row">
+            <span className={label} title="Share of finished items linked to a stream">intentional</span>
+            <svg viewBox={`0 0 ${W} 12`} preserveAspectRatio="none" className="h-full min-w-0 flex-1" aria-hidden="true">
+              <line x1={0} x2={W} y1={11.5} y2={11.5} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
+              {alignCols.map((a, i) => (a === null ? null
+                : <rect key={cols[i].end} x={i * COL + 2} y={11 - a * 10} width={6} height={Math.max(0.8, a * 10)} fill="var(--accent)" fillOpacity={0.55} />))}
+            </svg>
+          </div>
+        )}
 
         <div className="mt-1 flex h-3.5 items-center">
           <span className={label}>mode</span>
@@ -108,8 +144,10 @@ export function StripChart({ map, dates, blocks, selected, onSelect }: { map: Da
         {pinned >= 0 && <div className="pointer-events-none absolute bottom-[18px] top-0 border-l border-[var(--accent)]" style={{ left: left(pinned) }} aria-hidden="true" />}
         {hover !== null && <div className="pointer-events-none absolute bottom-[18px] top-0 border-l border-[var(--foreground)] opacity-60" style={{ left: left(hover) }} aria-hidden="true" />}
         {tipCol && hover !== null && (
-          <div className="pointer-events-none absolute -top-1 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-mono text-micro font-medium shadow-[0_12px_30px_rgba(0,0,0,0.2)]" style={{ left: left(hover) }}>
+          <div className="pointer-events-none absolute -top-1 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-mono text-micro font-medium shadow-lg" style={{ left: left(hover) }}>
             {tipCol.label}{tipTotals ? ` · ${Math.round(tipTotals.pct)}%` : " · not logged"}
+            {rhythmCols && rhythmCols[hover] !== null ? ` · rhythm ${Math.round(rhythmCols[hover]! * 100)}%` : ""}
+            {alignCols && alignCols[hover] !== null ? ` · ${Math.round(alignCols[hover]! * 100)}% intentional` : ""}
           </div>
         )}
       </div>

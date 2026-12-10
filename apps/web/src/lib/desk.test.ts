@@ -65,6 +65,17 @@ describe("desk: triage moves and their undo", () => {
     expect(movePatch(task(), "today", today)).toBeNull();
   });
 
+  it("this week with a week label: a plain task goes to the weekly bucket, stream or not; a pipeline item to its Now", () => {
+    const week = "2026-W50";
+    expect(movePatch(task(), "week", today, week)).toEqual({ patch: { target_week: week }, undo: { day: today } });
+    expect(movePatch(task({ stream: "ops", start_min: 540, end_min: 600, all_day: false }), "week", today, week))
+      .toEqual({ patch: { target_week: week }, undo: { day: today, start_min: 540, end_min: 600 } });
+    const bucket = task({ day: null, scheduled_on: null, target_week: week });
+    expect(movePatch(bucket, "week", today, week)).toBeNull();
+    expect(movePatch(bucket, "today", today, week)).toEqual({ patch: { day: today }, undo: { target_week: week } });
+    expect(movePatch(task({ stream: "ops", lane: "next" }), "week", today, week)).toEqual({ patch: { lane: "now" }, undo: { lane: "next", day: today } });
+  });
+
   it("this week / someday move into a lane; undo takes a plain task back out onto its day", () => {
     expect(movePatch(task({ stream: "ops" }), "week", today)).toEqual({ patch: { lane: "now" }, undo: { lane: null, day: today } });
     expect(movePatch(task({ stream: "ops" }), "someday", today)).toEqual({ patch: { lane: "backlog" }, undo: { lane: null, day: today } });

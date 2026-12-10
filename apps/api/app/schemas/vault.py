@@ -685,6 +685,7 @@ class HabitCheckIn(BaseModel):
 # --- Items: own tasks and annotated calendar events ------------------------------------------------------------
 
 ItemStatus = Literal["open", "done", "skipped"]
+WEEK_PATTERN = r"^\d{4}-W\d{2}$"
 
 
 class ItemFieldsIn(BaseModel):
@@ -706,6 +707,9 @@ class ItemCreateIn(ItemFieldsIn, TaskExtrasIn):
     text: str = Field(min_length=1, max_length=300)
     start_min: int | None = Field(default=None, ge=0, le=1440)  # both omitted = all day
     end_min: int | None = Field(default=None, ge=0, le=1440)
+    target_week: str | None = Field(default=None, pattern=WEEK_PATTERN)  # a weekly item ("2026-W50"): no day, stream optional; instead of `day` / `lane`
+    est_minutes: int | None = Field(default=None, ge=1, le=1440)  # how long it should take
+    day_position: int | None = Field(default=None, ge=0)  # order in its day's list
 
 
 class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
@@ -717,6 +721,10 @@ class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
     lane: Literal["now", "next", "backlog"] | None = None  # moves an open item into this lane of its stream's pipeline, undated; null (with `day`) takes a pipeline item back out
     start_min: int | None = Field(default=None, ge=0, le=1440)  # send both null to make it all day
     end_min: int | None = Field(default=None, ge=0, le=1440)
+    archived: bool | None = None  # true archives (off every active view, still counted in reports); false restores
+    target_week: str | None = Field(default=None, pattern=WEEK_PATTERN)  # into that week's bucket (off its day, no time); null takes it out
+    est_minutes: int | None = Field(default=None, ge=1, le=1440)  # null clears the estimate
+    day_position: int | None = Field(default=None, ge=0)
 
 
 class OverlayIn(ItemFieldsIn):
@@ -758,6 +766,14 @@ class ItemResponse(BaseModel):
     focus_week: str | None = None
     checkpoint: str | None = None
     parent_id: int | None = None
+    # archive, weekly bucket and estimate of an own item
+    archived_at: datetime | None = None
+    target_week: str | None = None
+    est_minutes: int | None = None
+    completed_at: datetime | None = None
+    rollover_count: int = 0
+    day_position: int | None = None
+    done_on: date | None = None  # the day an own item was finished
     # calendar items
     annotated: bool | None = None
     event_id: str | None = None  # Google event id, for moving or deleting through /vault/events
@@ -797,3 +813,72 @@ class ItemsResponse(BaseModel):
     items: list[ItemResponse]  # by day, all day first, then by start
     orphans: list[OverlayResponse]  # annotations whose event no longer shows, only claimed when every feed was read
     errors: list[str]
+    week_items: list[ItemResponse] = []  # with `week`: that week's unarchived own items (its bucket plus its scheduled days)
+
+
+class ArchiveResponse(BaseModel):
+    items: list[ItemResponse]  # newest archive first
+    total: int
+    limit: int
+    offset: int
+
+
+BatchAction = Literal["archive", "restore", "move_today", "move_week", "done", "skip"]
+
+
+class ItemBatchIn(BaseModel):
+    action: BatchAction
+    ids: list[int] = Field(min_length=1, max_length=200)
+    day: date | None = None  # move_today / restore: the day (default today; restore keeps the item where it was)
+    target_week: str | None = Field(default=None, pattern=WEEK_PATTERN)  # move_week / restore: the week (default this week)
+
+
+class ItemBatchResponse(BaseModel):
+    action: BatchAction
+    items: list[ItemResponse]  # in the order sent
+
+
+class ItemReorderIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=200)  # the day's items in their new order
+
+
+class ItemReorderResponse(BaseModel):
+    items: list[ItemResponse]
+
+
+class RhythmPoint(BaseModel):
+    date: date
+    value: float | None  # 0-1: the 14-day mode-normalized consistency; null before the first logged day
+    rest: bool  # an off / minimal day: it never breaks the rhythm
+
+
+class AlignmentPoint(BaseModel):
+    date: date
+    completed: int  # own items finished that day (archived ones included)
+    aligned: int  # of those, the ones linked to a stream
+    share: float | None  # aligned / completed; null on a day with none
+
+
+class WinItem(BaseModel):
+    id: int
+    title: str
+    stream: str | None
+    archived: bool
+
+
+class DayWins(BaseModel):
+    date: date
+    count: int
+    items: list[WinItem]  # at most 12, archived ones included
+
+
+class ProgressSummaryResponse(BaseModel):
+    range: int
+    start: date
+    end: date
+    days: list[VaultDayResponse]  # logged days in the range, oldest first
+    averages: dict[str, float]  # stars per block over the range's logged votes
+    streaks: dict[str, VaultStreakEntry]
+    rhythm: list[RhythmPoint]  # one per day of the range
+    alignment: list[AlignmentPoint]  # days with a finished item only
+    wins: list[DayWins]  # days with a finished item only

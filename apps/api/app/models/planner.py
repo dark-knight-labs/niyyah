@@ -64,6 +64,14 @@ class Task(Base):
     deadline_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     tracked_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)  # time banked before the running timer started; None = 0
     timer_started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # set while a timer runs
+    # Archive, weekly bucket and estimate (B-165 iteration 2). Nullable or server-defaulted, so an older image can still insert a task.
+    # An archived task leaves every active view (today, rollover, pipelines, this week) but still counts in reports and progress.
+    archived_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    target_week: Mapped[str | None] = mapped_column(String(10), nullable=True, index=True)  # "2026-W50": a task for that week, no day needed
+    est_minutes: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)  # 1-1440: how long it should take
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the moment it was finished
+    rollover_count: Mapped[int] = mapped_column(SmallInteger, default=0, server_default=sql_text("0"), nullable=False)  # times carried forward overdue
+    day_position: Mapped[int | None] = mapped_column(Integer, nullable=True)  # order in its day's list, set by a reorder
 
 
 class EventOverlay(Base):

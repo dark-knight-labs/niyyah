@@ -6,7 +6,7 @@ Pipeline items and week objectives are planner_tasks rows (see planner_mapping):
 objective sits on the row that is that week's small domino (`focus_week`, `objective_*`), or alone on a row with no lane when
 no item carries it. Every function here keeps the outcome the two old tables gave.
 """
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select, update
 
@@ -150,6 +150,7 @@ async def set_row_done(db, user_id: int, row: Task, done: bool, today: date, *, 
         return
     streams = await planner_store.streams_for(db, user_id, today)
     await move_and_tick(db, user_id, row, "done" if done else "now", today, streams, week_start=week_start)
+    row.completed_at = datetime.now(timezone.utc) if done else None
 
 
 def _sync_label(row: Task, today: date | None) -> None:

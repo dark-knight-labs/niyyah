@@ -8,13 +8,14 @@ import { StripChart } from "@/components/progress/strip-chart";
 import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
 import { useBlocks } from "@/lib/blocks";
-import { DayMap, GOOD_DAY_PCT, RANGES, Range, dayStreak, lastDays, logged, monthsBack, stats } from "@/lib/progress";
+import { DayMap, GOOD_DAY_PCT, RANGES, Range, dayStreak, lastDays, logged, stats } from "@/lib/progress";
+import { latestRhythm } from "@/lib/rhythm";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
 import type { VaultScheduleData } from "@/lib/routine";
 import { vaultApi } from "@/lib/vault-api";
 import { resolveModeColor } from "@/lib/vault-constants";
-import type { VaultDayData } from "@/lib/vault-types";
+import type { ProgressSummaryData } from "@/lib/vault-types";
 
 const RANGE_KEY = "niyyah-progress-range";
 const YEAR = 365;
@@ -33,6 +34,7 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
   const blocks = useBlocks();
   const today = dateInTz(useNow(3_600_000), tz);
   const [map, setMap] = useState<DayMap>(new Map());
+  const [summary, setSummary] = useState<ProgressSummaryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<Range>(30);
@@ -46,19 +48,18 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
     } catch { /* default range */ }
   }, []);
 
+  // One read for the whole page (days, rhythm, alignment, wins) instead of a request per month.
   const load = useCallback(async () => {
     setError(null);
-    const results = await Promise.allSettled(monthsBack(today, 12).map((m) => vaultApi.month(m)));
-    const next: DayMap = new Map();
-    let failed = 0;
-    for (const r of results) {
-      if (r.status === "fulfilled") r.value.days.forEach((d: VaultDayData) => next.set(d.date, d));
-      else failed++;
+    try {
+      const data = await vaultApi.progressSummary(YEAR);
+      setMap(new Map(data.days.map((d) => [d.date, d])));
+      setSummary(data);
+    } catch (err) {
+      setError(err instanceof Error && err.message ? `Could not load progress: ${err.message}` : "Could not load progress. The API may be unreachable.");
     }
-    setMap(next);
-    if (failed) setError(`Could not load ${failed} of ${results.length} months. The API may be unreachable.`);
     setLoading(false);
-  }, [today]);
+  }, [today]); // eslint-disable-line react-hooks/exhaustive-deps -- reload when the day turns
   useEffect(() => { void load(); }, [load]);
 
   const year = useMemo(() => lastDays(today, YEAR), [today]);
@@ -75,6 +76,10 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
     .filter((b) => b.counts_for_stars && (!b.archived || dates.some((d) => map.get(d)?.blocks[b.key] !== undefined)))
     .map((b) => ({ key: b.key, label: b.label, color: blocks.color(b.key) }));
   const todayDay = map.get(today);
+  const rhythm = useMemo(() => new Map((summary?.rhythm ?? []).map((r) => [r.date, r])), [summary]);
+  const alignment = useMemo(() => new Map((summary?.alignment ?? []).map((a) => [a.date, a])), [summary]);
+  const wins = useMemo(() => new Map((summary?.wins ?? []).map((w) => [w.date, w])), [summary]);
+  const rhythmNow = summary ? latestRhythm(summary.rhythm, selected) : null;
   const idx = dates.indexOf(selected);
 
   function pickRange(r: Range) {
@@ -109,6 +114,7 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
       </header>
 
       <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1.5 border-y border-[var(--border)] py-2">
+        {rhythmNow !== null && stat("rhythm 14d", `${Math.round(rhythmNow * 100)}%`)}
         {stat("consistency", `${s.consistency}%`)}
         {stat("avg completion", `${s.pct}%`)}
         {stat("day streak", `${streak.cur}d`, ` (best ${streak.best}d)`)}
@@ -116,7 +122,7 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
         {stat("logged", `${s.n}/${dates.length}`)}
       </div>
 
-      <StripChart map={map} dates={dates} blocks={chartBlocks} selected={selected} onSelect={setPicked} />
+      <StripChart map={map} dates={dates} blocks={chartBlocks} selected={selected} onSelect={setPicked} rhythm={summary ? rhythm : undefined} alignment={summary ? alignment : undefined} />
 
       {modes.length > 0 && (
         <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-micro font-medium text-[var(--muted-foreground)]">
@@ -125,12 +131,12 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
         </p>
       )}
 
-      <DayDock date={selected} day={map.get(selected)} isToday={selected === today}
+      <DayDock date={selected} day={map.get(selected)} isToday={selected === today} wins={wins.get(selected)}
         canPrev={idx > 0} canNext={idx >= 0 && idx < dates.length - 1}
         onStep={(by) => setPicked(dates[Math.max(0, Math.min(dates.length - 1, idx + by))])} onToday={() => setPicked(null)} />
       <WeeklyReport today={today} weekStart={weekStart} />
       <HabitWeeks />
-      <p className="mt-3 text-xs text-[var(--muted-foreground)]">A good day is {GOOD_DAY_PCT}% or more of the possible stars. Consistency is the share of logged days that were good.</p>
+      <p className="mt-3 text-xs text-[var(--muted-foreground)]">A good day is {GOOD_DAY_PCT}% or more of the possible stars. Consistency is the share of logged days that were good. Rhythm is the 14-day average of each day&apos;s stars against its possible: off and minimal days are rest and never break it; the band marks 70 to 100%. Intentional is the share of finished items that served a stream.</p>
     </div>
   );
 }

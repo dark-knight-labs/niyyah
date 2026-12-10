@@ -3,7 +3,7 @@
 import { useBlocks } from "@/lib/blocks";
 import { fmtDate } from "@/lib/progress";
 import { resolveModeColor } from "@/lib/vault-constants";
-import type { VaultDayData } from "@/lib/vault-types";
+import type { DayWins, VaultDayData } from "@/lib/vault-types";
 
 const STARS = 3;
 
@@ -16,7 +16,28 @@ function Pips({ value, color }: { value: number; color: string }) {
 }
 
 /** The picked day: stars per block, mode, small domino and log, with previous / next / today. */
-export function DayDock({ date, day, isToday, onStep, onToday, canPrev, canNext }: { date: string; day: VaultDayData | undefined; isToday: boolean; onStep: (by: number) => void; onToday: () => void; canPrev: boolean; canNext: boolean }) {
+/** The items finished on the picked day, archived ones included (archiving never erases a win). */
+function Wins({ wins }: { wins: DayWins | undefined }) {
+  return (
+    <div className="border-t border-[var(--border)] py-2 text-sm" data-testid="day-wins">
+      <p className="mb-0.5 text-micro font-bold uppercase tracking-[0.09em] text-[var(--muted-foreground)]">Wins{wins ? ` · ${wins.count}` : ""}</p>
+      {!wins || !wins.items.length ? <p className="text-[var(--muted-foreground)]">Nothing finished this day.</p> : (
+        <ul className="grid gap-0.5">
+          {wins.items.map((w) => (
+            <li key={w.id} className="flex items-baseline gap-2" data-win={w.id}>
+              <i className="h-[7px] w-[7px] shrink-0 bg-[var(--accent)]" aria-hidden="true" />
+              <span className="min-w-0 flex-1 break-words">{w.title}</span>
+              {w.archived && <span className="font-mono text-micro text-[var(--muted-foreground)]">archived</span>}
+            </li>
+          ))}
+          {wins.count > wins.items.length && <li className="text-micro text-[var(--muted-foreground)]">+{wins.count - wins.items.length} more</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function DayDock({ date, day, isToday, onStep, onToday, canPrev, canNext, wins }: { date: string; day: VaultDayData | undefined; isToday: boolean; onStep: (by: number) => void; onToday: () => void; canPrev: boolean; canNext: boolean; wins?: DayWins }) {
   const blocks = useBlocks();
   const nav = (
     <div className="mt-2 flex gap-1.5">
@@ -29,7 +50,7 @@ export function DayDock({ date, day, isToday, onStep, onToday, canPrev, canNext 
   const title = <h3 className="mt-0.5 font-serif text-xl font-medium leading-tight">{fmtDate(date, true)}</h3>;
 
   if (!day) {
-    return <div className="mt-4 border-t border-[var(--border)] pt-3.5" aria-live="polite">{eyebrow}{title}<p className="mt-1 text-sm text-[var(--muted-foreground)]">Not logged. No votes for this day.</p>{nav}</div>;
+    return <div className="mt-4 border-t border-[var(--border)] pt-3.5" aria-live="polite">{eyebrow}{title}<p className="mt-1 text-sm text-[var(--muted-foreground)]">Not logged. No votes for this day.</p>{nav}<div className="mt-3 max-w-xl"><Wins wins={wins} /></div></div>;
   }
   const list = blocks.forDay(day.blocks);
   const half = Math.ceil(list.length / 2);
@@ -58,7 +79,7 @@ export function DayDock({ date, day, isToday, onStep, onToday, canPrev, canNext 
         {nav}
       </div>
       <div>{list.slice(0, half).map((b) => row(b.key, b.label, blocks.color(b.key)))}{kv("Small domino", day.focus, "None set.")}</div>
-      <div>{list.slice(half).map((b) => row(b.key, b.label, blocks.color(b.key)))}{kv("Log", day.log, "No entry.")}</div>
+      <div>{list.slice(half).map((b) => row(b.key, b.label, blocks.color(b.key)))}{kv("Log", day.log, "No entry.")}<Wins wins={wins} /></div>
     </div>
   );
 }

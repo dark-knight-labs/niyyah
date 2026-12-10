@@ -389,6 +389,16 @@ export interface ItemData {
   link?: string | null;
   deadline_at?: string | null;
   tracked_seconds?: number;
+  /** Archive, weekly bucket and estimate of an own item. */
+  archived_at?: string | null;
+  /** "2026-W50": in that week's bucket (no day needed, stream optional). */
+  target_week?: string | null;
+  /** 1-1440 minutes. */
+  est_minutes?: number | null;
+  completed_at?: string | null;
+  rollover_count?: number;
+  day_position?: number | null;
+  done_on?: string | null;
 }
 
 /** A calendar event's annotation, as PUT /vault/items/overlay returns it. */
@@ -413,6 +423,32 @@ export interface ItemsData {
   /** Annotations whose event no longer shows. */
   orphans: OverlayData[];
   errors: string[];
+  /** With `week`: that week's unarchived own items (its bucket plus its scheduled days). */
+  week_items?: ItemData[];
+}
+
+export interface ArchiveData { items: ItemData[]; total: number; limit: number; offset: number }
+
+export type BatchAction = "archive" | "restore" | "move_today" | "move_week" | "done" | "skip";
+
+export interface ItemBatchData { action: BatchAction; items: ItemData[] }
+
+export interface RhythmPoint { date: string; value: number | null; rest: boolean }
+export interface AlignmentPoint { date: string; completed: number; aligned: number; share: number | null }
+export interface WinItem { id: number; title: string; stream: string | null; archived: boolean }
+export interface DayWins { date: string; count: number; items: WinItem[] }
+
+/** GET /vault/progress-summary: the Progress page in one read. */
+export interface ProgressSummaryData {
+  range: number;
+  start: string;
+  end: string;
+  days: VaultDayData[];
+  averages: Record<string, number>;
+  streaks: Record<string, { current: number; longest: number }>;
+  rhythm: RhythmPoint[];
+  alignment: AlignmentPoint[];
+  wins: DayWins[];
 }
 
 /** What a user can change on any item, own or calendar. Only the fields sent change. */
@@ -442,6 +478,10 @@ export interface ItemCreate extends ItemFields, ItemExtras {
   /** Both left out = all day. */
   start_min?: number;
   end_min?: number;
+  /** A weekly item ("2026-W50") instead of `day` / `lane`: no stream needed. */
+  target_week?: string;
+  est_minutes?: number;
+  day_position?: number;
 }
 
 export interface ItemPatch extends ItemFields, ItemExtras {
@@ -457,6 +497,12 @@ export interface ItemPatch extends ItemFields, ItemExtras {
   /** Send both null to make it all day. */
   start_min?: number | null;
   end_min?: number | null;
+  /** true archives, false restores. */
+  archived?: boolean;
+  /** Into that week's bucket (off its day, no time); null takes it out. */
+  target_week?: string | null;
+  est_minutes?: number | null;
+  day_position?: number | null;
 }
 
 export interface OverlayIn extends ItemFields {

@@ -6,6 +6,8 @@ import {
   type CaptureStream, HORIZON_LABEL, type Horizon, type ManualOverrides, addDays, parseCapture, pills, resolveCapture, toItemCreate,
 } from "@/lib/quick-capture";
 import { vaultApi } from "@/lib/vault-api";
+import { DEFAULT_WEEK_START } from "@/lib/week";
+import { weekLabel } from "@/lib/weekly";
 import type { ItemData } from "@/lib/vault-types";
 
 export const CAPTURE_PLACEHOLDER = "Add task…  e.g. Ship DNS probe @burak #ops tmr !2 ~30m";
@@ -29,6 +31,8 @@ interface Props {
   /** Where a line with no day or horizon goes (the page's day); today by default. */
   defaultDay?: string;
   inputId: string;
+  /** The user's week start (Monday = 0 ... Sunday = 6), for a weekly item's week label; Sunday when unknown. */
+  weekStart?: number;
   autoFocus?: boolean;
   /** After a save, with the item the server made. */
   onSaved?: (item: ItemData) => void;
@@ -41,7 +45,7 @@ interface Props {
  * The one-line capture: type, read the pills, press Enter. Typed tokens are read live (lib/quick-capture); the When / Stream / Weight
  * pickers are manual overrides kept apart from the parse, so they never snap back to a typed token, and stay until the line is saved.
  */
-export function QuickCaptureBar({ streams, today, defaultDay, inputId, autoFocus, onSaved, onCancel, className = "" }: Props) {
+export function QuickCaptureBar({ streams, today, defaultDay, inputId, weekStart = DEFAULT_WEEK_START, autoFocus, onSaved, onCancel, className = "" }: Props) {
   const [text, setText] = useState("");
   const [manualOv, setManualOv] = useState<ManualOverrides>({});
   const [busy, setBusy] = useState(false);
@@ -69,11 +73,11 @@ export function QuickCaptureBar({ streams, today, defaultDay, inputId, autoFocus
     setBusy(true);
     setError(null);
     try {
-      const item = await vaultApi.addItem(toItemCreate(resolved));
+      const item = await vaultApi.addItem(toItemCreate(resolved, weekLabel(today, weekStart)));
       if (resolved.focus && item.id !== null && item.day) writeFocus(item.day, item.id);
       setText("");
       setManualOv({});
-      setSaved(`Added “${item.title}” to ${resolved.lane ? HORIZON_LABEL[resolved.lane] : item.day === today ? "Today" : item.day}`);
+      setSaved(`Added “${item.title}” to ${resolved.week ? HORIZON_LABEL.now : resolved.lane ? HORIZON_LABEL[resolved.lane] : item.day === today ? "Today" : item.day}`);
       window.dispatchEvent(new CustomEvent(CAPTURED_EVENT, { detail: item }));
       onSaved?.(item);
     } catch (err) {

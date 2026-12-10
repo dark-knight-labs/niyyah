@@ -21,12 +21,14 @@ function dedupe(list: ItemData[]): ItemData[] {
   return list.filter((i) => (seen.has(i.id!) ? false : (seen.add(i.id!), true)));
 }
 
-/** Open before finished; then timed by start, then heavier first, then as the server listed them. The focus item is left out (it sits above). */
+/** Open before finished; then a saved order, then timed by start, then heavier first, then as the server listed them. The focus item is left out (it sits above). */
 export function sortToday(list: readonly ItemData[], focusId: number | null): ItemData[] {
   return list
     .map((item, n) => ({ item, n }))
     .filter(({ item }) => item.id !== focusId)
     .sort((a, b) => Number(a.item.status !== "open") - Number(b.item.status !== "open")
+      // A saved order (Alt+↑/↓) wins among open rows that both carry one.
+      || (a.item.day_position != null && b.item.day_position != null ? a.item.day_position - b.item.day_position : 0)
       || Number(a.item.start_min === null) - Number(b.item.start_min === null)
       || (a.item.start_min ?? 0) - (b.item.start_min ?? 0)
       || b.item.weight - a.item.weight
@@ -78,23 +80,31 @@ export const MOVE_LABEL: Record<Move, string> = { today: "Today", tomorrow: "Tom
 
 /**
  * The PATCH a triage move sends, and the PATCH that undoes it (from the item as it was). Null when the move does not apply (an item
- * that is not open, or a move to where it already is). The undo puts back the day, the time and the lane in one write.
+ * that is not open, or a move to where it already is). The undo puts back the day, the time, the lane and the week in one write.
+ * With `week` (this week's label), This week puts a plain item in the weekly bucket (`target_week`, no stream needed); a pipeline item
+ * still goes to its stream's Now. Without it, This week is the stream's Now lane (the older rule).
  */
-export function movePatch(item: ItemData, move: Move, today: string): { patch: ItemPatch; undo: ItemPatch } | null {
+export function movePatch(item: ItemData, move: Move, today: string, week = ""): { patch: ItemPatch; undo: ItemPatch } | null {
   if (item.status !== "open") return null;
   const from = item.scheduled_on ?? item.day;
   const lane = openLane(item.lane);
   const time = timeOf(item) ?? {};
-  // Out of a lane (week / someday / a pipeline item's skip): back to the lane it had, its day and its time.
-  const back: ItemPatch = lane && !from ? { lane } : lane ? { lane, day: from!, ...time } : { lane: null, day: from!, ...time };
+  // Back where it was: a lane (with its day and time), a day (with its time), or the weekly bucket it sat in.
+  const bucket: ItemPatch = { target_week: item.target_week ?? null };
+  const back: ItemPatch = lane && !from ? { lane } : lane ? { lane, day: from!, ...time } : from ? { lane: null, day: from, ...time } : bucket;
   switch (move) {
     case "today":
     case "tomorrow": {
       const day = move === "today" ? today : addDays(today, 1);
       if (from === day) return null;
-      return { patch: { day }, undo: lane && !from ? back : { day: from!, ...time } };
+      return { patch: { day }, undo: lane && !from ? back : from ? { day: from, ...time } : bucket };
     }
     case "week":
+      if (week && !lane) {
+        if (item.target_week === week && !from) return null;
+        return { patch: { target_week: week }, undo: from ? { day: from, ...time } : bucket };
+      }
+    // falls through: a pipeline item (or no week label) goes to its stream's Now lane
     case "someday": {
       const to = move === "week" ? "now" : "backlog";
       if (lane === to && !from) return null;

@@ -5,7 +5,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 /**
  * B-165 iteration 1 in a browser against the seeded API (run.sh): Damex as the default skin (light and the night pair) with a rendered
  * contrast audit, the Quiet Focus Desk as the default Overview (drawers, the Calendar switch), the global quick capture with live pills,
- * the overdue rollover, j/k/x/e/1/w/Backspace triage with Undo, restoring an archived stream on Plan, and no overflow at 1440 and 390.
+ * the overdue rollover, j/k/x/e/1/w/Shift+Backspace triage with Undo, restoring an archived stream on Plan, and no overflow at 1440 and 390.
  * Any browser console error fails the spec. Cleans up what it makes.
  */
 const API = process.env.E2E_API_URL ?? "http://localhost:8017";
@@ -53,7 +53,16 @@ async function getItem(request: APIRequestContext, title: string, from = isoIn(-
     .find((i) => i.kind === "task" && i.title === title);
   if (dated) return dated;
   const u = await request.get(`${V}/items/undated`, { headers: headers() });
-  return ((await u.json()).items as { id: number; title: string; scheduled_on: string | null; lane: string | null; status: string; stream: string | null }[]).find((i) => i.title === title);
+  const undated = ((await u.json()).items as { id: number; title: string; scheduled_on: string | null; lane: string | null; status: string; stream: string | null }[]).find((i) => i.title === title);
+  if (undated) return undated;
+  // A weekly item (no day, no lane) or an archived one: this week's bucket, then the Archive.
+  const week = (await (await request.get(`${V}/weekly-log`, { headers: headers() })).json()).week as string;
+  const w = await request.get(`${V}/items?from=${isoIn(0)}&to=${isoIn(0)}&week=${week}`, { headers: headers() });
+  type Weekly = { id: number; title: string; scheduled_on: string | null; lane: string | null; status: string; stream: string | null; target_week: string | null; start_min: number | null; end_min: number | null };
+  const weekly = ((await w.json()).week_items as Weekly[]).find((i) => i.title === title);
+  if (weekly) return weekly;
+  const a = await request.get(`${V}/archive?q=${encodeURIComponent(title)}`, { headers: headers() });
+  return ((await a.json()).items as Weekly[]).find((i) => i.title === title);
 }
 async function removeByTitle(request: APIRequestContext, titles: string[]) {
   for (const t of titles) {
@@ -220,7 +229,7 @@ test("global quick capture: c on any page, live pills, manual When never snaps b
     await expect(dialog.getByRole("status")).toContainText(`Added “${title}”`);
     await expect(input).toHaveValue("");
     const saved = await getItem(request, title);
-    expect(saved).toMatchObject({ title, scheduled_on: isoIn(0), stream: "studio", products: ["ops"], weight: 2, description: "~30m estimate" });
+    expect(saved).toMatchObject({ title, scheduled_on: isoIn(0), stream: "studio", products: ["ops"], weight: 2, est_minutes: 30, description: "" });   // B-165 i2: ~30m is a real estimate, not a note
     await input.press("Escape");
     await expect(dialog).toHaveCount(0);
 
@@ -259,19 +268,19 @@ test("overdue rollover: unfinished earlier items show once, Today pulls one in, 
     await line.getByRole("button", { name: `Today: ${title}` }).click();
     await expect(row(page, title)).toBeVisible();
     await expect(roll.locator("[data-rollover-row]", { hasText: title })).toHaveCount(0);
-    expect((await getItem(request, title))?.scheduled_on).toBe(isoIn(0));
+    await expect.poll(async () => (await getItem(request, title))?.scheduled_on).toBe(isoIn(0));
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
     await expect(page.getByTestId("rollover").locator("[data-rollover-row]", { hasText: title })).toBeVisible();
-    expect((await getItem(request, title))?.scheduled_on).toBe(isoIn(-3));
+    await expect.poll(async () => (await getItem(request, title))?.scheduled_on).toBe(isoIn(-3));
     await page.getByTestId("rollover").getByRole("button", { name: `Skip: ${title}` }).click();
     await expect(page.locator("[data-rollover-row]", { hasText: title })).toHaveCount(0);
-    expect((await getItem(request, title))?.status).toBe("skipped");
+    await expect.poll(async () => (await getItem(request, title))?.status).toBe("skipped");
   } finally {
     await removeByTitle(request, [title]);
   }
 });
 
-test("triage keys: j/k pick, x ticks, Ctrl+Z undoes, e edits, 1 defers, w sends to This week, Backspace deletes with Undo, f focuses", async ({ page, request }) => {
+test("triage keys: j/k pick, x ticks, Ctrl+Z undoes, e edits, 1 defers, w sends to This week, Shift+Backspace deletes with Undo, f focuses", async ({ page, request }) => {
   const a = uniq("Triage A"), b = uniq("Triage B"), c = uniq("Triage C");
   const renamed = `${a} renamed`;
   for (const t of [a, b, c]) await addItem(request, { day: isoIn(0), text: t, stream: "studio" });
@@ -285,7 +294,7 @@ test("triage keys: j/k pick, x ticks, Ctrl+Z undoes, e edits, 1 defers, w sends 
     await expect(page.getByTestId("undo-toast")).toContainText(`Done: ${a}`);   // Undo is offered once the write is saved
     await page.keyboard.press("Control+z");
     await expect(row(page, a)).toHaveAttribute("data-status", "open");
-    expect((await getItem(request, a))?.status).toBe("open");
+    await expect.poll(async () => (await getItem(request, a))?.status).toBe("open");
 
     await page.keyboard.press("j");
     await expect(row(page, a)).toHaveAttribute("aria-selected", "false");
@@ -305,7 +314,7 @@ test("triage keys: j/k pick, x ticks, Ctrl+Z undoes, e edits, 1 defers, w sends 
     await page.keyboard.press("1");
     await expect(row(page, renamed)).toHaveCount(0);
     await expect(page.getByTestId("undo-toast")).toContainText(`Tomorrow: ${renamed}`);
-    expect((await getItem(request, renamed))?.scheduled_on).toBe(isoIn(1));
+    await expect.poll(async () => (await getItem(request, renamed))?.scheduled_on).toBe(isoIn(1));
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
     await expect(row(page, renamed)).toBeVisible();
 
@@ -313,16 +322,18 @@ test("triage keys: j/k pick, x ticks, Ctrl+Z undoes, e edits, 1 defers, w sends 
     await blur(page);
     await page.keyboard.press("w");
     await expect(row(page, b)).toHaveCount(0);
-    await expect.poll(async () => (await getItem(request, b))?.lane).toBe("now");
-    expect((await getItem(request, b))?.scheduled_on).toBeNull();
+    // Iteration 2: This week is the first-class weekly bucket (target_week), not the stream's Now lane.
+    await expect.poll(async () => ((await getItem(request, b)) as { target_week?: string | null } | undefined)?.target_week ?? null).toMatch(/^\d{4}-W\d{2}$/);
+    expect(await getItem(request, b)).toMatchObject({ scheduled_on: null, lane: null });
     await expect(page.getByTestId("undo-toast")).toContainText(`This week: ${b}`);
     await page.keyboard.press("Control+z");
     await expect(row(page, b)).toBeVisible();
-    await expect.poll(async () => (await getItem(request, b))?.lane ?? null).toBeNull();
+    await expect.poll(async () => (await getItem(request, b))?.scheduled_on ?? null).toBe(isoIn(0));
+    expect(((await getItem(request, b)) as { target_week?: string | null } | undefined)?.target_week ?? null).toBeNull();
 
     await row(page, c).locator("p").first().click();
     await blur(page);
-    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Shift+Backspace");
     await expect(row(page, c)).toHaveCount(0);
     await expect(page.getByTestId("undo-toast")).toContainText(`Deleted: ${c}`);
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
@@ -383,7 +394,7 @@ test("undo puts back the time, the lane and an old day: timed task to This week,
     // The same item deleted, then Undo: back in Now, on today, at 10:00.
     await row(page, piped).locator("p").first().click();
     await blur(page);
-    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Shift+Backspace");
     await expect(row(page, piped)).toHaveCount(0);
     await expect(toast).toContainText(`Deleted: ${piped}`);
     await toast.getByRole("button", { name: /Undo/ }).click();

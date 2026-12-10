@@ -1,6 +1,7 @@
 import { api } from "@/lib/api-client";
 import { VaultScheduleData } from "@/lib/routine";
 import {
+  type ArchiveData, type BatchAction, type ItemBatchData, type ProgressSummaryData,
   BlockConfig,
   BlocksConfigData,
   FeedData,
@@ -148,8 +149,18 @@ export const vaultApi = {
   checkHabit: (id: number, day: string, level: HabitLevel | null) => api.put<HabitsData>(`/vault/habits/${id}/check`, { day, level }),
   status: () => api.get<DaysStatusData>("/vault/status"),
   /** Own items and calendar events from `from` to `to` (YYYY-MM-DD, at most 14 days). */
-  items: (from: string, to: string, overdueBefore?: string) =>
-    api.get<ItemsData>(`/vault/items?from=${from}&to=${to}${overdueBefore ? `&overdue_before=${overdueBefore}` : ""}`),
+  items: (from: string, to: string, overdueBefore?: string, week?: string) =>
+    api.get<ItemsData>(`/vault/items?from=${from}&to=${to}${overdueBefore ? `&overdue_before=${overdueBefore}` : ""}${week ? `&week=${week}` : ""}`),
+  /** Archived items, newest first; `q` searches titles. */
+  archive: (q = "", stream?: string, limit = 50, offset = 0) =>
+    api.get<ArchiveData>(`/vault/archive?${new URLSearchParams({ q, ...(stream ? { stream } : {}), limit: String(limit), offset: String(offset) })}`),
+  /** One action on many own items, all or none. */
+  batchItems: (action: BatchAction, ids: number[], extra: { day?: string; target_week?: string } = {}) =>
+    api.post<ItemBatchData>("/vault/items/batch", { action, ids, ...extra }),
+  /** Persist the order of a day's items. */
+  reorderItems: (ids: number[]) => api.put<{ items: ItemData[] }>("/vault/items/reorder", { ids }),
+  /** The Progress page in one read. */
+  progressSummary: (days = 365) => api.get<ProgressSummaryData>(`/vault/progress-summary?days=${days}`),
   addItem: (item: ItemCreate) => api.post<ItemData>("/vault/items", item),
   patchItem: (id: number, change: ItemPatch) => api.patch<ItemData>(`/vault/items/${id}`, change),
   /** Move an own item off `fromDay` the way a task drag always has: its due, scheduled and start dates on that day follow it. */
