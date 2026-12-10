@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveTheme, THEME_BOOT, THEME_KEY } from "@/lib/theme";
+import { SKIN_BOOT, SKIN_KEY } from "@/lib/skins";
 
 /** Run THEME_BOOT against a fake page: the attributes it sets on <html> before first paint. */
 function boot(stored: Record<string, string>, prefersDark: boolean): Record<string, string> {
@@ -30,5 +31,15 @@ describe("theme", () => {
     expect(boot(signedIn("sepia"), true)).toEqual({});
     expect(boot({ [THEME_KEY]: "dark" }, false)).toEqual({ "data-theme": "light", preference: "system" });
     expect(boot({}, true)).toEqual({ "data-theme": "dark", preference: "system" });
+  });
+  it("runs together with the skin boot (as the root layout does): a first visit is Damex, its night pair in dark, with no flash", () => {
+    const attrs: Record<string, string> = { "data-skin": "damex" };
+    const html = { dataset: {} as Record<string, string>, setAttribute: (k: string, v: string) => { attrs[k] = v; }, removeAttribute: (k: string) => { delete attrs[k]; } };
+    const run = (stored: Record<string, string>, dark: boolean) => new Function("localStorage", "document", "matchMedia", "location", "URLSearchParams", THEME_BOOT + SKIN_BOOT)(
+      { getItem: (k: string) => stored[k] ?? null, setItem: () => undefined }, { documentElement: html }, () => ({ matches: dark }), { search: "" }, URLSearchParams);
+    run({}, true);
+    expect(attrs).toEqual({ "data-skin": "damex", "data-theme": "dark" });
+    run({ access_token: "t", [THEME_KEY]: "light", [SKIN_KEY]: "paper" }, true);
+    expect(attrs).toEqual({ "data-theme": "light" });
   });
 });

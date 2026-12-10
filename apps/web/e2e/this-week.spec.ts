@@ -12,7 +12,7 @@ test.beforeEach(async ({ context, request, page }) => {
   page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("404")) errors.push(m.text()); });  // the stubbed /schedule 404 is logged by the browser
   page.on("pageerror", (e) => errors.push(String(e)));
   if (!tokens) { const r = await request.post(`${API}/api/v1/auth/login`, { data: { email: EMAIL, password: PASSWORD } }); expect(r.ok()).toBeTruthy(); tokens = await r.json(); }
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens!);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens!);
 });
 test.afterEach(() => { expect(errors, "browser console errors").toEqual([]); });
 

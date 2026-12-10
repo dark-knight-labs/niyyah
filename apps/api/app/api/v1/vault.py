@@ -679,11 +679,13 @@ def _google_holds(cred: GoogleCredential, uids: list[str]) -> set[str]:
 
 
 @router.get("/items", response_model=ItemsResponse)
-async def get_items(from_: date = Query(alias="from"), to: date = Query(), user: User = Depends(get_current_user),
-                    db: AsyncSession = Depends(get_db)):
+async def get_items(from_: date = Query(alias="from"), to: date = Query(), overdue_before: date | None = Query(default=None),
+                    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Own items and calendar events (with the user's annotations) from `from` to `to`, at most 14 days.
 
-    Each calendar is read once for the whole range; one that fails is named in `errors` and the rest still show."""
+    Each calendar is read once for the whole range; one that fails is named in `errors` and the rest still show.
+    `overdue_before` (usually today) also returns the unfinished own items scheduled before that day and before `from`, each once on
+    its scheduled date (the Overview's rollover list), in the same read."""
     cal = await _calendar(db, user)
     try:
         planner_items.check_range(from_, to)
@@ -694,6 +696,8 @@ async def get_items(from_: date = Query(alias="from"), to: date = Query(), user:
     overlays = await planner_items.overlays_for(db, user.id)
     by_key = {o.event_key: o for o in overlays}
     items = await planner_items.tasks_in_range(db, user.id, from_, to)
+    if overdue_before is not None:
+        items += await planner_items.overdue_tasks(db, user.id, min(overdue_before, from_))
     items += [planner_items.event_item(e, by_key.get(e["key"])) for e in read.events]
     items.sort(key=lambda i: (i["day"], not i["all_day"], i["start_min"] or 0))
     orphans, to_check = planner_items.orphan_candidates(overlays, {e["key"] for e in read.events}, read.errors, read.uids, from_, to, len(feeds))
@@ -780,10 +784,13 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
 @router.patch("/items/{item_id}", response_model=ItemResponse)
 async def patch_item(item_id: int, data: ItemPatchIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Change an own item: only the fields sent. A time needs a scheduled day (send `day` with it for a task that has none).
-    `done_on` moves a finished item to another day of the weekly log (`day` moves an open one)."""
+    `done_on` moves a finished item to another day of the weekly log (`day` moves an open one).
+
+    `day` may be any past day back to 2000 (an Undo puts an overdue item back on the day it came from, however old) and up to a
+    year ahead; a new task still has to start inside the edit window (POST checks that)."""
     cal = await _calendar(db, user)
-    if data.day is not None:
-        _check_task_day(data.day, cal.today)
+    if data.day is not None and not date(2000, 1, 1) <= data.day <= cal.today + timedelta(days=366):
+        raise HTTPException(status_code=422, detail="That day is out of range for a task")
     if data.done_on is not None and not date(2000, 1, 1) <= data.done_on <= cal.today + timedelta(days=366):
         raise HTTPException(status_code=422, detail="That day is out of range for the weekly log")  # the log's own years, not the 7-day task window
     task = await _item_run(db, lambda: planner_items.update_item(db, user.id, item_id, _item_fields(data), cal.today, week_start=cal.week_start))

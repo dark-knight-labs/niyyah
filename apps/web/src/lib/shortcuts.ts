@@ -5,7 +5,7 @@
  * `via` is how the page binds the key: "hotkeys" = the capture-phase `useHotkeys` hook (chords, Overview, Progress),
  * "bubble" = a bubble-phase document listener (Plan), which runs after the layout's chords have claimed their second key.
  */
-export type ShortcutScope = "Everywhere" | "Overview" | "Plan" | "Progress";
+export type ShortcutScope = "Everywhere" | "Focus desk" | "Overview" | "Plan" | "Progress";
 
 export interface Shortcut {
   scope: ShortcutScope;
@@ -25,6 +25,26 @@ export const SHORTCUTS: Shortcut[] = [
   { scope: "Everywhere", combo: "g r", show: "G then R", label: "Go to Progress", via: "hotkeys" },
   { scope: "Everywhere", combo: "g s", show: "G then S", label: "Go to Settings", via: "hotkeys" },
   { scope: "Everywhere", combo: "?", show: "?", label: "Show this list", via: "hotkeys" },
+  { scope: "Everywhere", combo: "c", show: "C", label: "Quick capture (also N where the page has no N of its own)", via: "hotkeys" },
+  { scope: "Everywhere", combo: "mod+k", show: "Ctrl/Cmd+K", label: "Quick capture", via: "hotkeys" },
+
+  // The Overview's Focus desk (the default): a bubble listener, so the layout's chords (g s, g h ...) keep their second key.
+  { scope: "Focus desk", combo: "j", show: "J / ↓", label: "Pick the next row", via: "bubble" },
+  { scope: "Focus desk", combo: "k", show: "K / ↑", label: "Pick the previous row", via: "bubble" },
+  { scope: "Focus desk", combo: "x", show: "X / Space", label: "Tick the picked row done (again to reopen)", via: "bubble" },
+  { scope: "Focus desk", combo: "e", show: "E / Enter", label: "Edit the picked title (Enter saves, Esc cancels)", via: "bubble" },
+  { scope: "Focus desk", combo: "f", show: "F", label: "Make the picked row the focus item, or clear it", via: "bubble" },
+  { scope: "Focus desk", combo: "t", show: "T", label: "Move the picked row to today", via: "bubble" },
+  { scope: "Focus desk", combo: "1", show: "1", label: "Defer the picked row to tomorrow", via: "bubble" },
+  { scope: "Focus desk", combo: "w", show: "W", label: "Picked row to This week; nothing picked: the This week drawer", via: "bubble" },
+  { scope: "Focus desk", combo: "s", show: "S", label: "Move the picked row to Someday", via: "bubble" },
+  { scope: "Focus desk", combo: "Backspace", show: "Backspace", label: "Delete the picked row (Undo for 5 s)", via: "bubble" },
+  { scope: "Focus desk", combo: "mod+z", show: "Ctrl/Cmd+Z", label: "Undo the last change", via: "bubble" },
+  { scope: "Focus desk", combo: "l", show: "L", label: "Log & habits drawer", via: "bubble" },
+  { scope: "Focus desk", combo: "v", show: "V", label: "Evening votes drawer", via: "bubble" },
+  { scope: "Focus desk", combo: "n", show: "N", label: "Go to the capture line", via: "bubble" },
+  { scope: "Focus desk", combo: "d", show: "D", label: "Open the full calendar", via: "bubble" },
+  { scope: "Focus desk", combo: "Escape", show: "Esc", label: "Leave Zen, then drop the pick, then close the drawer", via: "bubble" },
 
   { scope: "Overview", combo: "d", show: "D", label: "Day view", via: "hotkeys" },
   { scope: "Overview", combo: "w", show: "W", label: "Week view", via: "hotkeys" },
@@ -38,6 +58,7 @@ export const SHORTCUTS: Shortcut[] = [
   { scope: "Overview", combo: "/", show: "/", label: "New item", via: "hotkeys" },
   { scope: "Overview", combo: "mod+b", show: "Ctrl+B", label: "Show or hide the sidebar", via: "hotkeys" },
   { scope: "Overview", combo: "Escape", show: "Esc", label: "Close the picked item", via: "hotkeys" },
+  { scope: "Overview", combo: "f", show: "F", label: "Back to the Focus desk", via: "hotkeys" },
 
   { scope: "Plan", combo: "1", show: "1", label: "Pick the first task in Now", via: "bubble" },
   { scope: "Plan", combo: "2", show: "2", label: "Pick the first task in Next", via: "bubble" },
@@ -54,7 +75,7 @@ export const SHORTCUTS: Shortcut[] = [
   { scope: "Progress", combo: "t", show: "T", label: "This week", via: "hotkeys" },
 ];
 
-/** The scope a page contributes to the sheet (next to Everywhere), from its path. */
+/** The scope a page contributes to the sheet (next to Everywhere), from its path. The Overview's calendar keys are "Overview". */
 export function scopeOfPath(pathname: string): ShortcutScope | null {
   if (pathname === "/") return "Overview";
   if (pathname === "/plan") return "Plan";
@@ -62,8 +83,15 @@ export function scopeOfPath(pathname: string): ShortcutScope | null {
   return null;
 }
 
+/** Every scope a page shows after Everywhere: the Overview has its Focus desk and its calendar. */
+export function scopesOfPath(pathname: string): ShortcutScope[] {
+  if (pathname === "/") return ["Focus desk", "Overview"];
+  const one = scopeOfPath(pathname);
+  return one ? [one] : [];
+}
+
 /** The rows the sheet shows on a page: Everywhere first, then the page's own. */
 export function shortcutsFor(pathname: string): Shortcut[] {
-  const scope = scopeOfPath(pathname);
-  return SHORTCUTS.filter((s) => s.scope === "Everywhere" || s.scope === scope);
+  const scopes = scopesOfPath(pathname);
+  return SHORTCUTS.filter((s) => s.scope === "Everywhere" || scopes.includes(s.scope));
 }

@@ -19,6 +19,10 @@ import {
 } from "lucide-react";
 import { SkinSelect } from "@/components/skin-switch";
 import { ShortcutHelp } from "@/components/shortcut-help";
+import { GlobalCapture } from "@/components/desk/global-capture";
+
+/** Pages that own plain `n` (and the Map, which owns every plain key): the layout's capture keys stand back there. */
+const OWN_N = ["/", "/plan"];
 
 // Readable without signing in; every other page in this group requires a session.
 const PUBLIC_PATHS = ["/"];
@@ -96,10 +100,15 @@ function AppShell({ children }: { children: React.ReactNode }) {
   useTheme();
   // "g" then a letter goes to a page, like the hint on each tab says.
   const [help, setHelp] = useState(false);
+  const [capture, setCapture] = useState(false);
+  /** Quick capture opens from anywhere except over another dialog (the "?" sheet, an item panel, a menu). */
+  const openCapture = () => { if (!document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) setCapture(true); };
+  const onMap = pathname === "/map";
   // "?" lists the keys, except on the Map, which has its own sheet on the same key.
   useHotkeys(user ? {
     ...Object.fromEntries(HOTKEYS.map((item) => [`g ${item.key}`, () => router.push(item.href)])),
-    ...(pathname === "/map" ? {} : { "?": () => setHelp(true) }),
+    ...(onMap ? {} : { "?": () => setHelp(true), c: openCapture, "mod+k": openCapture }),
+    ...(onMap || OWN_N.includes(pathname) ? {} : { n: openCapture }),
   } : {});
 
   const title = [...nav, { href: "/settings", label: "Settings" }].find((item) => item.href === pathname)?.label ?? "Niyyah";
@@ -167,6 +176,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
       {pathname !== "/map" && <ShortcutHelp open={help} onOpenChange={setHelp} pathname={pathname} />}
+      {!onMap && <GlobalCapture open={capture} onOpenChange={setCapture} />}
     </div>
   );
 }
