@@ -13,6 +13,7 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > MAX_LINK_LEN) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
   for (let i = 0; i < trimmed.length; i++) {
     const code = trimmed.charCodeAt(i);
     if (code < 33 || code === 127) return null;
@@ -21,7 +22,7 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     if (!parsed.hostname) return null;
-    return trimmed;
+    return parsed.href;
   } catch {
     return null;
   }

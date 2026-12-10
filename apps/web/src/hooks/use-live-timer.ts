@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 
 /**
  * Returns the current epoch ms and a `liveTick` flag.
- * When `active` is true (at least one rendered task has a running `timer_started_at`),
- * ticks once per second while the tab is visible and `prefers-reduced-motion` is NOT enabled.
+ * - When `active` is true (at least one rendered task has a running `timer_started_at`):
+ *   ticks once per second while visible and `prefers-reduced-motion` is NOT enabled.
+ * - When `!active && watchDeadlines` is true (tasks have `deadline_at` but no running timer):
+ *   ticks gently every 60 seconds while visible so passing deadlines flip to overdue cleanly.
  * Pauses cleanly when `document.hidden` and refreshes immediately on becoming visible again.
  */
-export function useLiveTimer(active: boolean): { nowMs: number; liveTick: boolean } {
+export function useLiveTimer(active: boolean, watchDeadlines = false): { nowMs: number; liveTick: boolean } {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reduced, setReduced] = useState(false);
 
@@ -22,7 +24,7 @@ export function useLiveTimer(active: boolean): { nowMs: number; liveTick: boolea
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active && !watchDeadlines) return;
     let id: ReturnType<typeof setInterval> | null = null;
     const stop = () => {
       if (id !== null) {
@@ -33,8 +35,11 @@ export function useLiveTimer(active: boolean): { nowMs: number; liveTick: boolea
     const start = () => {
       stop();
       setNowMs(Date.now());
-      if (!reduced && !document.hidden) {
+      if (document.hidden) return;
+      if (active && !reduced) {
         id = setInterval(() => setNowMs(Date.now()), 1000);
+      } else if (watchDeadlines) {
+        id = setInterval(() => setNowMs(Date.now()), 60_000);
       }
     };
     start();
@@ -47,7 +52,7 @@ export function useLiveTimer(active: boolean): { nowMs: number; liveTick: boolea
       stop();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, reduced]);
+  }, [active, watchDeadlines, reduced]);
 
   return { nowMs, liveTick: active && !reduced };
 }

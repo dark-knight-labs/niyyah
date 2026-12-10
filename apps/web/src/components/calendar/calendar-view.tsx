@@ -28,7 +28,8 @@ import {
   parseZoom,
   stepZoom,
 } from "@/lib/calendar-layout";
-import { restoreBody, restoreFollowUp } from "@/lib/desk";
+import { calendarPrefs } from "@/lib/calendar-prefs";
+import { restoreBody } from "@/lib/desk";
 import { isTimed, itemRef } from "@/lib/items";
 import { formatMinutes, VaultScheduleData } from "@/lib/routine";
 import { StreamMeta } from "@/lib/streams";
@@ -216,12 +217,25 @@ export function CalendarView({
     "shift+d": () => week.setShowDone(!week.showDone),
     n: focusAdd,
     "/": focusAdd,
-    "mod+z": () => { if (undo.active) void undo.run(); },
     Escape: () => {
       if (createDraft) setCreateDraft(null);
       else week.setPicked(null);
     },
   });
+
+  // Cmd/Ctrl+Z undo on Calendar — strictly ignores text fields so native input/textarea undo stays intact.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && undo.active) {
+        e.preventDefault();
+        void undo.run();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [undo]);
 
   const colourOf = useCallback(
     (i: ItemData) => (i.kind === "task" ? streams.find((s) => s.id === i.stream)?.color ?? "var(--accent)" : i.color ?? "var(--muted-foreground)"),
@@ -298,22 +312,37 @@ export function CalendarView({
     [items, focus, onChanged, onEventsChanged],
   );
 
-  const deleteTask = useCallback(
-    async (item: ItemData) => {
-      if (item.kind !== "task" || item.id === null) return;
-      const ok = await items.remove(item);
+  const moveTaskDay = useCallback(
+    async (item: ItemData, fromDay: string, toDay: string) => {
+      if (item.kind !== "task" || !fromDay || !toDay || fromDay === toDay) return;
+      const ok = await items.move(item, fromDay, toDay);
       if (ok) {
         onChanged();
-        undo.show(`Deleted: ${item.title}`, async () => {
-          const made = await vaultApi.addItem(restoreBody(item));
-          const again = restoreFollowUp(item);
-          if (again && made.id !== null) await vaultApi.patchItem(made.id, again);
+        undo.show(`Moved: ${item.title}`, async () => {
+          await items.move({ ...item, day: toDay, scheduled_on: toDay }, toDay, fromDay);
           week.reload();
           onChanged();
         });
       }
     },
     [items, week, onChanged, undo],
+  );
+
+  const googleEventDeleted = useCallback(
+    (item: ItemData) => {
+      if (item.kind !== "event" || !item.day || !isTimed(item)) return;
+      const day = item.day;
+      const start = formatMinutes(item.start_min as number);
+      const end = formatMinutes(Math.min(1439, item.end_min as number));
+      const title = item.title;
+      const location = item.location ?? null;
+      undo.show(`Deleted Google event: ${title}`, async () => {
+        await vaultApi.addEvent(day, { title, start, end, location });
+        week.reload();
+        onEventsChanged();
+      });
+    },
+    [undo, week, onEventsChanged],
   );
 
   const moveDayGridItem = useCallback(
@@ -338,6 +367,7 @@ export function CalendarView({
         void vaultApi
           .moveEvent(evId, { day, start: formatMinutes(startMin), end: formatMinutes(Math.min(1439, endMin)) })
           .then(() => {
+            items.setProblem(null);
             week.reload();
             onEventsChanged();
             if (prevStart !== null && prevEnd !== null) {
@@ -347,6 +377,10 @@ export function CalendarView({
                 onEventsChanged();
               });
             }
+          })
+          .catch((err: unknown) => {
+            items.setProblem(err instanceof Error && err.message ? err.message : "Could not move Google event.");
+            week.reload();
           });
       }
     },
@@ -418,6 +452,12 @@ export function CalendarView({
         }
       />
 
+      {items.problem && !week.selected && (
+        <p role="alert" className="border-b border-[var(--destructive)] bg-[var(--surface)] px-4 py-1.5 text-xs text-[var(--destructive)]">
+          {items.problem}
+        </p>
+      )}
+
       <section
         aria-label={viewName(view)}
         data-cal-view={view}
@@ -428,6 +468,7 @@ export function CalendarView({
             cd={cd}
             colours={colours(cd.iso)}
             h={h}
+            bands={bandsFor(cd.iso)}
             streams={streams}
             zoomPx={zoomPx}
             collapseSleep={collapseSleep}
@@ -495,11 +536,13 @@ export function CalendarView({
       <ItemPanel
         week={week}
         streams={streams}
+        tz={calendarPrefs(schedule).tz}
         anchor={inspectAnchor}
         onChanged={onChanged}
         onArchive={archiveTask}
         onDuplicate={duplicateTask}
-        onDelete={deleteTask}
+        onMoveDay={moveTaskDay}
+        onGoogleDeleted={googleEventDeleted}
       />
 
       <UndoToast undo={undo} />

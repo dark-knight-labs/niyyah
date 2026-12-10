@@ -179,17 +179,22 @@ export function ArchiveVault({
   const [confirm, setConfirm] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState("");
   const gen = useRef(0);
+  const queryKey = `${q}\0${stream}`;
+  const queryStale = loadedKey !== queryKey;
 
   useEffect(() => {
     if (!active) {
       gen.current++;
       setConfirm(null);
       setData(null);
+      setLoadedKey("");
       setLoading(false);
       return;
     }
     const mine = ++gen.current;
+    const forKey = `${q}\0${stream}`;
     const t = setTimeout(() => {
       setLoading(true);
       vaultApi
@@ -197,6 +202,7 @@ export function ArchiveVault({
         .then((d) => {
           if (mine === gen.current) {
             setData(d);
+            setLoadedKey(forKey);
             setError(null);
             if (!q && !stream) onTotal?.(d.total);
           }
@@ -213,12 +219,13 @@ export function ArchiveVault({
   }, [active, q, stream]);
 
   async function more() {
-    if (!data || loading || busy) return;
+    if (!data || loading || busy || queryStale) return;
     const mine = gen.current;
+    const forKey = queryKey;
     setLoading(true);
     try {
       const page = await vaultApi.archive(q, stream || undefined, PAGE, data.items.length);
-      if (mine !== gen.current) return;
+      if (mine !== gen.current || forKey !== `${q}\0${stream}`) return;
       setData((cur) => {
         if (!cur) return cur;
         const seen = new Set(cur.items.map((i) => i.id));
@@ -372,8 +379,8 @@ export function ArchiveVault({
           ))}
         </ul>
       )}
-      {data && data.total > data.items.length && (
-        <button type="button" className={`${QUIET_BTN} mt-3`} disabled={loading || busy} onClick={() => void more()} data-testid="archive-more">
+      {data && !queryStale && data.total > data.items.length && (
+        <button type="button" className={`${QUIET_BTN} mt-3`} disabled={loading || busy || queryStale} onClick={() => void more()} data-testid="archive-more">
           Load more · {data.total - data.items.length} left
         </button>
       )}

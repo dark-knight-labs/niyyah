@@ -129,7 +129,7 @@ function TodayCheckInStrip({
                             h.today === "done"
                               ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
                               : h.today === "min"
-                                ? "border-[var(--warn)] bg-[var(--warn)] text-[var(--accent-fg)]"
+                                ? "border-[var(--warn)] bg-[var(--warn-light)] text-[var(--foreground)]"
                                 : "border-[var(--control-border)] bg-[var(--surface)]"
                           }`}
                         >

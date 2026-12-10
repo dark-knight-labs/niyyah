@@ -15,6 +15,7 @@ import {
   initialScrollTop,
   normalizeSlotRange,
   snapMinutes,
+  ZOOM_LEVELS,
 } from "@/lib/calendar-layout";
 import { isTimed, itemRef, subtaskStat } from "@/lib/items";
 import { formatMinutes } from "@/lib/routine";
@@ -158,8 +159,8 @@ function Marks({ item }: { item: ItemData }) {
 
 /** A drag in progress: a calendar event (moved through Google by `eventId`) or an own item. */
 interface Drag { item: ItemData; day: string; allDay: boolean; duration: number; grab: number; }
-interface Draw { day: string; from: number; to: number; }
-interface Resize { item: ItemData; key: string; day: string; startMin: number; endMin: number; }
+interface Draw { pointerId: number; day: string; from: number; to: number; }
+interface Resize { pointerId: number; item: ItemData; key: string; day: string; startMin: number; endMin: number; }
 
 /**
  * Full-page Google Calendar Week Grid:
@@ -269,22 +270,26 @@ export function WeekCalendar({
     };
   }, [listDay]);
 
-  // Ctrl/Cmd + wheel smooth zoom on the week grid
+  // Ctrl/Cmd + wheel smooth zoom on the week grid (ignores deltaY === 0 and lets events pass at min/max bounds)
   useEffect(() => {
     const el = scroller.current;
     if (!el || !onZoomStep) return;
     let lock = 0;
+    const minZoom = ZOOM_LEVELS[0].pxPerHour;
+    const maxZoom = ZOOM_LEVELS[ZOOM_LEVELS.length - 1].pxPerHour;
     const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      const dir: -1 | 1 = e.deltaY < 0 ? 1 : -1;
+      if ((dir > 0 && zoomPx >= maxZoom) || (dir < 0 && zoomPx <= minZoom)) return;
       e.preventDefault();
       const now = Date.now();
       if (now - lock < 140) return;
       lock = now;
-      onZoomStep(e.deltaY < 0 ? 1 : -1);
+      onZoomStep(dir);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [onZoomStep]);
+  }, [onZoomStep, zoomPx]);
 
   // Auto-scroll smoothly to current time (or Fajr / first active work hour) on mount
   const scrolled = useRef(false);
@@ -378,13 +383,15 @@ export function WeekCalendar({
     endDrag();
     if (!accepts(false, d)) return;
     const duration = d.duration || 60;
-    const start = Math.min(1440 - duration, Math.max(0, snapMinutes(minuteAt(e.currentTarget, e.clientY) - d.grab)));
+    const maxStart = Math.max(0, Math.floor((1440 - duration) / DEFAULT_SNAP_MIN) * DEFAULT_SNAP_MIN);
+    const start = Math.min(maxStart, Math.max(0, snapMinutes(minuteAt(e.currentTarget, e.clientY) - d.grab)));
+    const end = Math.min(1440, start + duration);
     if (d.item.kind === "task") {
       const prevDay = d.day;
       const prevStart = d.item.start_min;
       const prevEnd = d.item.end_min;
       const taskItem = d.item;
-      void items.patch(taskItem, { day, start_min: start, end_min: start + duration }).then((ok) => {
+      void items.patch(taskItem, { day, start_min: start, end_min: end }).then((ok) => {
         if (ok) {
           onChanged();
           onMovedWithUndo?.(`Moved: ${taskItem.title}`, async () => {
@@ -401,7 +408,7 @@ export function WeekCalendar({
     const evId = d.item.event_id as string;
     const evTitle = d.item.title;
     void changeEvent(async () => {
-      await vaultApi.moveEvent(evId, { day, start: hhmm(start), end: hhmm(start + duration) });
+      await vaultApi.moveEvent(evId, { day, start: hhmm(start), end: hhmm(end) });
       if (prevStart !== null && prevEnd !== null) {
         onMovedWithUndo?.(`Moved: ${evTitle}`, async () => {
           await vaultApi.moveEvent(evId, { day: prevDay, start: hhmm(prevStart), end: hhmm(prevEnd) });
@@ -417,19 +424,55 @@ export function WeekCalendar({
     endDrag();
     if (!accepts(true, d)) return;
     if (d.item.kind === "event") {
-      if (d.day !== day) void changeEvent(() => vaultApi.moveEvent(d.item.event_id as string, { day }));
+      if (d.day !== day) {
+        const evId = d.item.event_id as string;
+        const prevDay = d.day;
+        const evTitle = d.item.title;
+        void changeEvent(async () => {
+          await vaultApi.moveEvent(evId, { day });
+          onMovedWithUndo?.(`Moved: ${evTitle}`, async () => {
+            await vaultApi.moveEvent(evId, { day: prevDay });
+            refresh();
+          });
+        });
+      }
       return;
     }
     const task = d.item;
-    if (!d.allDay && d.day === day) return changeTask(items.patch(task, { start_min: null, end_min: null }));
-    if (d.day === day) return;
-    const from = taskPin(d.day, task);
+    const prevDay = d.day;
+    const prevStart = task.start_min;
+    const prevEnd = task.end_min;
+    if (!d.allDay && prevDay === day) {
+      void items.patch(task, { start_min: null, end_min: null }).then((ok) => {
+        if (ok) {
+          onChanged();
+          onMovedWithUndo?.(`All day: ${task.title}`, async () => {
+            await items.patch(task, { day: prevDay, start_min: prevStart, end_min: prevEnd });
+            onChanged();
+          });
+        }
+      });
+      return;
+    }
+    if (prevDay === day) return;
+    const from = taskPin(prevDay, task);
+    const toPin = taskPin(day, task);
     const was = isPinned(from);
     changeTask(
       (async () => {
-        const ok = await items.move(task, d.day, day);
+        const ok = await items.move(task, prevDay, day);
         if (ok && !d.allDay) await items.patch({ ...task, day }, { start_min: null, end_min: null });
-        if (ok && was) await vaultApi.setPin(from, false).then(() => vaultApi.setPin(taskPin(day, task), true)).then(week.setPins).catch(() => {});
+        if (ok && was) await vaultApi.setPin(from, false).then(() => vaultApi.setPin(toPin, true)).then(week.setPins).catch(() => {});
+        if (ok) {
+          onMovedWithUndo?.(`Moved: ${task.title}`, async () => {
+            await items.move({ ...task, day, scheduled_on: day }, day, prevDay);
+            if (!d.allDay && prevStart !== null && prevEnd !== null) {
+              await items.patch({ ...task, day: prevDay }, { day: prevDay, start_min: prevStart, end_min: prevEnd });
+            }
+            if (was) await vaultApi.setPin(toPin, false).then(() => vaultApi.setPin(from, true)).then(week.setPins).catch(() => {});
+            onChanged();
+          });
+        }
         return ok;
       })(),
     );
@@ -443,15 +486,21 @@ export function WeekCalendar({
     e.currentTarget.setPointerCapture(e.pointerId);
     const at = snapMinutes(raw);
     setPicked(null);
-    setDraw({ day, from: at, to: at });
+    setDraw({ pointerId: e.pointerId, day, from: at, to: at });
   }
 
   function moveDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (draw) setDraw({ ...draw, to: snapMinutes(minuteAt(e.currentTarget, e.clientY)) });
+    if (!draw || e.pointerId !== draw.pointerId) return;
+    if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      setDraw(null);
+      return;
+    }
+    setDraw({ ...draw, to: snapMinutes(minuteAt(e.currentTarget, e.clientY)) });
   }
 
   function endDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw) return;
+    if (!draw || e.pointerId !== draw.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     const { start, end } = normalizeSlotRange(draw.from, draw.to, DEFAULT_SNAP_MIN, 60);
     const day = draw.day;
     setDraw(null);
@@ -468,6 +517,7 @@ export function WeekCalendar({
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setResize({
+      pointerId: e.pointerId,
       item,
       key: itemRef(item),
       day,
@@ -477,8 +527,12 @@ export function WeekCalendar({
   }
 
   function moveResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize) return;
+    if (!resize || e.pointerId !== resize.pointerId) return;
     e.stopPropagation();
+    if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      setResize(null);
+      return;
+    }
     const col = colRefs.current[resize.day];
     if (!col) return;
     const raw = snapMinutes(minuteAt(col, e.clientY));
@@ -487,8 +541,9 @@ export function WeekCalendar({
   }
 
   function endResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize) return;
+    if (!resize || e.pointerId !== resize.pointerId) return;
     e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     const cur = resize;
     setResize(null);
     const oldEnd = cur.item.end_min as number;
@@ -834,6 +889,7 @@ export function WeekCalendar({
                   onPointerMove={moveDraw}
                   onPointerUp={endDraw}
                   onPointerCancel={() => setDraw(null)}
+                  onLostPointerCapture={() => setDraw(null)}
                   onDragOver={(e) => { if (accepts(false)) e.preventDefault(); }}
                   onDrop={(e) => dropTimed(e, day)}
                 >
@@ -910,7 +966,8 @@ export function WeekCalendar({
                     const startMin = e.start_min as number;
                     const endMin = isResizing ? resize.endMin : (e.end_min as number);
                     const top = axis.minuteToPx(startMin);
-                    const height = Math.max(20, axis.minuteToPx(endMin) - top - 2);
+                    const minCardH = Math.min(20, Math.max(14, Math.round(zoomPx * 0.45)));
+                    const height = Math.max(minCardH, axis.minuteToPx(endMin) - top - 2);
                     const long = endMin - startMin >= 45 || roomy;
                     const tip = own
                       ? `${e.title}\n${whenText(e)}${stream ? ` · ${stream.label}` : ""}\nClick for details · drag to move`
@@ -935,7 +992,7 @@ export function WeekCalendar({
                           top,
                           height,
                           left: `calc(${(100 * col) / cols}% + 2px)`,
-                          width: `calc(${100 / cols}% - 4px)`,
+                          width: `max(12px, calc(${100 / cols}% - 4px))`,
                           borderLeftColor: colour,
                           ...(own ? { borderColor: colour } : {}),
                           background: `color-mix(in srgb, ${colour} ${own ? 9 : 15}%, var(--surface))`,
@@ -955,7 +1012,7 @@ export function WeekCalendar({
                         {detail && e.description && height >= 56 && (
                           <span className="mt-0.5 block truncate text-[10.5px] font-normal text-[var(--muted-foreground)]">{e.description}</span>
                         )}
-                        {canDrag(e) && height >= 32 && (
+                        {canDrag(e) && (height >= 32 || isResizing) && (
                           <div
                             data-resize-handle=""
                             aria-hidden="true"
@@ -963,6 +1020,7 @@ export function WeekCalendar({
                             onPointerMove={moveResize}
                             onPointerUp={endResize}
                             onPointerCancel={() => setResize(null)}
+                            onLostPointerCapture={() => setResize(null)}
                             onClick={(ev) => ev.stopPropagation()}
                             className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize opacity-0 transition-opacity group-hover/ev:opacity-100"
                           >

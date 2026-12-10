@@ -2,17 +2,20 @@ import { describe, expect, it } from "vitest";
 import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
 
 describe("capture-meta: safeHttpUrl and linkHost", () => {
-  it("accepts clean http and https URLs and extracts concise hostnames", () => {
+  it("accepts clean http and https URLs, normalizes href, and extracts concise hostnames", () => {
     expect(safeHttpUrl("https://github.com/org/repo/pull/42")).toBe("https://github.com/org/repo/pull/42");
     expect(safeHttpUrl("  http://localhost:3000/test  ")).toBe("http://localhost:3000/test");
+    expect(safeHttpUrl("https://Example.COM/path")).toBe("https://example.com/path");
     expect(linkHost("https://www.github.com/org/repo")).toBe("github.com");
     expect(linkHost("https://linear.app/issue/NIY-1")).toBe("linear.app");
   });
 
-  it("rejects non-http(s) schemes, control chars, whitespace, and malformed values", () => {
+  it("rejects non-http(s) schemes, missing // slashes, control chars, whitespace, and malformed values", () => {
     expect(safeHttpUrl(null)).toBeNull();
     expect(safeHttpUrl(undefined)).toBeNull();
     expect(safeHttpUrl("")).toBeNull();
+    expect(safeHttpUrl("https:example.com")).toBeNull();
+    expect(safeHttpUrl("http:example.com/path")).toBeNull();
     expect(safeHttpUrl("javascript:alert(1)")).toBeNull();
     expect(safeHttpUrl("JAVASCRIPT:alert(1)")).toBeNull();
     expect(safeHttpUrl("data:text/html,<script>alert(1)</script>")).toBeNull();

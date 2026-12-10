@@ -2,7 +2,7 @@
 
 import { Maximize2 } from "lucide-react";
 import { useBlocks } from "@/lib/blocks";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ResolvedDay, formatMinutes } from "@/lib/routine";
 import { VaultEvent } from "@/lib/vault-types";
 import { duration, formatDuration } from "@/lib/ring";
@@ -27,12 +27,14 @@ export function RoutineRing({ day, nowMin, dateLabel, events, preview }: Routine
   const [at, setAt] = useState({ x: 0, y: 0 });
   const [hoverEvent, setHoverEvent] = useState<number | null>(null);
   const [full, setFull] = useState(false);
+  const openerRef = useRef<HTMLButtonElement>(null);
   const block = hover === null ? null : day.blocks[hover];
   const event = hoverEvent === null ? null : timedEvents(events)[hoverEvent];
 
   return (
     <div className="relative mx-auto w-full max-w-[30rem]">
       <button
+        ref={openerRef}
         type="button"
         onClick={() => setFull(true)}
         aria-label="Full screen clock"
@@ -74,7 +76,7 @@ export function RoutineRing({ day, nowMin, dateLabel, events, preview }: Routine
         </div>
       )}
 
-      {full && <FullScreenClock day={day} nowMin={nowMin} dateLabel={dateLabel} events={events} preview={preview} onClose={() => setFull(false)} />}
+      <FullScreenClock open={full} onOpenChange={setFull} openerRef={openerRef} day={day} nowMin={nowMin} dateLabel={dateLabel} events={events} preview={preview} />
     </div>
   );
 }

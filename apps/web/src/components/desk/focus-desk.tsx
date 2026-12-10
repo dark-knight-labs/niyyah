@@ -20,12 +20,12 @@ import { useBlocks } from "@/lib/blocks";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { reliefCandidates, vessel } from "@/lib/capacity";
 import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
-import { countdown, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, sortToday, splitDesk } from "@/lib/desk";
 import { addDays, type CaptureStream, dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-capture";
 import { formatMinutes, noonInTz, resolveDay, type ResolvedDay, type VaultScheduleData } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
-import type { ItemData, PipelinesData, QuarterData, VaultDayData, VaultEvent, VaultGoal, VaultObjectivesData } from "@/lib/vault-types";
+import type { ItemData, ItemPatch, PipelineItemData, PipelinesData, QuarterData, VaultDayData, VaultEvent, VaultGoal, VaultObjectivesData } from "@/lib/vault-types";
 import { weekLabel } from "@/lib/weekly";
 
 /** True where a plain key must not act: a text field, a menu, an open dialog or the "?" sheet. */
@@ -215,26 +215,6 @@ export function FocusDesk(p: FocusDeskProps) {
     [act, focusId, setFocusId],
   );
 
-  const remove = useCallback(
-    async (item: ItemData) => {
-      const wasFocus = focusId === item.id;
-      if (wasFocus) setFocusId(null);
-      const ok = await act(
-        (l) => l.filter((i) => i.id !== item.id),
-        () => vaultApi.removeItem(item.id!),
-        `Deleted: ${item.title}`,
-        async () => {
-          const made = await vaultApi.addItem(restoreBody(item));
-          const again = restoreFollowUp(item);
-          if (again && made.id !== null) await vaultApi.patchItem(made.id, again);
-          if (wasFocus && made.id !== null) setFocusId(made.id);
-        },
-      );
-      if (!ok && wasFocus) setFocusId(item.id);
-    },
-    [act, focusId, setFocusId],
-  );
-
   const rename = useCallback(
     (item: ItemData, text: string) => {
       setEditing(null);
@@ -329,9 +309,9 @@ export function FocusDesk(p: FocusDeskProps) {
   const openStashArchive = useCallback(() => router.push("/stash?tab=archive"), [router]);
 
   // Bubble-phase keys so the layout's g-chords always claim their second key first.
-  const latest = useRef({ rows, selected, toggleDone, move, remove, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet });
+  const latest = useRef({ rows, selected, toggleDone, move, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet });
   useEffect(() => {
-    latest.current = { rows, selected, toggleDone, move, remove, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet };
+    latest.current = { rows, selected, toggleDone, move, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet };
   });
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -362,7 +342,8 @@ export function FocusDesk(p: FocusDeskProps) {
       const open = it?.status === "open";
       const handled = (() => {
         if (e.shiftKey && (e.key === "A" || e.key === "a")) { setSheet("sweep"); return true; }
-        if (e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) { if (it) { void L.remove(it); return true; } return false; }
+        // Archive (never hard-delete) from Focus Desk so Task.id and Mac DeviceCapture client_id stay intact across Undo.
+        if (e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) { if (it) { void L.archive(it); return true; } return false; }
         switch (e.key) {
           case "o": setSheet("orbit"); return true;
           case "j": case "ArrowDown": step(1); return true;
@@ -410,7 +391,8 @@ export function FocusDesk(p: FocusDeskProps) {
   const todayIdSet = useMemo(() => new Set(split.today.map((i) => i.id!).filter((id) => id !== null)), [split.today]);
   const overdueCount = split.overdue.length;
   const hasRunningTimer = useMemo(() => rows.some((r) => Boolean(r.timer_started_at)), [rows]);
-  const { nowMs: timerNowMs, liveTick } = useLiveTimer(hasRunningTimer);
+  const hasDeadlines = useMemo(() => rows.some((r) => Boolean(r.deadline_at)), [rows]);
+  const { nowMs: timerNowMs, liveTick } = useLiveTimer(hasRunningTimer, hasDeadlines);
 
   return (
     <div ref={root} data-desk="" data-zen={zen && focusItem ? "on" : "off"} className="mx-auto w-full max-w-[74rem]">
@@ -444,14 +426,20 @@ export function FocusDesk(p: FocusDeskProps) {
               await load();
             }}
             onPullWeekly={(item) => void move(item, "today")}
-            onPullNow={(id, text) =>
+            onPullNow={(task: PipelineItemData) => {
+              const existing = weekItems.find((i) => i.id === task.line) ?? items?.find((i) => i.id === task.line);
+              const prevDay = existing?.scheduled_on ?? task.label_date ?? null;
+              const prevTimed = existing && !existing.all_day && existing.start_min !== null && existing.end_min !== null
+                ? { start_min: existing.start_min, end_min: existing.end_min }
+                : {};
+              const revertPatch: ItemPatch = prevDay ? { lane: "now", day: prevDay, ...prevTimed } : { lane: "now" };
               void act(
                 (l) => l,
-                async () => { await vaultApi.patchItem(id, { day: dayKey }); p.onPlanChanged(); },
-                `Today: ${text}`,
-                async () => { await vaultApi.patchItem(id, { lane: "now" }); },
-              )
-            }
+                async () => { await vaultApi.patchItem(task.line, { day: dayKey }); p.onPlanChanged(); },
+                `Today: ${task.text}`,
+                async () => { await vaultApi.patchItem(task.line, revertPatch); },
+              );
+            }}
             onChanged={() => { void load(); p.onPlanChanged(); }}
             onTick={p.onTickGoal}
           />

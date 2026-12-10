@@ -20,21 +20,26 @@ const PANEL_H = 510;
 export function ItemPanel({
   week,
   streams,
+  tz,
   anchor,
   onChanged,
   onArchive,
   onDuplicate,
-  onDelete,
+  onMoveDay,
+  onGoogleDeleted,
 }: {
   week: Week;
   streams: StreamMeta[];
+  tz?: string;
   anchor?: PopoverAnchor | null;
   onChanged?: () => void;
   onArchive?: (item: ItemData) => Promise<void> | void;
   onDuplicate?: (item: ItemData) => Promise<void> | void;
-  onDelete?: (item: ItemData) => Promise<void> | void;
+  onMoveDay?: (item: ItemData, fromDay: string, toDay: string) => Promise<void> | void;
+  onGoogleDeleted?: (item: ItemData) => void;
 }) {
   const sel = week.selected;
+  const selKey = sel ? itemRef(sel) : null;
   const ref = useRef<HTMLElement>(null);
   const [desktop, setDesktop] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 98, left: 16 });
@@ -45,14 +50,27 @@ export function ItemPanel({
       const wide = window.matchMedia("(min-width: 1024px)").matches;
       setDesktop(wide);
       if (wide) {
-        const h = Math.min(PANEL_H, ref.current?.offsetHeight || PANEL_H);
+        const maxH = Math.min(PANEL_H, Math.max(120, window.innerHeight - 16));
+        const h = Math.min(maxH, ref.current?.offsetHeight || maxH);
         setPos(computePopoverPos(anchor ?? null, PANEL_W, h, false));
       }
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
   }, [sel, anchor]);
+
+  // Move keyboard focus into the inspector when opened (e.g. via Enter on a grid card).
+  useEffect(() => {
+    if (!selKey) return;
+    if (ref.current && !ref.current.contains(document.activeElement)) {
+      ref.current.focus({ preventScroll: true });
+    }
+  }, [selKey]);
 
   useEffect(() => {
     if (!sel) return;
@@ -71,24 +89,35 @@ export function ItemPanel({
   return (
     <aside
       ref={ref}
+      tabIndex={-1}
       aria-label="Item panel"
       data-testid="item-inspector-popover"
+      data-shortcut-help=""
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
+          e.stopPropagation();
+          week.setPicked(null);
+        }
+      }}
       style={desktop ? { top: pos.top, left: pos.left, width: PANEL_W } : undefined}
       className={desktop
-        ? "fixed z-40 max-h-[min(32rem,calc(100vh-5.5rem))] overflow-y-auto border border-[var(--control-border)] bg-[var(--surface)] shadow-xl"
-        : "fixed inset-x-0 bottom-12 z-40 max-h-[72vh] overflow-y-auto border-t border-[var(--control-border)] bg-[var(--surface)] p-2 shadow-xl md:bottom-0"}
+        ? "fixed z-40 max-h-[min(32rem,calc(100vh-16px))] overflow-y-auto border border-[var(--control-border)] bg-[var(--surface)] shadow-xl outline-none"
+        : "fixed inset-x-0 bottom-12 z-40 max-h-[72vh] overflow-y-auto border-t border-[var(--control-border)] bg-[var(--surface)] p-2 shadow-xl outline-none md:bottom-0"}
     >
       <ItemCard
         key={itemRef(sel)}
         item={sel}
         streams={streams}
         items={week.items}
+        tz={tz}
         pinned={week.pins.includes(pinOf(sel))}
         stacked
         onChanged={onChanged}
         onArchive={onArchive}
         onDuplicate={onDuplicate}
-        onDelete={onDelete}
+        onMoveDay={onMoveDay}
+        onGoogleDeleted={onGoogleDeleted}
         onPin={() => week.togglePin(pinOf(sel))}
         onClose={() => week.setPicked(null)}
         onMoved={(to) => week.setPicked(week.days.includes(to) ? itemRef({ ...sel, day: to }) : null)}

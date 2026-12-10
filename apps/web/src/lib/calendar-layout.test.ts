@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computePopoverPos, isIsoDate, safeFormatDay } from "@/components/calendar/grid-popovers";
 import {
   COLLAPSED_STRIP_PX,
   computeOverlapColumns,
@@ -211,5 +212,33 @@ describe("slot snapping & overlap columns", () => {
     expect(byId.c).toEqual({ col: 1, cols: 2 });
     // d is alone -> full width
     expect(byId.d).toEqual({ col: 0, cols: 1 });
+  });
+});
+
+describe("calendar-layout: safeFormatDay & popover viewport clamping", () => {
+  it("guards cleared or invalid date values without throwing RangeError", () => {
+    expect(isIsoDate("2026-12-10")).toBe(true);
+    expect(isIsoDate("")).toBe(false);
+    expect(isIsoDate("2026-02-31")).toBe(false);
+    expect(isIsoDate("invalid")).toBe(false);
+    expect(safeFormatDay("")).toBe("Pick a date");
+    expect(safeFormatDay("not-a-date")).toBe("Pick a date");
+    expect(safeFormatDay("2026-12-10")).toContain("Dec");
+  });
+
+  it("clamps popover top/left inside short and narrow viewports without pushing controls off-screen", () => {
+    const shortVp = { width: 1024, height: 520 };
+    const gridPos = computePopoverPos({ x: 800, y: 400, width: 140, height: 48 }, 336, 420, false, shortVp);
+    expect(gridPos.top).toBeGreaterThanOrEqual(8);
+    expect(gridPos.top + 420).toBeLessThanOrEqual(shortVp.height - 8);
+    expect(gridPos.left).toBeGreaterThanOrEqual(8);
+    expect(gridPos.left + 336).toBeLessThanOrEqual(shortVp.width - 8);
+
+    const narrowVp = { width: 640, height: 540 };
+    const topPos = computePopoverPos({ x: 900, y: 52, width: 90, height: 32 }, 336, 380, true, narrowVp);
+    expect(topPos.left).toBeGreaterThanOrEqual(8);
+    expect(topPos.left + 336).toBeLessThanOrEqual(narrowVp.width - 8);
+    expect(topPos.top).toBeGreaterThanOrEqual(8);
+    expect(topPos.top + 380).toBeLessThanOrEqual(narrowVp.height - 8);
   });
 });

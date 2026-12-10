@@ -7,7 +7,7 @@ import { formatEstimate } from "@/lib/quick-capture";
 import { vaultApi } from "@/lib/vault-api";
 import { colorVar } from "@/lib/streams";
 import { openNowItems, overviewStreams, tickOutcome } from "@/lib/this-week";
-import type { ItemData, PipelinesData, QuarterData, VaultGoal, VaultObjectivesData } from "@/lib/vault-types";
+import type { ItemData, PipelineItemData, PipelinesData, QuarterData, VaultGoal, VaultObjectivesData } from "@/lib/vault-types";
 import { Checklist } from "@/components/planner/checklist";
 import { EditableRow } from "@/components/routine/editable-row";
 
@@ -43,7 +43,7 @@ export function ThisWeek({
   todayIds?: ReadonlySet<number>;
   onAddWeekly?: (text: string) => Promise<void>;
   onPullWeekly?: (item: ItemData) => void;
-  onPullNow?: (id: number, text: string) => void;
+  onPullNow?: (task: PipelineItemData) => void;
   onChanged: () => void;
   onTick: (id: string, done: boolean) => Promise<unknown>;
 }) {
@@ -215,7 +215,7 @@ export function ThisWeek({
                                 className={PULL_BTN}
                                 aria-label={`Today: ${task.text}`}
                                 title="Pull onto Today"
-                                onClick={() => onPullNow(task.line, task.text)}
+                                onClick={() => onPullNow(task)}
                               >
                                 → Today
                               </button>

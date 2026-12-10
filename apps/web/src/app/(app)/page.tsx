@@ -30,6 +30,7 @@ export default function FocusPage() {
   const [schedule, setSchedule] = useState<VaultScheduleData | null>(null);
   const [today, setToday] = useState<VaultDayData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [loading, setLoading] = useState(true);
   const [canEdit, setCanEdit] = useState(false);
   const [events, setEvents] = useState<VaultEventsData | null>(null);
@@ -49,14 +50,22 @@ export default function FocusPage() {
       .schedule()
       .then((s) => {
         setSchedule(s);
+        setSignedOut(false);
         setError(null);
       })
       .catch((err: unknown) => {
-        setError(
-          err instanceof Error && (err as ApiError).status === 404
-            ? "Set up your schedule in Settings."
-            : "Could not load the schedule — the API may be unreachable.",
-        );
+        const status = err instanceof Error ? (err as ApiError).status : undefined;
+        if (status === 401) {
+          setSignedOut(true);
+          setError(null);
+        } else {
+          setSignedOut(false);
+          setError(
+            status === 404
+              ? "Set up your schedule in Settings."
+              : "Could not load the schedule — the API may be unreachable.",
+          );
+        }
       })
       .finally(() => setLoading(false));
 
@@ -146,6 +155,23 @@ export default function FocusPage() {
         <p role="status" className="mb-4 border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-xs">
           {calendarNote}
         </p>
+      )}
+      {signedOut && !schedule && (
+        <div data-testid="signed-out-welcome" className="mx-auto mt-10 max-w-md border border-[var(--border)] bg-[var(--surface)] p-7 text-center">
+          <p className="eyebrow">Niyyah</p>
+          <h1 className="heading-elegant mt-2 text-2xl">Calm planning anchored to prayer and intention.</h1>
+          <p className="mt-2.5 text-small text-[var(--muted-foreground)]">
+            Sign in to open your 24-hour prayer clock, Focus desk, and calendar.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <Link href="/login" className="mono inline-flex min-h-9 items-center border border-[var(--foreground)] bg-[var(--foreground)] px-4 text-[var(--background)] hover:opacity-90">
+              Sign in
+            </Link>
+            <Link href="/register" className="mono inline-flex min-h-9 items-center border border-[var(--control-border)] px-4 text-[var(--foreground)] hover:bg-[var(--muted)]">
+              Create account
+            </Link>
+          </div>
+        </div>
       )}
       {needsLocation && (
         <div className="mx-auto max-w-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">

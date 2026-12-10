@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countdown, isEvening, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { chunkIds, countdown, isEvening, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -143,5 +143,18 @@ describe("desk: the prayer strip", () => {
     expect(isEvening(day, 1049)).toBe(false);
     expect(isEvening(day, 1050)).toBe(true);
     expect(isEvening(null, 18 * 60)).toBe(true);
+  });
+});
+
+describe("desk: batch chunkIds", () => {
+  it("slices ID lists into <= 200-item chunks so bulk Stash archive respects the API cap", () => {
+    expect(chunkIds([])).toEqual([]);
+    expect(chunkIds([1, 2, 3])).toEqual([[1, 2, 3]]);
+    const exact = Array.from({ length: 200 }, (_, i) => i + 1);
+    expect(chunkIds(exact)).toHaveLength(1);
+    const over = Array.from({ length: 405 }, (_, i) => i + 1);
+    const chunks = chunkIds(over);
+    expect(chunks.map((c) => c.length)).toEqual([200, 200, 5]);
+    expect(chunks.flat()).toEqual(over);
   });
 });

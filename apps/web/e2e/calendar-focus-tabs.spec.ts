@@ -298,13 +298,23 @@ test("/: ultra-clean Focus tab with This Week moved forward on left rail and zer
     await expect(ringPreview).toHaveAttribute("data-date", isoIn(0));
     await expect(page.locator("[data-ring-today]")).toHaveCount(0);
 
-    // Fullscreen clock button opens full-viewport clock dialog with side labels & closes cleanly on Escape
-    await page.getByTestId("clock-fullscreen-btn").click();
+    // Fullscreen clock button opens full-viewport Radix Dialog, traps Shift+Tab focus, and restores focus to opener on Escape!
+    const fsBtn = page.getByTestId("clock-fullscreen-btn");
+    await fsBtn.focus();
+    await page.keyboard.press("Enter");
     const fsClock = page.getByTestId("fullscreen-clock");
     await expect(fsClock).toBeVisible();
     await expect(fsClock.getByRole("group", { name: "24-hour routine ring" })).toBeVisible();
+    await expect(fsClock.getByRole("button", { name: "Close full screen clock" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    const stayedInside = await page.evaluate(() => {
+      const dialog = document.querySelector('[data-testid="fullscreen-clock"]');
+      return !!dialog && dialog.contains(document.activeElement);
+    });
+    expect(stayedInside).toBe(true);
     await page.keyboard.press("Escape");
     await expect(fsClock).toHaveCount(0);
+    await expect(fsBtn).toBeFocused();
 
     // Quiet 1-line overdue link points to /stash
     await expect(page.getByTestId("overdue-hint")).toContainText("overdue from earlier");
@@ -547,6 +557,162 @@ test("/stash: Overdue & Carryover, Archived Vault, Daily Log & Evening Votes + E
     await expect(page.getByTestId("sweep")).toHaveCount(0);
   } finally {
     await deleteById(request, [itemA.id, itemB.id]);
+  }
+});
+
+test("review r1 regressions: resize below 32px, clearing Create Date, short viewport clamp, Day-move/Google-delete Undo, Stash cross-day log isolation & signed-out 401", async ({ page, browser, request }) => {
+  const resizeTitle = uniq("Resize Shorten");
+  const moveTitle = uniq("Inspector Day Move");
+  const todayLog = uniq("DayA Log Entry");
+  const yestLog = uniq("DayB Log Entry");
+  const madeResize = await addItem(request, { day: isoIn(0), text: resizeTitle, start_min: 600, end_min: 660 });
+  const madeMove = await addItem(request, { day: isoIn(0), text: moveTitle, start_min: 720, end_min: 780 });
+  // Seed one log note on today and one on yesterday for cross-day isolation check
+  await request.post(`${V}/day/${isoIn(0)}/notes`, { headers: headers(), data: { section: "Note", span: "day", text: todayLog } });
+  await request.post(`${V}/day/${isoIn(-1)}/notes`, { headers: headers(), data: { section: "Note", span: "day", text: yestLog } });
+  try {
+    // 1) Resize a 60m card (10:00–11:00) down to 30m (10:00–10:30, <32px height at Standard 48px/hr zoom) without losing the handle!
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/calendar");
+    await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Day", exact: true }).click();
+    await expect(page.locator('[data-cal-view="day-grid"]')).toBeVisible();
+    const card = page.locator(`[data-item^="t:${madeResize.id}:"]`);
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    await card.scrollIntoViewIfNeeded();
+    const handle = card.locator("[data-resize-handle]");
+    await expect(handle).toBeAttached();
+    const hBox = (await handle.boundingBox())!;
+    const patchedResize = page.waitForResponse((r) => r.url().includes(`/vault/items/${madeResize.id}`) && r.request().method() === "PATCH" && r.status() === 200);
+    await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+    await page.mouse.down();
+    // Standard zoom is 48px/hr -> 24px up = 30 minutes shorter (10:00-10:30, preview height = 24px < 32px!)
+    await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2 - 24, { steps: 6 });
+    await page.mouse.up();
+    const resJson = await (await patchedResize).json();
+    expect(resJson.end_min).toBe(630);
+
+    // 2) Clearing Date in Create popover does NOT crash + popover clamps inside short/narrow viewport!
+    await page.setViewportSize({ width: 1024, height: 540 });
+    await page.getByTestId("cal-create-btn").click();
+    const createPop = page.getByTestId("topbar-create-popover");
+    await expect(createPop).toBeVisible();
+    await createPop.getByRole("textbox", { name: "Event title" }).fill("Short VP Test");
+    const dateField = createPop.getByLabel("Date");
+    await dateField.fill("");
+    await expect(createPop).toContainText("Pick a date");
+    await expect(createPop.getByRole("button", { name: "Save" })).toBeDisabled();
+    // Narrow viewport while open -> popover re-clamps inside viewport
+    await page.setViewportSize({ width: 700, height: 540 });
+    await expect.poll(async () => {
+      const b = await createPop.boundingBox();
+      return b ? b.x >= 0 && b.y >= 0 && b.x + b.width <= 700 && b.y + b.height <= 540 : false;
+    }).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(createPop).toHaveCount(0);
+
+    // 3) Inspector Day-field move registers Undo + Escape from Link closes inspector!
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const moveCard = page.locator(`[data-item^="t:${madeMove.id}:"]`);
+    await moveCard.scrollIntoViewIfNeeded();
+    await moveCard.click();
+    const inspector = page.getByTestId("item-inspector-popover");
+    await expect(inspector).toBeVisible();
+    // Escape from Link field closes inspector
+    await inspector.getByRole("textbox", { name: "Link" }).focus();
+    await page.keyboard.press("Escape");
+    await expect(inspector).toHaveCount(0);
+
+    // Re-open via keyboard Enter -> focus enters inspector, move Day -> Undo toast appears!
+    await moveCard.focus();
+    await page.keyboard.press("Enter");
+    await expect(inspector).toBeVisible();
+    const movedFocusIn = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="item-inspector-popover"]');
+      return !!el && el.contains(document.activeElement);
+    });
+    expect(movedFocusIn).toBe(true);
+    await inspector.getByLabel("Day").fill(isoIn(1));
+    await expect(page.getByTestId("undo-toast")).toContainText(`Moved: ${moveTitle}`);
+    await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
+    await expect(page.locator(`[data-item^="t:${madeMove.id}:"]`)).toBeVisible({ timeout: 10_000 });
+
+    // 4) Writable Google event delete registers Undo toast that re-creates via POST /vault/day/.../events
+    let googleRecreated = 0;
+    await page.route(/\/vault\/items\?from=/, async (r) => {
+      const res = await r.fetch();
+      const body = await res.json();
+      for (const i of body.items) if (i.title === "Daily standup") i.event_id = "gev-undo-1";
+      await r.fulfill({ response: res, json: body });
+    });
+    await page.route(/\/vault\/events\/gev-undo-1$/, (r) =>
+      r.request().method() === "DELETE" ? r.fulfill({ json: { ok: true } }) : r.continue(),
+    );
+    await page.route(/\/vault\/day\/[^/]+\/events$/, (r) => {
+      if (r.request().method() === "POST") {
+        googleRecreated += 1;
+        return r.fulfill({ status: 201, json: { id: "gev-undo-2", title: "Daily standup", calendar: "Primary", color: null, all_day: false, location: null, start_min: 930, end_min: 945 } });
+      }
+      return r.continue();
+    });
+    await page.reload();
+    await expect(page.locator('[data-cal-view="day-grid"]')).toBeVisible({ timeout: 30_000 });
+    const standup = page.getByRole("button", { name: /Details: Daily standup/ });
+    await standup.scrollIntoViewIfNeeded();
+    await standup.click();
+    const details = page.getByRole("region", { name: "Item details" });
+    await details.getByRole("button", { name: "Delete Google event" }).click();
+    await details.getByRole("button", { name: "Confirm delete" }).click();
+    await expect(page.getByTestId("undo-toast")).toContainText("Deleted Google event: Daily standup");
+    await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
+    await expect.poll(() => googleRecreated).toBe(1);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+
+    // 5) Stash cross-day log isolation: editing day A and stepping to day B clears draft (cannot overwrite B!) + log error alert
+    await page.goto("/stash?tab=reflection");
+    await expect(page.getByTestId("stash-log")).toBeVisible({ timeout: 30_000 });
+    const todayEntry = page.getByTestId("stash-log").locator("li", { hasText: todayLog });
+    await expect(todayEntry).toBeVisible();
+    await todayEntry.getByRole("button", { name: "Edit log entry" }).click({ force: true });
+    const editBox = page.getByTestId("stash-log").getByRole("textbox", { name: "Edit log entry" });
+    await editBox.fill("SHOULD NOT BLEED TO YESTERDAY");
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.getByTestId("stash-log")).toContainText(yestLog);
+    await expect(page.getByTestId("stash-log").getByRole("textbox", { name: "Edit log entry" })).toHaveCount(0);
+
+    // Mock 500 on log read for Next day -> shows inline alert instead of silent empty log
+    await page.route(/\/vault\/day\/[^/]+\/log$/, (r) => r.fulfill({ status: 500, json: { detail: "Log unavailable" } }));
+    await page.getByRole("button", { name: "Next day" }).click();
+    await expect(page.getByTestId("stash-log-error")).toBeVisible();
+    await expect(page.getByTestId("stash-log-error")).toContainText("Log unavailable");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    // Remove only the single expected browser network error logged for the intentionally mocked 500 above.
+    for (let i = errors.length - 1; i >= 0; i--) {
+      if (errors[i].includes("status of 500")) errors.splice(i, 1);
+    }
+
+    // 6) Signed-out / shows clean welcome card on 401 (never "API may be unreachable")
+    const signedOutCtx = await browser.newContext({ baseURL: process.env.E2E_WEB_URL ?? "http://localhost:3017", viewport: { width: 1280, height: 800 } });
+    const signedOutPage = await signedOutCtx.newPage();
+    await signedOutPage.goto("/");
+    await expect(signedOutPage.getByTestId("signed-out-welcome")).toBeVisible({ timeout: 30_000 });
+    await expect(signedOutPage.getByTestId("signed-out-welcome").getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+    await expect(signedOutPage.getByText(/API may be unreachable/i)).toHaveCount(0);
+    await signedOutCtx.close();
+  } finally {
+    await deleteById(request, [madeResize.id, madeMove.id]);
+    // Clean up both test log entries cleanly
+    for (const [d, txt] of [[isoIn(0), todayLog], [isoIn(-1), yestLog]] as const) {
+      const r = await request.get(`${V}/day/${d}/log`, { headers: headers() });
+      if (r.ok()) {
+        const list = (await r.json()) as { index: number; hash: string; text: string }[];
+        for (const e of list) {
+          if (e.text.includes(txt)) {
+            await request.post(`${V}/day/${d}/log/remove`, { headers: headers(), data: { index: e.index, hash: e.hash } });
+          }
+        }
+      }
+    }
   }
 });
 

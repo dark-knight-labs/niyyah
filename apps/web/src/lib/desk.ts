@@ -121,6 +121,16 @@ export function movePatch(item: Pick<ItemData, "status" | "scheduled_on" | "day"
   }
 }
 
+export const MAX_BATCH_IDS = 200;
+
+/** Split a list of IDs into slices of at most `size` (API batch cap is 200). */
+export function chunkIds<T>(list: readonly T[], size = MAX_BATCH_IDS): T[][] {
+  const step = Math.max(1, Math.floor(size));
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += step) out.push(list.slice(i, i + step));
+  return out;
+}
+
 /** The next prayer after now (tomorrow's Fajr after Isha), with minutes to go. */
 export function nextPrayer(day: ResolvedDay, nowMin: number): { name: string; at: number; inMin: number } | null {
   const list = Object.entries(day.prayers).map(([name, at]) => ({ name, at })).sort((a, b) => a.at - b.at);

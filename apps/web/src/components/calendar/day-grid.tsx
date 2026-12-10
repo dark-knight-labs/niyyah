@@ -16,6 +16,7 @@ import {
   initialScrollTop,
   normalizeSlotRange,
   snapMinutes,
+  ZOOM_LEVELS,
 } from "@/lib/calendar-layout";
 import { itemRef, subtaskStat } from "@/lib/items";
 import { formatMinutes } from "@/lib/routine";
@@ -27,11 +28,13 @@ import type { PopoverAnchor } from "@/components/calendar/grid-popovers";
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 interface DrawState {
+  pointerId: number;
   from: number;
   to: number;
 }
 
 interface ResizeState {
+  pointerId: number;
   item: ItemData;
   ref: string;
   startMin: number;
@@ -51,6 +54,7 @@ export function DayGrid({
   cd,
   colours,
   h,
+  bands,
   streams = [],
   zoomPx = DEFAULT_ZOOM_PX,
   collapseSleep = true,
@@ -64,6 +68,8 @@ export function DayGrid({
   cd: CalDay;
   colours: string[];
   h: ItemHandlers;
+  /** Pre-projected day bands (including previous night's sleep) from `dayBands(schedule, iso, known)`. */
+  bands?: { block: string; from: number; to: number; sleep?: boolean }[];
   streams?: StreamMeta[];
   zoomPx?: number;
   collapseSleep?: boolean;
@@ -86,16 +92,16 @@ export function DayGrid({
 
   const sleepSpans = useMemo(() => {
     if (!collapseSleep) return [];
-    const bands = cd.day
+    const source = bands ?? (cd.day
       ? pieces(cd.day.blocks).map(({ block, from, to }) => ({
           block: block.block,
           from,
           to,
           sleep: block.block === "sleep" || blocks.label(block.block).toLowerCase() === "sleep",
         }))
-      : [];
-    return detectDaySleepSpans(bands, true);
-  }, [collapseSleep, cd.day, blocks]);
+      : []);
+    return detectDaySleepSpans(source, true);
+  }, [collapseSleep, bands, cd.day, blocks]);
 
   const axis = useMemo(
     () => createTimeAxis({ pxPerHour: zoomPx, collapsedSpans: sleepSpans }),
@@ -134,22 +140,26 @@ export function DayGrid({
     box.current.scrollTop = initialScrollTop(axis, firstActiveMin, box.current.clientHeight || 720);
   }, [cd.iso, axis, firstActiveMin]);
 
-  // Ctrl/Cmd + wheel smooth zoom on the day grid
+  // Ctrl/Cmd + wheel smooth zoom on the day grid (ignores deltaY === 0 and lets events pass at min/max bounds)
   useEffect(() => {
     const el = box.current;
     if (!el || !onZoomStep) return;
     let lock = 0;
+    const minZoom = ZOOM_LEVELS[0].pxPerHour;
+    const maxZoom = ZOOM_LEVELS[ZOOM_LEVELS.length - 1].pxPerHour;
     const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      const dir: -1 | 1 = e.deltaY < 0 ? 1 : -1;
+      if ((dir > 0 && zoomPx >= maxZoom) || (dir < 0 && zoomPx <= minZoom)) return;
       e.preventDefault();
       const now = Date.now();
       if (now - lock < 140) return;
       lock = now;
-      onZoomStep(e.deltaY < 0 ? 1 : -1);
+      onZoomStep(dir);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [onZoomStep]);
+  }, [onZoomStep, zoomPx]);
 
   const minuteFromClientY = (clientY: number) => {
     const rect = colRef.current?.getBoundingClientRect();
@@ -163,16 +173,21 @@ export function DayGrid({
     if (axis.isCollapsedMinute(min)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const at = snapMinutes(min);
-    setDraw({ from: at, to: at });
+    setDraw({ pointerId: e.pointerId, from: at, to: at });
   }
 
   function moveDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw) return;
+    if (!draw || e.pointerId !== draw.pointerId) return;
+    if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      setDraw(null);
+      return;
+    }
     setDraw({ ...draw, to: snapMinutes(minuteFromClientY(e.clientY)) });
   }
 
   function endDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw || !onCreateSlot) return;
+    if (!draw || e.pointerId !== draw.pointerId || !onCreateSlot) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     const { start, end } = normalizeSlotRange(draw.from, draw.to, DEFAULT_SNAP_MIN, 60);
     setDraw(null);
     const rect = colRef.current?.getBoundingClientRect();
@@ -190,6 +205,7 @@ export function DayGrid({
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setResize({
+      pointerId: e.pointerId,
       item,
       ref: itemRef(item),
       startMin: item.start_min as number,
@@ -198,16 +214,21 @@ export function DayGrid({
   }
 
   function moveResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize) return;
+    if (!resize || e.pointerId !== resize.pointerId) return;
     e.stopPropagation();
+    if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      setResize(null);
+      return;
+    }
     const raw = snapMinutes(minuteFromClientY(e.clientY));
     const nextEnd = Math.max(resize.startMin + DEFAULT_SNAP_MIN, Math.min(1440, raw));
     if (nextEnd !== resize.endMin) setResize({ ...resize, endMin: nextEnd });
   }
 
   function endResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize || !onResizeItem) return;
+    if (!resize || e.pointerId !== resize.pointerId || !onResizeItem) return;
     e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     const cur = resize;
     setResize(null);
     if (cur.endMin !== (cur.item.end_min as number)) {
@@ -283,14 +304,16 @@ export function DayGrid({
             onPointerMove={moveDraw}
             onPointerUp={endDraw}
             onPointerCancel={() => setDraw(null)}
+            onLostPointerCapture={() => setDraw(null)}
             onDragOver={(e) => { if (dragRef.current) e.preventDefault(); }}
             onDrop={(e) => {
               e.preventDefault();
               const d = dragRef.current;
               dragRef.current = null;
               if (!d || !onMoveItem) return;
-              const start = Math.min(1440 - d.duration, Math.max(0, snapMinutes(minuteFromClientY(e.clientY) - d.grabMin)));
-              onMoveItem(d.item, start, start + d.duration);
+              const maxStart = Math.max(0, Math.floor((1440 - d.duration) / DEFAULT_SNAP_MIN) * DEFAULT_SNAP_MIN);
+              const start = Math.min(maxStart, Math.max(0, snapMinutes(minuteFromClientY(e.clientY) - d.grabMin)));
+              onMoveItem(d.item, start, Math.min(1440, start + d.duration));
             }}
           >
             {/* Routine block bands */}
@@ -368,7 +391,8 @@ export function DayGrid({
               const startMin = i.start_min as number;
               const endMin = isResizing ? resize.endMin : (i.end_min as number);
               const top = axis.minuteToPx(startMin) + 1;
-              const height = Math.max(22, axis.minuteToPx(endMin) - top - 1);
+              const minCardH = Math.min(22, Math.max(14, Math.round(zoomPx * 0.45)));
+              const height = Math.max(minCardH, axis.minuteToPx(endMin) - top - 1);
               const wPct = 100 / cols;
               const state = itemState(i, cd);
               const subs = subtaskStat(i.checklist);
@@ -414,7 +438,7 @@ export function DayGrid({
                     top,
                     height,
                     left: `calc(${col * wPct}% + 4px)`,
-                    width: `calc(${wPct}% - 8px)`,
+                    width: `max(12px, calc(${wPct}% - 8px))`,
                     borderLeftColor: colour,
                     background: `color-mix(in srgb, ${colour} ${i.kind === "task" ? 9 : 14}%, var(--surface))`,
                   }}
@@ -438,7 +462,7 @@ export function DayGrid({
                   {detail && i.description && height >= 64 && (
                     <p className="mt-0.5 line-clamp-2 text-micro text-[var(--muted-foreground)]">{i.description}</p>
                   )}
-                  {editable && onResizeItem && height >= 32 && (
+                  {editable && onResizeItem && (height >= 32 || isResizing) && (
                     <div
                       data-resize-handle=""
                       aria-hidden="true"
@@ -446,6 +470,7 @@ export function DayGrid({
                       onPointerMove={moveResize}
                       onPointerUp={endResize}
                       onPointerCancel={() => setResize(null)}
+                      onLostPointerCapture={() => setResize(null)}
                       onClick={(e) => e.stopPropagation()}
                       className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize opacity-0 transition-opacity group-hover:opacity-100"
                     >

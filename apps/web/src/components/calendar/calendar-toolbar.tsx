@@ -289,7 +289,7 @@ export function CalendarBar(p: CalendarBarProps) {
             const r = e.currentTarget.getBoundingClientRect();
             p.onOpenCreate({ x: r.left, y: r.top, width: r.width, height: r.height });
           }}
-          className="mono inline-flex min-h-8 shrink-0 items-center gap-1 bg-[var(--accent)] px-2.5 text-[var(--accent-fg)] hover:opacity-90"
+          className="mono inline-flex min-h-8 shrink-0 items-center gap-1 border border-[var(--foreground)] bg-[var(--foreground)] px-2.5 text-[var(--background)] hover:opacity-90"
         >
           <Plus size={13} aria-hidden="true" />
           <span>Create</span>

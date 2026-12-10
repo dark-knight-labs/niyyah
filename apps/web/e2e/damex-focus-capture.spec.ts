@@ -325,14 +325,16 @@ test("triage keys: j/k pick, x ticks, Ctrl+Z undoes, e edits, 1 defers, w sends 
     await expect.poll(async () => (await getItem(request, b))?.scheduled_on ?? null).toBe(isoIn(0));
     expect(((await getItem(request, b)) as { target_week?: string | null } | undefined)?.target_week ?? null).toBeNull();
 
+    const cBefore = await getItem(request, c);
     await row(page, c).locator("p").first().click();
     await blur(page);
     await page.keyboard.press("Shift+Backspace");
     await expect(row(page, c)).toHaveCount(0);
-    await expect(page.getByTestId("undo-toast")).toContainText(`Deleted: ${c}`);
+    await expect(page.getByTestId("undo-toast")).toContainText(`Archived: ${c}`);
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
     await expect(row(page, c)).toBeVisible();
-    expect(await getItem(request, c)).toMatchObject({ title: c, stream: "studio", scheduled_on: isoIn(0) });
+    // Archiving (instead of hard delete) keeps the exact Task.id and Mac DeviceCapture client_id intact across Undo.
+    expect(await getItem(request, c)).toMatchObject({ id: cBefore?.id, title: c, stream: "studio", scheduled_on: isoIn(0) });
 
     await row(page, renamed).locator("p").first().click();
     await blur(page);
@@ -385,16 +387,16 @@ test("undo puts back the time, the lane and an old day: timed task to This week,
     await expect.poll(async () => (await getItem(request, piped))?.lane).toBe("now");
     expect(await getItem(request, piped)).toMatchObject({ lane: "now", scheduled_on: isoIn(0), start_min: 600, end_min: 660 });
 
-    // The same item deleted, then Undo: back in Now, on today, at 10:00.
+    // The same item archived via Shift+Backspace, then Undo: back in Now, on today, at 10:00 with the exact same id.
     await row(page, piped).locator("p").first().click();
     await blur(page);
     await page.keyboard.press("Shift+Backspace");
     await expect(row(page, piped)).toHaveCount(0);
-    await expect(toast).toContainText(`Deleted: ${piped}`);
+    await expect(toast).toContainText(`Archived: ${piped}`);
     await toast.getByRole("button", { name: /Undo/ }).click();
     await expect(row(page, piped)).toBeVisible();
     await expect.poll(async () => (await getItem(request, piped))?.start_min).toBe(600);
-    expect(await getItem(request, piped)).toMatchObject({ lane: "now", stream: "studio", scheduled_on: isoIn(0), start_min: 600, end_min: 660 });
+    expect(await getItem(request, piped)).toMatchObject({ id: p.id, lane: "now", stream: "studio", scheduled_on: isoIn(0), start_min: 600, end_min: 660 });
 
     // f on a finished row never takes the focus from the open one.
     await row(page, timed).locator("p").first().click();

@@ -22,6 +22,8 @@ interface Props {
   item: ItemData;
   streams: StreamMeta[];
   items: Items;
+  /** User's schedule timezone so deadlines match Focus Desk. */
+  tz?: string;
   pinned: boolean;
   onPin: () => void;
   onClose: () => void;
@@ -29,12 +31,14 @@ interface Props {
   onChanged?: () => void;
   /** An own item was moved to another day: the card follows it there. */
   onMoved?: (day: string) => void;
-  /** Archive an own item (with parent Undo support). */
+  /** Move an own item to another day with parent Undo support. */
+  onMoveDay?: (item: ItemData, fromDay: string, toDay: string) => Promise<void> | void;
+  /** Archive an own item (with parent Undo support; preserves Task.id & Mac DeviceCapture client_id). */
   onArchive?: (item: ItemData) => Promise<void> | void;
-  /** Duplicate an own item or Google event. */
+  /** Duplicate an own item. */
   onDuplicate?: (item: ItemData) => Promise<void> | void;
-  /** Delete an own item (with parent Undo support). */
-  onDelete?: (item: ItemData) => Promise<void> | void;
+  /** Called after a writable Google Calendar event is deleted (for parent Undo support). */
+  onGoogleDeleted?: (item: ItemData) => void;
   /** One column (a narrow side panel or popover) instead of two side by side from md up. */
   stacked?: boolean;
 }
@@ -137,9 +141,8 @@ function LinkField({ value, onSave }: { value: string | null | undefined; onSave
  * The details card of any item, own task or calendar event: status, weight, stream, tags, sub-tasks and notes for both.
  * An own item also has its title, day, time, link, capture metadata, Duplicate, Archive and Delete; a calendar item's title and time stay its calendar's.
  */
-export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChanged, onMoved, onArchive, onDuplicate, onDelete, stacked = false }: Props) {
+export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onChanged, onMoved, onMoveDay, onArchive, onDuplicate, onGoogleDeleted, stacked = false }: Props) {
   const [newTag, setNewTag] = useState("");
-  const [asked, setAsked] = useState(false);
   const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
   const [duplicating, setDuplicating] = useState(false);
   const [gone, setGone] = useState<string | null>(null);
@@ -148,8 +151,8 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
   const timed = isTimed(item);
   const tags = item.products;
   const subs = subtaskStat(item.checklist);
-  const { nowMs: timerNowMs, liveTick } = useLiveTimer(own && Boolean(item.timer_started_at));
-  const deadline = own ? formatDeadline(item.deadline_at, timerNowMs) : null;
+  const { nowMs: timerNowMs, liveTick } = useLiveTimer(own && Boolean(item.timer_started_at), own && Boolean(item.deadline_at));
+  const deadline = own ? formatDeadline(item.deadline_at, timerNowMs, tz) : null;
   const tracked = own ? liveTrackedSeconds(item.tracked_seconds, item.timer_started_at, timerNowMs) : { seconds: 0, running: false };
   const trackedText = tracked.running
     ? formatTrackedDuration(tracked.seconds, liveTick)
@@ -174,6 +177,7 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
       onClose();
       items.refetch();
       onChanged?.();
+      onGoogleDeleted?.(item);
     } catch (err) {
       setGone(err instanceof Error ? err.message : "Could not delete the event.");
       setRemoving(null);
@@ -225,7 +229,14 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
           <span className={label}>When</span>
           {own ? (
             <div className="grid gap-1.5">
-              <input type="date" value={day} aria-label="Day" onChange={(e) => { const to = e.target.value; if (to && to !== day) { onMoved?.(to); void items.move(item, day, to).then(after); } }}
+              <input type="date" value={day} aria-label="Day" onChange={(e) => {
+                const to = e.target.value;
+                if (to && to !== day) {
+                  onMoved?.(to);
+                  if (onMoveDay) void onMoveDay(item, day, to);
+                  else void items.move(item, day, to).then(after);
+                }
+              }}
                 className="mono min-h-7 w-fit border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-[var(--foreground)]" />
               <div className="flex flex-wrap items-center gap-2">
                 <Segments value={timed ? "timed" : "all"} label="When" options={[{ value: "all", label: "All day" }, { value: "timed", label: "Timed" }]}
@@ -326,20 +337,6 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
           {!own && item.event_id && (
             <button type="button" disabled={removing === "busy"} onClick={() => void removeGoogle()} onBlur={() => removing === "ask" && setRemoving(null)}
               className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>{removing === "ask" ? "Confirm delete" : "Delete Google event"}</button>
-          )}
-          {own && (
-            <button type="button"
-              onClick={() => {
-                if (asked) {
-                  onClose();
-                  if (onDelete) void onDelete(item);
-                  else void items.remove(item).then(after);
-                } else {
-                  setAsked(true);
-                }
-              }}
-              onBlur={() => setAsked(false)}
-              className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>{asked ? "Confirm delete" : "Delete"}</button>
           )}
         </div>
         {!own && <p className="text-xs text-[var(--muted-foreground)]">The {item.calendar ?? "outside"} calendar stays read-only. Status, weight, stream, tags, sub-tasks and notes are kept in Niyyah against this event.</p>}

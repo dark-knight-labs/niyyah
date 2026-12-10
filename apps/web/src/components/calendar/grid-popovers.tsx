@@ -25,24 +25,44 @@ const SEG = "mono min-h-7 px-2.5 text-[var(--muted-foreground)] hover:text-[var(
 const toMin = (hhmm: string) => (/^\d{2}:\d{2}$/.test(hhmm) ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)) : null);
 const hhmm = (min: number) => formatMinutes(Math.min(1439, Math.max(0, min)));
 
+/** True when `day` is a valid YYYY-MM-DD calendar date. */
+export function isIsoDate(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const d = new Date(`${day}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === day;
+}
+
+/** Safe day heading formatter — returns "Pick a date" instead of throwing when a date input is cleared. */
+export function safeFormatDay(day: string): string {
+  return isIsoDate(day) ? fmtDay(day, { weekday: "short", day: "numeric", month: "short" }) : "Pick a date";
+}
+
 /** Compute a viewport-clamped fixed position for an anchored popover beside a slot, button, or item. */
 export function computePopoverPos(
   anchor: PopoverAnchor | null,
   width = POPOVER_W,
   height = POPOVER_H,
   preferBelow = false,
+  viewport?: { width: number; height: number },
 ): { top: number; left: number } {
-  if (typeof window === "undefined") return { top: 96, left: 16 };
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const pad = 12;
-  // Keep item/grid popovers below the sticky top bar, day headers, and all-day row so those controls stay clickable.
-  const minTop = preferBelow ? 88 : 166;
+  const vw = viewport?.width ?? (typeof window === "undefined" ? 1280 : window.innerWidth);
+  const vh = viewport?.height ?? (typeof window === "undefined" ? 800 : window.innerHeight);
+  const pad = 8;
+  const usableW = Math.min(width, Math.max(160, vw - pad * 2));
+  const usableH = Math.min(height, Math.max(120, vh - pad * 2));
+  const maxTop = Math.max(pad, vh - usableH - pad);
+  const maxLeft = Math.max(pad, vw - usableW - pad);
+  // On tall desktop viewports, keep grid/item popovers below sticky headers; on short viewports never clip controls.
+  const minTop = preferBelow
+    ? Math.min(88, maxTop)
+    : vh >= usableH + 180
+      ? Math.min(166, maxTop)
+      : pad;
 
   if (!anchor) {
     return {
-      top: Math.max(minTop, Math.min(104, vh - height - pad)),
-      left: Math.max(pad, vw - width - 16),
+      top: Math.max(pad, Math.min(Math.max(minTop, 104), maxTop)),
+      left: Math.max(pad, Math.min(vw - usableW - 16, maxLeft)),
     };
   }
 
@@ -50,20 +70,20 @@ export function computePopoverPos(
     const rawTop = anchor.y + (anchor.height ?? 32) + 6;
     const rawLeft = anchor.x;
     return {
-      top: Math.max(minTop, Math.min(rawTop, vh - height - pad)),
-      left: Math.max(pad, Math.min(rawLeft, vw - width - pad)),
+      top: Math.max(pad, Math.min(Math.max(minTop, rawTop), maxTop)),
+      left: Math.max(pad, Math.min(rawLeft, maxLeft)),
     };
   }
 
   const rightEdge = anchor.x + (anchor.width ?? 0);
-  const fitsRight = rightEdge + 10 + width <= vw - pad;
-  const fitsLeft = anchor.x - 10 - width >= pad;
+  const fitsRight = rightEdge + 10 + usableW <= vw - pad;
+  const fitsLeft = anchor.x - 10 - usableW >= pad;
   const left = fitsRight
     ? rightEdge + 10
     : fitsLeft
-      ? anchor.x - 10 - width
-      : Math.max(pad, Math.min(anchor.x, vw - width - pad));
-  const top = Math.max(minTop, Math.min(anchor.y, vh - height - pad));
+      ? anchor.x - 10 - usableW
+      : Math.max(pad, Math.min(anchor.x, maxLeft));
+  const top = Math.max(pad, Math.min(Math.max(minTop, anchor.y), maxTop));
   return { top, left };
 }
 
@@ -110,6 +130,8 @@ export function CreateEventPopover({
   const [allDay, setAllDay] = useState(initialAllDay);
   const [start, setStart] = useState(hhmm(initialStartMin ?? fallback.start));
   const [end, setEnd] = useState(hhmm(initialEndMin ?? Math.min(1439, (initialStartMin ?? fallback.start) + 60)));
+  // Preserve drag-through-midnight 24:00 (1440) until the user edits the native time input (which caps at 23:59).
+  const [endAtMidnight, setEndAtMidnight] = useState(initialEndMin === 1440);
   const [stream, setStream] = useState("");
   const [notes, setNotes] = useState("");
   const [dest, setDest] = useState<"niyyah" | "google">("niyyah");
@@ -119,9 +141,18 @@ export function CreateEventPopover({
   const [pos, setPos] = useState<{ top: number; left: number }>(() => computePopoverPos(anchor, POPOVER_W, POPOVER_H, mode === "top-bar"));
 
   useLayoutEffect(() => {
-    const h = box.current?.offsetHeight ?? POPOVER_H;
-    const w = box.current?.offsetWidth ?? POPOVER_W;
-    setPos(computePopoverPos(anchor, w, h, mode === "top-bar"));
+    const place = () => {
+      const h = box.current?.offsetHeight ?? POPOVER_H;
+      const w = box.current?.offsetWidth ?? POPOVER_W;
+      setPos(computePopoverPos(anchor, w, h, mode === "top-bar"));
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
   }, [anchor, mode]);
 
   useEffect(() => {
@@ -144,18 +175,23 @@ export function CreateEventPopover({
   }, [onClose]);
 
   const toGoogle = dest === "google" && connected && !allDay;
+  const dateValid = isIsoDate(day);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const clean = title.trim();
     if (!clean || busy) return;
+    if (!dateValid) {
+      setError("Pick a valid date.");
+      return;
+    }
     setError(null);
 
     let sMin: number | null = null;
     let eMin: number | null = null;
     if (!allDay) {
       sMin = toMin(start);
-      eMin = toMin(end);
+      eMin = endAtMidnight && end === "23:59" ? 1440 : toMin(end);
       if (sMin === null || eMin === null || eMin <= sMin) {
         setError("End time must be after start time.");
         return;
@@ -194,12 +230,12 @@ export function CreateEventPopover({
       data-testid={mode === "top-bar" ? "topbar-create-popover" : "grid-create-popover"}
       data-shortcut-help=""
       style={{ top: pos.top, left: pos.left }}
-      className="fixed z-50 w-[min(21rem,calc(100vw-1.25rem))] border border-[var(--control-border)] bg-[var(--surface)] p-3.5 text-[var(--foreground)] shadow-xl"
+      className="fixed z-50 max-h-[calc(100vh-16px)] w-[min(21rem,calc(100vw-1rem))] overflow-y-auto border border-[var(--control-border)] bg-[var(--surface)] p-3.5 text-[var(--foreground)] shadow-xl"
     >
       <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
         <span className="mono inline-flex items-center gap-1.5 text-[var(--foreground)]">
           <CalendarPlus size={13} aria-hidden="true" className="text-[var(--accent)]" />
-          New · {fmtDay(day, { weekday: "short", day: "numeric", month: "short" })}
+          New · {safeFormatDay(day)}
         </span>
         <button type="button" onClick={onClose} aria-label="Close create popover"
           className="grid h-6 w-6 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]">
@@ -242,7 +278,7 @@ export function CreateEventPopover({
             </label>
             <label className="grid gap-1">
               <span className={LABEL}>End</span>
-              <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="End time" className={`${INPUT} font-mono text-xs`} />
+              <input type="time" value={end} onChange={(e) => { setEndAtMidnight(false); setEnd(e.target.value); }} aria-label="End time" className={`${INPUT} font-mono text-xs`} />
             </label>
           </div>
         )}
@@ -279,8 +315,8 @@ export function CreateEventPopover({
 
         <div className="mt-1 flex items-center justify-end gap-2 border-t border-[var(--border)] pt-2.5">
           <button type="button" onClick={onClose} className="mono min-h-8 border border-[var(--control-border)] px-3 text-[var(--foreground)] hover:bg-[var(--muted)]">Cancel</button>
-          <button type="submit" disabled={busy || !title.trim()}
-            className="mono min-h-8 bg-[var(--accent)] px-3.5 text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-45">
+          <button type="submit" disabled={busy || !title.trim() || !dateValid}
+            className="mono min-h-8 border border-[var(--foreground)] bg-[var(--foreground)] px-3.5 text-[var(--background)] hover:opacity-90 disabled:opacity-45">
             {busy ? "Saving…" : "Save"}
           </button>
         </div>
