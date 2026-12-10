@@ -36,9 +36,14 @@ async def streams_for(db: AsyncSession, user_id: int, today: date) -> list[Strea
     return [_stream(r) for r in rows]
 
 
-async def day_tasks(db: AsyncSession, user_id: int, day: date) -> list[dict]:
+def _kept(include_archived_done: bool):
+    """Active views hide every archived row; a report (`include_archived_done`) keeps archived wins, never archived open rows."""
+    return or_(Task.done.is_(True), Task.archived_at.is_(None)) if include_archived_done else Task.archived_at.is_(None)
+
+
+async def day_tasks(db: AsyncSession, user_id: int, day: date, include_archived_done: bool = False) -> list[dict]:
     rows = await _all(db, select(Task).where(
-        Task.user_id == user_id, Task.archived_at.is_(None), or_(Task.due_on == day, Task.scheduled_on == day, Task.start_on == day))
+        Task.user_id == user_id, _kept(include_archived_done), or_(Task.due_on == day, Task.scheduled_on == day, Task.start_on == day))
         .order_by(func.coalesce(Task.source_path, ""), Task.position))
     return [{"path": r.source_path or "", "line": r.id, "hash": "", "text": r.text, "done": r.done, "stream": r.stream, "products": list(r.products or []), "description": r.description or ""} for r in rows]
 
@@ -74,7 +79,7 @@ async def quarter_data(db: AsyncSession, user_id: int, label: str) -> dict | Non
 async def week_objectives(db: AsyncSession, user_id: int, week: str, streams: list[Stream]) -> list[dict]:
     """One {stream, text, done, checkpoint} per weekly stream, empty where nothing is stored (as parse_objectives does)."""
     stored = {r.stream: r for r in await _all(db, select(Task).where(
-        Task.user_id == user_id, Task.focus_week == week, Task.objective_text.is_not(None)))}
+        Task.user_id == user_id, Task.focus_week == week, Task.objective_text.is_not(None), Task.archived_at.is_(None)))}
     out = []
     for s in weekly_streams(streams):
         r = stored.get(s.id)
@@ -83,8 +88,8 @@ async def week_objectives(db: AsyncSession, user_id: int, week: str, streams: li
     return out
 
 
-async def pipeline_items(db: AsyncSession, user_id: int, today: date) -> dict[str, list[dict]]:
-    rows = await _all(db, select(Task).where(Task.user_id == user_id, Task.lane.is_not(None), Task.archived_at.is_(None))
+async def pipeline_items(db: AsyncSession, user_id: int, today: date, include_archived_done: bool = False) -> dict[str, list[dict]]:
+    rows = await _all(db, select(Task).where(Task.user_id == user_id, Task.lane.is_not(None), _kept(include_archived_done))
                       .order_by(Task.lane_position, Task.id))
     out: dict[str, list[dict]] = {}
     for r in rows:

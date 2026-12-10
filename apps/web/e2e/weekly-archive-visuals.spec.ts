@@ -316,3 +316,105 @@ test("no sideways overflow with the new visuals at 1440 and 390", async ({ page 
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `progress at ${size.width}`).toBeLessThanOrEqual(0);
   }
 });
+
+test("review r1 sweep: Enter on a control is that control, Undo lives inside the sweep (button and Ctrl+Z), global keys stay out", async ({ page, request }) => {
+  const before = await todays(request);
+  const won = uniq("R1 sweep won"), still = uniq("R1 sweep open");
+  const w = await addItem(request, { day: isoIn(0), text: won });
+  await patch(request, w.id, { status: "done" });
+  await addItem(request, { day: isoIn(0), text: still });
+  try {
+    await openDesk(page);
+    await blur(page);
+    await page.keyboard.press("Shift+A");
+    const sweep = page.getByTestId("sweep");
+    await expect(sweep).toHaveAttribute("data-stage", "1");
+    await sweep.getByRole("button", { name: "Keep them on the desk" }).focus();
+    await page.keyboard.press("Enter");                       // the focused button's own action, not the harvest
+    await expect(sweep).toHaveAttribute("data-stage", "2");
+    expect((await find(request, won))?.archived_at ?? null).toBeNull();
+
+    await page.keyboard.press("?");                           // the app's global keys stay out of an open sheet
+    await expect(page.getByTestId("shortcut-help")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+
+    const first = (await sweep.locator("[data-sweep-row] span").first().textContent())!.trim();
+    await sweep.focus();
+    await page.keyboard.press("a");
+    await expect(sweep.getByTestId("sweep-undo")).toContainText(`Archived: ${first}`);
+    await expect.poll(async () => (await find(request, first))?.archived_at ?? null).not.toBeNull();
+    await sweep.focus();
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await find(request, first))?.archived_at ?? null).toBeNull();
+
+    await sweep.focus();
+    await page.keyboard.press("a");
+    await expect(sweep.getByTestId("sweep-undo")).toBeVisible();
+    await sweep.getByTestId("sweep-undo").getByRole("button", { name: /Undo/ }).click();
+    await expect.poll(async () => (await find(request, first))?.archived_at ?? null).toBeNull();
+  } finally {
+    const ids = before.map((i) => i.id);
+    if (ids.length) await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "restore", ids } });
+    await removeByTitle(request, [won, still]);
+  }
+});
+
+test("review r1 history: a swept win stays in the Weekly report and the matrix; Archive restores a finished item as it was", async ({ page, request }) => {
+  const win = uniq("R1 swept win");
+  const w = await addItem(request, { day: isoIn(0), text: win, stream: "studio" });
+  await patch(request, w.id, { status: "done" });
+  await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "archive", ids: [w.id] } });
+  try {
+    await page.goto("/progress");
+    await expect(page.getByRole("region", { name: "Weekly report" })).toContainText(win, { timeout: 30_000 });
+
+    await openDesk(page);
+    await blur(page);
+    await page.keyboard.press("w");
+    await expect(page.getByTestId("domino-matrix").locator(`[data-matrix-cell="studio|${isoIn(0)}"]`)).toHaveAttribute("aria-label", /\d+ done/);
+    await expect(page.getByTestId("week-bucket")).not.toContainText(win);
+
+    await page.getByTestId("archive-trigger").click();
+    const sheet = page.getByTestId("archive-sheet");
+    await sheet.getByRole("textbox", { name: "Search the archive" }).fill(win);
+    await expect(sheet.getByRole("button", { name: `Restore to this week: ${win}` })).toHaveCount(0);   // never → Week for a finished item
+    await sheet.getByRole("button", { name: `Restore: ${win}` }).click();
+    await expect(sheet.locator("[data-archive-row]")).toHaveCount(0);
+    await expect.poll(async () => find(request, win)).toMatchObject({ archived_at: null, done: true, scheduled_on: isoIn(0) });
+    await page.keyboard.press("Escape");
+    await expect(row(page, win)).toBeVisible();               // back on its day, still done: never in limbo
+  } finally {
+    await removeByTitle(request, [win]);
+  }
+});
+
+for (const skin of ["paper", "oled"]) {
+  test(`review r1 skins: the new visuals resolve real colours on ${skin}`, async ({ page, context, request }) => {
+    await context.addInitScript((s) => localStorage.setItem("niy-skin", s), skin);
+    const heavy = uniq("Skin overflow");
+    await addItem(request, { day: isoIn(0), text: heavy, est_minutes: 1440 });
+    const empty = ["", "none", "rgba(0, 0, 0, 0)", "transparent"];
+    try {
+      await page.goto("/progress");
+      if (skin === "paper") await expect(page.locator("html")).not.toHaveAttribute("data-skin", "damex");   // the base set: no attribute
+      else await expect(page.locator("html")).toHaveAttribute("data-skin", skin);
+      const band = page.getByTestId("rhythm-band");
+      await expect(band).toBeAttached({ timeout: 30_000 });
+      const fill = await band.evaluate((el) => getComputedStyle(el).fill);
+      expect(empty, `rhythm band fill on ${skin}`).not.toContain(fill);
+      expect(fill, `rhythm band is not the SVG black fallback on ${skin}`).not.toBe("rgb(0, 0, 0)");
+
+      await openDesk(page);
+      const over = page.getByTestId("vessel-overflow");
+      await expect(over).toBeVisible();
+      const hatch = await page.getByTestId("capacity-vessel").evaluate((el) => [...el.querySelectorAll("*")].map((n) => getComputedStyle(n).backgroundImage).find((b) => b.includes("gradient")) ?? "");
+      expect(hatch, `overflow hatch on ${skin}`).toMatch(/gradient\(.*rgb/);
+      await blur(page);
+      await page.keyboard.press("w");
+      const tint = await page.getByTestId("domino-matrix").locator(`td:has([data-matrix-cell$="|${isoIn(0)}"])`).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(empty, `today's column tint on ${skin}`).not.toContain(tint);
+    } finally {
+      await removeByTitle(request, [heavy]);
+    }
+  });
+}

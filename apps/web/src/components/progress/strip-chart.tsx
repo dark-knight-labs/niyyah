@@ -45,7 +45,8 @@ export function StripChart({ map, dates, blocks, selected, onSelect, rhythm, ali
   const tipTotals = tipCol ? colTotals(map, tipCol) : null;
 
   const label = "flex w-[var(--lw)] shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-micro font-medium text-[var(--muted-foreground)]";
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.min(n - 1, Math.round(f * (n - 1))));
+  // Up to five date ticks, each column once (a 1-day range has one tick; an empty range none).
+  const ticks = n === 0 ? [] : [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.min(n - 1, Math.round(f * (n - 1)))))];
 
   return (
     <div className="relative [--lw:4.5rem] sm:[--lw:5.25rem]" tabIndex={0} role="application" aria-label="Time scrubber. Use the left and right arrow keys to move through days."
@@ -80,11 +81,11 @@ export function StripChart({ map, dates, blocks, selected, onSelect, rhythm, ali
             <span className={`${label} self-start pt-0.5`}>rhythm<br />14 days</span>
             <svg viewBox={`0 0 ${W} ${RH}`} preserveAspectRatio="none" className="h-full min-w-0 flex-1" role="img"
               aria-label={`14-day rhythm, mode-normalized: rest days keep it. Target band ${Math.round(BAND_LOW * 100)} to ${Math.round(BAND_HIGH * 100)} percent.`}>
-              <rect x={0} y={rhythmY(BAND_HIGH, RH)} width={W} height={rhythmY(BAND_LOW, RH) - rhythmY(BAND_HIGH, RH)} fill="var(--accent-soft)" data-testid="rhythm-band" />
-              <line x1={0} x2={W} y1={rhythmY(BAND_LOW, RH)} y2={rhythmY(BAND_LOW, RH)} stroke="var(--line-strong)" strokeDasharray="1 3" vectorEffect="non-scaling-stroke" />
+              <rect x={0} y={rhythmY(BAND_HIGH, RH)} width={W} height={rhythmY(BAND_LOW, RH) - rhythmY(BAND_HIGH, RH)} fill="var(--accent-light)" data-testid="rhythm-band" />
+              <line x1={0} x2={W} y1={rhythmY(BAND_LOW, RH)} y2={rhythmY(BAND_LOW, RH)} stroke="var(--control-border)" strokeDasharray="1 3" vectorEffect="non-scaling-stroke" />
               {cols.map((c, i) => (rhythm && c.dates.some((d) => rhythm.get(d)?.rest)
                 ? <rect key={c.end} x={i * COL + 3.5} y={RH - 3} width={3} height={1.5} fill="var(--muted-foreground)" /> : null))}
-              <path d={rhythmPath(rhythmCols, COL, RH)} fill="none" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" data-testid="rhythm-line" />
+              <path d={rhythmPath(rhythmCols, COL, RH)} fill="none" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" data-testid="rhythm-line" />
             </svg>
           </div>
         )}

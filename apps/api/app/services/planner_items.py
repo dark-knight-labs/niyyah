@@ -34,6 +34,8 @@ class ItemNotFound(LookupError):
 MAX_ESTIMATE_MIN = 1440
 MAX_BATCH = 200  # ids per batch or reorder call
 MAX_ARCHIVE_PAGE = 200
+MAX_ROLLOVERS = 32767  # rollover_count is a SmallInteger
+MAX_DAY_POSITION = 2_147_483_647
 BATCH_ACTIONS = ("archive", "restore", "move_today", "move_week", "done", "skip")
 
 
@@ -152,7 +154,8 @@ async def tasks_in_range(db: AsyncSession, user_id: int, first: date, last: date
     inside = lambda col: and_(col >= first, col <= last)  # noqa: E731
     rows = (await db.execute(select(Task).where(Task.user_id == user_id, Task.archived_at.is_(None),
                                                 or_(inside(Task.due_on), inside(Task.scheduled_on), inside(Task.start_on)))
-                             .order_by(func.coalesce(Task.source_path, ""), Task.position, Task.id))).scalars().all()
+                             .order_by(Task.day_position.is_(None), Task.day_position, func.coalesce(Task.source_path, ""), Task.position, Task.id))
+            ).scalars().all()
     out = []
     for task in rows:
         for day in sorted({d for d in (task.due_on, task.scheduled_on, task.start_on) if d is not None and first <= d <= last}):
@@ -178,12 +181,14 @@ async def overdue_tasks(db: AsyncSession, user_id: int, before: date) -> list[di
 
 
 async def week_items(db: AsyncSession, user_id: int, week: str, week_start: int) -> list[dict]:
-    """Every unarchived own item of one week: the weekly bucket (`target_week`, no day needed, stream or not) plus the items scheduled on
-    one of the week's seven days (under the user's week start). Each shows once, on its scheduled day or with no day. Open first."""
+    """One week's own items: the unarchived weekly bucket (`target_week`, no day needed, stream or not), the unarchived items scheduled
+    on one of the week's seven days (under the user's week start), and every item finished inside the week (`done_on`), archived
+    or not, so a Sweep never erases the week's done marks. An open archived item never shows. Each shows once. Open first."""
     first, last, label = week_bounds(week, week_start)
     rows = (await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.archived_at.is_(None), func.trim(Task.text) != "",
-        or_(Task.target_week == label, and_(Task.scheduled_on >= first, Task.scheduled_on <= last)),
+        Task.user_id == user_id, func.trim(Task.text) != "",
+        or_(and_(Task.archived_at.is_(None), or_(Task.target_week == label, and_(Task.scheduled_on >= first, Task.scheduled_on <= last))),
+            and_(Task.done.is_(True), Task.done_on >= first, Task.done_on <= last)),
     ).order_by(Task.done, func.coalesce(Task.day_position, Task.position), Task.id).limit(MAX_OVERDUE))).scalars().all()
     return [task_item(t, t.scheduled_on) for t in rows if not planner_work.is_objective_only(t)]
 
@@ -435,6 +440,8 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
     archived = fields.pop("archived", None)
     week_sent = "target_week" in fields
     week = clean_week(fields.pop("target_week", None))
+    if week is not None and (fields.get("day") is not None or fields.get("lane") is not None):
+        raise ValueError("an item is on a day, in a lane or in the week's bucket: send `target_week` without `day` or `lane`")
     if week is not None and planner_work.is_planning(task) and "lane" not in fields:
         raise ValueError("a pipeline item moves to this week with `lane`")
     if "lane" in fields:
@@ -462,7 +469,7 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
         task.scheduled_on = fields["day"]
         await slot_on_day(db, task, fields["day"])
         if was_open and old_day is not None and old_day < today <= fields["day"]:
-            task.rollover_count = (task.rollover_count or 0) + 1  # carried forward from an earlier day
+            task.rollover_count = min((task.rollover_count or 0) + 1, MAX_ROLLOVERS)  # carried forward from an earlier day
         if not week_sent:
             task.target_week = None  # on a day now: out of the weekly bucket
     if week_sent:
@@ -474,7 +481,10 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
     if "est_minutes" in fields:
         task.est_minutes = clean_estimate(fields["est_minutes"])
     if "day_position" in fields:
-        task.day_position = fields["day_position"]
+        position = fields["day_position"]
+        if position is not None and (type(position) is not int or not 0 <= position <= MAX_DAY_POSITION):
+            raise ValueError(f"day_position must be 0-{MAX_DAY_POSITION}")
+        task.day_position = position
     if planning and "stream" in fields:
         await planner_work.set_row_stream(db, user_id, task, fields["stream"], today)
         fields = {k: v for k, v in fields.items() if k != "stream"}
@@ -495,6 +505,10 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
         task.completed_at = _now()
     elif not task.done:
         task.completed_at = None
+    if archived is None and was_done and not task.done and task.archived_at is not None:
+        task.archived_at = None  # reopened from a report or the log: back in the active views, not open and invisible
+    if archived and task.archived_at is None and task.focus_week is not None:
+        await planner_work.clear_focus(db, task)  # the week's objective stays, on a row of its own; no hidden small domino
     if archived is not None:
         task.archived_at = (task.archived_at or _now()) if archived else None
     await db.flush()
@@ -503,7 +517,7 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
 
 async def archived_items(db: AsyncSession, user_id: int, q: str, stream: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
     """The user's archived items, newest archive first; `q` matches the title (case-insensitive, its % and _ taken literally)."""
-    where = [Task.user_id == user_id, Task.archived_at.is_not(None)]
+    where = [Task.user_id == user_id, Task.archived_at.is_not(None), or_(Task.lane.is_not(None), Task.focus_week.is_(None))]
     q = q.strip()
     if q:
         where.append(Task.text.ilike(f"%{escape_like(q)}%", escape="\\"))
@@ -536,6 +550,8 @@ async def batch_items(db: AsyncSession, user_id: int, action: str, ids: list[int
     default this week; a pipeline item goes to its stream's Now instead) / done / skip (a pipeline item goes to Someday)."""
     if action not in BATCH_ACTIONS:
         raise ValueError(f"unknown action '{action}'")
+    if action == "restore" and day is not None and target_week is not None:
+        raise ValueError("restore to a `day` or to a `target_week`, not both")
     week = clean_week(target_week) or week_for(today, week_start)[2]
     out = []
     for task_id in await _own_tasks(db, user_id, ids):
@@ -585,7 +601,7 @@ async def undated_items(db: AsyncSession, user_id: int) -> list[dict]:
         Task.user_id == user_id, Task.lane.is_not(None), Task.archived_at.is_(None), Task.due_on.is_(None), Task.scheduled_on.is_(None),
         Task.start_on.is_(None), func.trim(Task.text) != "").order_by(Task.stream, Task.lane_position, Task.id))).scalars().all())
     counts = dict((await db.execute(select(Task.parent_id, func.count(Task.id)).where(
-        Task.user_id == user_id, Task.parent_id.in_([r.id for r in rows])).group_by(Task.parent_id))).all()) if rows else {}
+        Task.user_id == user_id, Task.archived_at.is_(None), Task.parent_id.in_([r.id for r in rows])).group_by(Task.parent_id))).all()) if rows else {}
     return [{**task_item(r, None), "pieces": counts.get(r.id, 0), "origin": r.origin} for r in rows]
 
 

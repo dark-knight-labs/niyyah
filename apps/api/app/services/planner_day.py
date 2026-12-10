@@ -165,6 +165,8 @@ def set_status(task: Task, status: str, today: date) -> None:
         task.completed_at = datetime.now(timezone.utc)
     elif not task.done:
         task.completed_at = None
+        if was_done:
+            task.archived_at = None  # a swept win reopened (the report's tick): back on the desk, never open and hidden
 
 
 async def set_task_done(db, user_id: int, task_id: int, done: bool, today: date, *, week_start: int) -> None:

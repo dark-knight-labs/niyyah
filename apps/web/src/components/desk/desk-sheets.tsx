@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatMinutes } from "@/lib/routine";
 import { vaultApi } from "@/lib/vault-api";
 import type { ItemData } from "@/lib/vault-types";
+import type { Undo } from "@/components/desk/undo-toast";
 
 const QUIET_BTN = "mono min-h-8 border border-[var(--control-border)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-40";
 /** The one filled action: ink fill, paper text (no QUIET_BTN text colour to fight with). */
@@ -13,6 +14,12 @@ const SHEET = "fixed left-1/2 top-[10vh] z-50 max-h-[80vh] w-[min(36rem,calc(100
 const OVERLAY = "fixed inset-0 z-40 bg-[color-mix(in_srgb,var(--background)_60%,transparent)]";
 const DISSOLVE_MS = 300;
 
+/** A text field has the key (the sheet's own keys stay out of it). */
+function inField(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+}
+
 export type SweepMove = "tomorrow" | "week" | "archive";
 
 export interface Tomorrow { fajr: number | null; firstBlock: { label: string; start: number } | null }
@@ -20,43 +27,56 @@ export interface Tomorrow { fajr: number | null; firstBlock: { label: string; st
 /**
  * The Evening / Weekly Sweep (Shift+A): 1. harvest today's finished items into the Archive in one go (a paper-stack dissolve),
  * 2. zero-guilt triage of what is still open ([1] Tomorrow, [w] This week, [a] Archive), 3. a Clean Slate with tomorrow's Fajr and
- * first block. Every step has the desk's 5 s Undo.
+ * first block. Every step has the desk's 5 s Undo, inside the sheet (the button, or Cmd/Ctrl+Z); a refused write shows here too.
+ * `data-shortcut-help` keeps the app's global keys (?, g p, c) out while it is open.
  */
-export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onArchiveDone, onTriage }: {
+export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onArchiveDone, onTriage, undo, error }: {
   open: boolean; onOpenChange: (open: boolean) => void; done: ItemData[]; openItems: ItemData[]; tomorrow: Tomorrow;
-  onArchiveDone: () => Promise<void>; onTriage: (item: ItemData, move: SweepMove) => Promise<void>;
+  onArchiveDone: () => Promise<boolean>; onTriage: (item: ItemData, move: SweepMove) => Promise<boolean>; undo: Undo; error: string | null;
 }) {
   const [skipHarvest, setSkipHarvest] = useState(false);
   const [dissolving, setDissolving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (open) { setSkipHarvest(false); setDissolving(false); } }, [open]);   // eslint-disable-line react-hooks/set-state-in-effect -- a fresh sweep each time it opens
+  useEffect(() => { if (open) { setSkipHarvest(false); setDissolving(false); setFailed(false); } }, [open]);   // eslint-disable-line react-hooks/set-state-in-effect -- a fresh sweep each time it opens
   const stage = done.length > 0 && !skipHarvest ? 1 : openItems.length > 0 ? 2 : 3;
 
   async function harvest() {
     if (busy || !done.length) return;
     setBusy(true);
+    setFailed(false);
     setDissolving(true);
     await new Promise((r) => setTimeout(r, DISSOLVE_MS));
-    try { await onArchiveDone(); } finally { setBusy(false); setDissolving(false); }
+    try { setFailed(!(await onArchiveDone())); } finally { setBusy(false); setDissolving(false); }
   }
   async function triage(item: ItemData, move: SweepMove) {
     if (busy) return;
     setBusy(true);
-    try { await onTriage(item, move); } finally { setBusy(false); box.current?.focus(); }
+    setFailed(false);
+    try { setFailed(!(await onTriage(item, move))); } finally { setBusy(false); box.current?.focus(); }
   }
+  const problem = failed ? error ?? "Could not save" : null;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className={OVERLAY} />
-        <Dialog.Content ref={box} data-testid="sweep" data-stage={stage} aria-describedby={undefined} className={SHEET} tabIndex={-1}
+        <Dialog.Content ref={box} data-testid="sweep" data-stage={stage} data-shortcut-help="" aria-describedby={undefined} className={SHEET} tabIndex={-1}
           onOpenAutoFocus={(e) => { e.preventDefault(); box.current?.focus(); }}
           onKeyDown={(e) => {
-            if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
-            if (stage === 1 && e.key === "Enter") { e.preventDefault(); void harvest(); }
+            if (inField(e.target)) return;
+            if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {
+              if (undo.active) { e.preventDefault(); void undo.run(); }
+              return;
+            }
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            // Enter on a focused control (Keep them, ×, a row button) is that control's own click, never the harvest.
+            const onControl = (e.target as HTMLElement | null)?.closest?.("button, a, [role=button], input, textarea, select");
+            if (stage === 1 && e.key === "Enter" && !onControl) { e.preventDefault(); void harvest(); }
             else if (stage === 2 && openItems[0]) {
-              const m: SweepMove | null = e.key === "1" ? "tomorrow" : e.key === "w" ? "week" : e.key === "a" ? "archive" : null;
+              const key = e.key.toLowerCase();   // CapsLock safe
+              const m: SweepMove | null = key === "1" ? "tomorrow" : key === "w" ? "week" : key === "a" ? "archive" : null;
               if (m) { e.preventDefault(); void triage(openItems[0], m); }
             }
           }}>
@@ -64,6 +84,13 @@ export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onAr
             <Dialog.Title className="mono text-[var(--muted-foreground)]">Sweep · {stage === 3 ? "clean slate" : `step ${stage} of 2`}</Dialog.Title>
             <Dialog.Close aria-label="Close" className="mono px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</Dialog.Close>
           </div>
+          {problem && <p role="alert" data-testid="sweep-error" className="mb-3 border-l-2 border-[var(--destructive)] pl-3 text-small text-[var(--destructive)]">{problem}</p>}
+          {(undo.label || undo.error) && (
+            <div role="status" aria-live="polite" data-testid="sweep-undo" className="mb-3 flex items-center gap-3 border border-[var(--control-border)] px-3 py-1.5 text-small">
+              <span className="min-w-0 flex-1 truncate">{undo.error ?? undo.label}</span>
+              {undo.label && <button type="button" onClick={() => void undo.run()} className="mono shrink-0 underline-offset-4 hover:underline">Undo <kbd className="opacity-80">⌘Z</kbd></button>}
+            </div>
+          )}
 
           {stage === 1 && (
             <section aria-label="Harvest">
@@ -71,7 +98,7 @@ export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onAr
               <p className="mt-1 text-small text-[var(--muted-foreground)]">Bank the wins: they leave the desk for the Archive and still count on Progress.</p>
               <ul className="mt-3 grid" data-testid="sweep-wins">
                 {done.map((i, n) => (
-                  <li key={i.id} className={`border-b border-[var(--border)] py-1.5 text-small line-through decoration-[var(--line-strong)] ${dissolving ? "niy-dissolve" : ""}`}
+                  <li key={i.id} className={`border-b border-[var(--border)] py-1.5 text-small line-through decoration-[var(--control-border)] ${dissolving ? "niy-dissolve" : ""}`}
                     style={dissolving ? { animationDelay: `${Math.min(n, 6) * 40}ms` } : undefined}>{i.title}</li>
                 ))}
               </ul>
@@ -79,7 +106,7 @@ export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onAr
                 <button type="button" className={PRIMARY_BTN} disabled={busy} onClick={() => void harvest()}>
                   Archive {done.length} completed <kbd className="opacity-80">↵</kbd>
                 </button>
-                <button type="button" className={QUIET_BTN} onClick={() => setSkipHarvest(true)}>Keep them on the desk</button>
+                <button type="button" className={QUIET_BTN} disabled={busy} onClick={() => setSkipHarvest(true)}>Keep them on the desk</button>
               </div>
             </section>
           )}
@@ -120,9 +147,12 @@ export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onAr
   );
 }
 
+const PAGE = 50;
+
 /**
- * The searchable Archive: every archived item, newest first. Search by title, filter by stream, Restore to Today or This week, or
- * delete for good (asks once more). Deleting is only here (and Shift+Backspace on the desk).
+ * The searchable Archive: every archived item, newest first (50 a page, Load more). Search by title, filter by stream. An open item
+ * restores to Today or This week; a finished one restores as it was (its day, its lane) or reopens onto Today, so nothing restored is
+ * ever left out of every view. Delete for good asks once more. Deleting is only here (and Shift+Backspace on the desk).
  */
 export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChanged }: {
   open: boolean; onOpenChange: (open: boolean) => void; streams: { id: string; label: string }[]; today: string; week: string; onChanged: () => void;
@@ -133,36 +163,43 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
+  const [pages, setPages] = useState(1);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     let live = true;
     const t = setTimeout(() => {
-      vaultApi.archive(q, stream || undefined).then((d) => { if (live) { setData(d); setError(null); } })
+      vaultApi.archive(q, stream || undefined, PAGE * pages, 0).then((d) => { if (live) { setData(d); setError(null); } })
         .catch((err) => { if (live) setError(err instanceof Error ? err.message : "Could not load the archive"); });
     }, 150);
     return () => { live = false; clearTimeout(t); };
-  }, [open, q, stream, tick]);
+  }, [open, q, stream, tick, pages]);
 
   async function act(write: () => Promise<unknown>) {
+    if (busy) return;
+    setBusy(true);
     setError(null);
-    try { await write(); setConfirm(null); setTick((n) => n + 1); onChanged(); } catch (err) { setError(err instanceof Error && err.message ? err.message : "Could not save"); }
+    try { await write(); setConfirm(null); setTick((n) => n + 1); onChanged(); } catch (err) { setError(err instanceof Error && err.message ? err.message : "Could not save"); } finally { setBusy(false); }
   }
-  const restore = (i: ItemData, to: "today" | "week") => act(() => vaultApi.patchItem(i.id!, to === "today" || i.lane ? { archived: false, day: today } : { archived: false, target_week: week }));
+  const restore = (i: ItemData, to: "today" | "week" | "as-was" | "reopen") => act(() => vaultApi.patchItem(i.id!,
+    to === "as-was" ? { archived: false }
+      : to === "reopen" ? { archived: false, status: "open", day: today }
+        : to === "today" || i.lane ? { archived: false, day: today } : { archived: false, target_week: week }));
 
   return (
     <Dialog.Root open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) setConfirm(null); }}>
       <Dialog.Portal>
         <Dialog.Overlay className={OVERLAY} />
-        <Dialog.Content data-testid="archive-sheet" aria-describedby={undefined} className={SHEET}>
+        <Dialog.Content data-testid="archive-sheet" data-shortcut-help="" aria-describedby={undefined} className={SHEET}>
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="mono text-[var(--muted-foreground)]">Archive{data ? ` · ${data.total}` : ""}</Dialog.Title>
             <Dialog.Close aria-label="Close" className="mono px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</Dialog.Close>
           </div>
           <div className="flex flex-wrap gap-2">
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search archived items…" aria-label="Search the archive" maxLength={200}
+            <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setPages(1); }} placeholder="Search archived items…" aria-label="Search the archive" maxLength={200}
               className="min-w-0 flex-1 border-0 border-b border-[var(--control-border)] bg-transparent py-1.5 text-small outline-none" />
-            <select value={stream} onChange={(e) => setStream(e.target.value)} aria-label="Filter by stream"
+            <select value={stream} onChange={(e) => { setStream(e.target.value); setPages(1); }} aria-label="Filter by stream"
               className="min-h-8 border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-xs text-[var(--foreground)]">
               <option value="">All streams</option>
               {streams.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -179,17 +216,32 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
                         <span className={`block break-words text-small ${i.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{i.title}</span>
                         <span className="font-mono text-micro text-[var(--muted-foreground)]">{[i.stream ? `@${streams.find((s) => s.id === i.stream)?.label ?? i.stream}` : null, i.archived_at ? `archived ${i.archived_at.slice(0, 10)}` : null].filter(Boolean).join(" · ")}</span>
                       </span>
-                      <span className="flex gap-1">
-                        <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} onClick={() => void restore(i, "today")} aria-label={`Restore to today: ${i.title}`}>Restore → Today</button>
-                        {!i.lane && <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} onClick={() => void restore(i, "week")} aria-label={`Restore to this week: ${i.title}`}>→ Week</button>}
+                      <span className="flex flex-wrap gap-1">
+                        {i.done || (i.lane && !i.day) ? (
+                          // Finished, or an undated pipeline item: back where it was (its day, its lane), still done; or reopen it onto Today.
+                          <>
+                            <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "as-was")} aria-label={`Restore: ${i.title}`}>Restore</button>
+                            <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, i.done ? "reopen" : "today")} aria-label={`${i.done ? "Reopen" : "Restore"} to today: ${i.title}`}>{i.done ? "Reopen → Today" : "→ Today"}</button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "today")} aria-label={`Restore to today: ${i.title}`}>Restore → Today</button>
+                            {!i.lane && <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "week")} aria-label={`Restore to this week: ${i.title}`}>→ Week</button>}
+                          </>
+                        )}
                         {confirm === i.id
-                          ? <button type="button" className={`${QUIET_BTN} min-h-7 border-[var(--error)] px-2 text-[var(--error)]`} onClick={() => void act(() => vaultApi.removeItem(i.id!))} aria-label={`Confirm delete: ${i.title}`}>Delete for good</button>
-                          : <button type="button" className={`${QUIET_BTN} min-h-7 px-2 text-[var(--muted-foreground)]`} onClick={() => setConfirm(i.id)} aria-label={`Delete: ${i.title}`}>Delete</button>}
+                          ? <button type="button" className={`${QUIET_BTN} min-h-7 border-[var(--destructive)] px-2 text-[var(--destructive)]`} disabled={busy} onClick={() => void act(() => vaultApi.removeItem(i.id!))} aria-label={`Confirm delete: ${i.title}`}>Delete for good</button>
+                          : <button type="button" className={`${QUIET_BTN} min-h-7 px-2 text-[var(--muted-foreground)]`} disabled={busy} onClick={() => setConfirm(i.id)} aria-label={`Delete: ${i.title}`}>Delete</button>}
                       </span>
                     </li>
                   ))}
                 </ul>
               )}
+          {data && data.total > data.items.length && (
+            <button type="button" className={`${QUIET_BTN} mt-3`} onClick={() => setPages((n) => n + 1)} data-testid="archive-more">
+              Load more · {data.total - data.items.length} left
+            </button>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

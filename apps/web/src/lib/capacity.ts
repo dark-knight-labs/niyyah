@@ -43,7 +43,8 @@ function subtract(spans: Span[], cut: Span[]): Span[] {
 export function freeMinutes(day: ResolvedDay, nowMin: number, events: readonly { start_min: number | null; end_min: number | null; all_day: boolean }[] = []): number {
   const blocks = merge(day.blocks.filter((b) => !REST_BLOCK.test(b.block)).map((b) => [Math.max(b.startMin, nowMin), Math.min(b.endMin, 1440)] as Span).filter(([s, e]) => e > s));
   const prayers = Object.values(day.prayers).map((p) => [p, p + PRAYER_GAP] as Span);
-  const timed = events.filter((e) => !e.all_day && e.start_min !== null && e.end_min !== null).map((e) => [e.start_min!, e.end_min!] as Span);
+  // A malformed event (end at or before start) cuts nothing: an inverted span would double-count in subtract().
+  const timed = events.filter((e) => !e.all_day && e.start_min !== null && e.end_min !== null && e.end_min > e.start_min).map((e) => [e.start_min!, e.end_min!] as Span);
   return subtract(blocks, [...prayers, ...timed]).reduce((sum, [s, e]) => sum + (e - s), 0);
 }
 
@@ -73,7 +74,8 @@ export function vessel(open: readonly ItemData[], opts: { day: ResolvedDay | nul
   const scheduled = !!opts.day && opts.day.blocks.length > 0;
   const kind = scheduled ? "minutes" : "units";
   const factor = MODE_FACTOR[opts.mode ?? "full"] ?? 1;
-  const capacity = scheduled ? Math.round(freeMinutes(opts.day!, opts.nowMin, opts.events) * factor) : UNIT_CAPACITY;
+  // The mode shrinks both: minutes on a scheduled day, the five-item fallback without one (an off day holds nothing).
+  const capacity = Math.round((scheduled ? freeMinutes(opts.day!, opts.nowMin, opts.events) : UNIT_CAPACITY) * factor);
   let at = 0;
   const slices = open.filter((i) => i.id !== null).map((i) => {
     const amount = kind === "minutes" ? itemMinutes(i) : 1;

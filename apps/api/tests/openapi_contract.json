@@ -1793,7 +1793,8 @@
  },
  "GET /api/v1/vault/day/{day}/tasks": {
   "params": [
-   "path:day*"
+   "path:day*",
+   "query:include_archived_done"
   ],
   "request": null,
   "response": {
@@ -2936,7 +2937,9 @@
   }
  },
  "GET /api/v1/vault/pipelines": {
-  "params": [],
+  "params": [
+   "query:include_archived_done"
+  ],
   "request": null,
   "response": {
    "properties": {

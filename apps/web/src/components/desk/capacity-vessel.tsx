@@ -3,7 +3,7 @@
 import { type Vessel, vesselAmount } from "@/lib/capacity";
 
 const DEEP = "color-mix(in srgb, var(--accent) 72%, var(--ink, var(--foreground)))";
-const HATCH = "repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 5px)";
+const HATCH = "repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-light) 2px 5px)";
 
 /**
  * The Prayer-Aware Daily Capacity Vessel: a 7px hairline vessel with the mode ceiling as a crisp vertical hairline. Plum up to 85%,
@@ -25,13 +25,13 @@ export function CapacityVessel({ v, hoverId, relief, onRelief }: { v: Vessel; ho
         <span className="font-mono text-micro tabular-nums text-[var(--muted-foreground)]">{summary}</span>
         {v.over > 0 && (
           <button type="button" onClick={onRelief} aria-pressed={relief} data-testid="vessel-overflow"
-            className="ml-auto font-mono text-micro text-[var(--error)] underline-offset-4 hover:underline aria-pressed:underline">
+            className="ml-auto font-mono text-micro text-[var(--destructive)] underline-offset-4 hover:underline aria-pressed:underline">
             +{vesselAmount(v.over, v.kind)} over today&apos;s capacity{relief ? " · relief on" : ""}
           </button>
         )}
       </div>
       <div className="relative h-[7px] w-full border border-[var(--control-border)] bg-[var(--paper,var(--background))]" role="meter"
-        aria-label="Today's capacity" aria-valuemin={0} aria-valuemax={v.capacity} aria-valuenow={v.load} aria-valuetext={summary}>
+        aria-label="Today's capacity" aria-valuemin={0} aria-valuemax={scale} aria-valuenow={v.load} aria-valuetext={summary}>
         {v.slices.map((s) => {
           const inside = Math.max(0, Math.min(s.amount, v.capacity - s.start));
           const outside = s.amount - inside;

@@ -43,6 +43,7 @@ describe("capacity vessel", () => {
     expect(freeMinutes(d, 600)).toBe(120 + 120);              // 10:00-12:00 and 13:00-15:00
     expect(freeMinutes(d, 600, [{ start_min: 660, end_min: 690, all_day: false }, { start_min: null, end_min: null, all_day: true }])).toBe(210);
     expect(freeMinutes(day([[700, 760]], { dhuhr: 720 }), 0)).toBe(40);   // a 20-minute prayer gap inside a block
+    expect(freeMinutes(d, 600, [{ start_min: 690, end_min: 660, all_day: false }])).toBe(240);   // an inverted event cuts nothing
   });
 
   it("weighs items by est_minutes, then the legacy note, then 30", () => {
@@ -68,6 +69,8 @@ describe("capacity vessel", () => {
     expect(v.slices.map((s) => s.start)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(vesselAmount(1, "units")).toBe("1 item");
     expect(vesselAmount(75, "minutes")).toBe("1h 15m");
+    expect(vessel([task()], { day: null, nowMin: 600, mode: "minimal" }).capacity).toBe(2);   // the mode shrinks the fallback too
+    expect(vessel([task()], { day: null, nowMin: 600, mode: "off" })).toMatchObject({ capacity: 0, state: "over" });
   });
 
   it("relief triage picks the lightest-weight, longest items until the overflow is covered", () => {
@@ -143,7 +146,9 @@ describe("14-day rhythm strip", () => {
     expect(rhythmY(1, 28)).toBe(2);
     expect(rhythmY(0, 28)).toBe(26);
     expect(rhythmY(2, 28)).toBe(2);                           // clamped
-    expect(rhythmPath([null, 0.5, 1, null, 0], 10, 28)).toBe("M15.0 14.0 L25.0 2.0 M45.0 26.0");
+    expect(rhythmPath([null, 0.5, 1, null, 0], 10, 28)).toBe("M15.0 14.0 L25.0 2.0 M42.0 26.0 L48.0 26.0");   // a lone value: a short dash
+    expect(rhythmPath([0.5], 10, 28)).toBe("M2.0 14.0 L8.0 14.0");
+    expect(rhythmPath([], 10, 28)).toBe("");
     expect(latestRhythm([r(dates[0], 0.4), r(dates[1], null), r(dates[2], 0.9)], dates[1])).toBe(0.4);
   });
 });
@@ -154,5 +159,20 @@ describe("Damex tokens only in the B-165 iteration 2 visuals", () => {
     const src = readFileSync(join(__dirname, "..", f), "utf8");
     expect(src).not.toMatch(/#[0-9a-fA-F]{3,8}\b(?![\w-])/);
     expect(src).not.toMatch(/\b(?:rgba?|hsla?)\(/);
+  });
+
+  // Review r1 P1-6: a token only Damex defines (--accent-soft, --error, --line-strong, --ink ...) resolves to nothing on the other
+  // eight skins (an SVG fill falls back to black). Every token used bare must be in the base :root block every skin inherits.
+  const css = readFileSync(join(__dirname, "..", "app/globals.css"), "utf8");
+  const baseBlock = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
+  const base = new Set([...baseBlock.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+  it("the base skin defines the canonical tokens the visuals use", () => {
+    for (const t of ["--accent", "--accent-light", "--destructive", "--control-border", "--muted-foreground", "--foreground", "--background", "--surface"]) expect(base.has(t), t).toBe(true);
+  });
+  it.each([...files, "components/desk/focus-desk.tsx"])("%s uses no skin-specific token without a fallback", (f) => {
+    const src = readFileSync(join(__dirname, "..", f), "utf8");
+    const own = (t: string) => src.includes(`"${t}"`) || src.includes(`${t}:`);   // a property the component sets itself (e.g. --lw)
+    const bare = [...src.matchAll(/var\((--[\w-]+)\s*\)/g)].map((m) => m[1]).filter((t) => !base.has(t) && !own(t));
+    expect(bare).toEqual([]);
   });
 });

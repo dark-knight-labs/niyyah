@@ -56,7 +56,8 @@ export const vaultApi = {
   setMode: (day: string, mode: string) => api.put<VaultEditData>(`/vault/day/${day}/mode`, { mode }),
   setVote: (day: string, block: string, stars: number) => api.put<VaultEditData>(`/vault/day/${day}/vote`, { block, stars }),
   addNote: (day: string, section: string, span: string, text: string) => api.post<VaultEditData>(`/vault/day/${day}/notes`, { section, span, text }),
-  tasks: (day: string) => api.get<VaultTaskData[]>(`/vault/day/${day}/tasks`),
+  /** `includeArchivedDone`: keep archived finished tasks (reports; a swept win is still a win). Active views leave it off. */
+  tasks: (day: string, includeArchivedDone = false) => api.get<VaultTaskData[]>(`/vault/day/${day}/tasks${includeArchivedDone ? "?include_archived_done=true" : ""}`),
   addTask: (day: string, text: string, stream: string | null = null) => api.post<VaultEditData>(`/vault/day/${day}/tasks`, { text, stream }),
   setTaskStream: (task: VaultTaskData, stream: string | null) => api.put<VaultEditData>("/vault/tasks/stream", { line: task.line, stream }),
   describeTask: (task: VaultTaskData, description: string) => api.put<VaultEditData>("/vault/tasks/description", { line: task.line, description }),
@@ -95,7 +96,7 @@ export const vaultApi = {
     api.put<VaultEditData>("/vault/pipeline/description", { stream, line: item.line, hash: item.hash, description }),
   blockPipelineItem: (stream: string, item: PipelineItemData, ids: string[]) =>
     api.put<VaultEditData>("/vault/pipeline/blocked-by", { stream, line: item.line, hash: item.hash, ids }),
-  pipelines: () => api.get<PipelinesData>("/vault/pipelines"),
+  pipelines: (includeArchivedDone = false) => api.get<PipelinesData>(`/vault/pipelines${includeArchivedDone ? "?include_archived_done=true" : ""}`),
   addPipelineItems: (stream: string, texts: string[], lane: Lane = "backlog", descriptions?: string[]) =>
     api.post<VaultEditData>(`/vault/pipeline/${stream}/items`, { texts, lane, descriptions }),
   movePipelineItem: (stream: string, item: PipelineItemData, lane: Lane) =>

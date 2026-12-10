@@ -21,14 +21,18 @@ function dedupe(list: ItemData[]): ItemData[] {
   return list.filter((i) => (seen.has(i.id!) ? false : (seen.add(i.id!), true)));
 }
 
-/** Open before finished; then a saved order, then timed by start, then heavier first, then as the server listed them. The focus item is left out (it sits above). */
+/**
+ * Open before finished; then rows with a saved order (Alt+↑/↓), by it, before rows without one; then timed by start, then heavier
+ * first, then as the server listed them. Each key is a total tier, so the comparator is a strict weak order (no cycles between a
+ * saved order and weight or time). The focus item is left out (it sits above).
+ */
 export function sortToday(list: readonly ItemData[], focusId: number | null): ItemData[] {
   return list
     .map((item, n) => ({ item, n }))
     .filter(({ item }) => item.id !== focusId)
     .sort((a, b) => Number(a.item.status !== "open") - Number(b.item.status !== "open")
-      // A saved order (Alt+↑/↓) wins among open rows that both carry one.
-      || (a.item.day_position != null && b.item.day_position != null ? a.item.day_position - b.item.day_position : 0)
+      || Number(a.item.day_position == null) - Number(b.item.day_position == null)
+      || (a.item.day_position ?? 0) - (b.item.day_position ?? 0)
       || Number(a.item.start_min === null) - Number(b.item.start_min === null)
       || (a.item.start_min ?? 0) - (b.item.start_min ?? 0)
       || b.item.weight - a.item.weight

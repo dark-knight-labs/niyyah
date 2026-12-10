@@ -33,7 +33,7 @@ def is_objective_only(task: Task) -> bool:
 
 async def item_row(db, user_id: int, stream: str, item_id: int) -> Task:
     row = (await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.stream == stream, Task.id == item_id, Task.lane.is_not(None)))).scalar_one_or_none()
+        Task.user_id == user_id, Task.stream == stream, Task.id == item_id, Task.lane.is_not(None), Task.archived_at.is_(None)))).scalar_one_or_none()
     if row is None:
         raise ValueError(ITEM_GONE)
     return row
@@ -125,6 +125,9 @@ async def _move_row(db, row: Task, lane: str, today: date) -> None:
     row.lane = lane
     _done_state(row, done)
     row.done_on = (row.done_on or today) if done else None
+    row.completed_at = (row.completed_at or datetime.now(timezone.utc)) if done else None
+    if not done:
+        row.archived_at = None  # reopened into a lane: an active item again
     row.lane_position = await _next_position(db, row.user_id, row.stream)
 
 
@@ -150,7 +153,6 @@ async def set_row_done(db, user_id: int, row: Task, done: bool, today: date, *, 
         return
     streams = await planner_store.streams_for(db, user_id, today)
     await move_and_tick(db, user_id, row, "done" if done else "now", today, streams, week_start=week_start)
-    row.completed_at = datetime.now(timezone.utc) if done else None
 
 
 def _sync_label(row: Task, today: date | None) -> None:
@@ -248,7 +250,7 @@ async def set_row_stream(db, user_id: int, row: Task, stream: str | None, today:
 
 async def focused_item(db, user_id: int, stream: str, week: str) -> Task | None:
     return (await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.stream == stream, Task.focus_week == week, Task.lane.is_not(None))
+        Task.user_id == user_id, Task.stream == stream, Task.focus_week == week, Task.lane.is_not(None), Task.archived_at.is_(None))
         .order_by(Task.lane_position, Task.id))).scalars().first()
 
 
@@ -267,6 +269,11 @@ async def _clear_focus(db, row: Task) -> None:
     if carry is not None and week is not None and (carry[0] or carry[1]):
         db.add(_objective_row(row.user_id, row.stream, week, *carry))
         await db.flush()
+
+
+async def clear_focus(db, row: Task) -> None:
+    """Archiving a small domino: the marker leaves it and its objective stays visible on a row of its own."""
+    await _clear_focus(db, row)
 
 
 async def set_focus(db, user_id: int, stream: str, item_id: int, week: str, today: date) -> None:
@@ -359,7 +366,7 @@ async def sync_focus(db, user_id: int, stream: str, week: str, today: date, *, t
             return
         wanted = clean_item(split_tags(text)[0])[0].lower()
         same = (await db.execute(select(Task).where(
-            Task.user_id == user_id, Task.stream == stream, Task.lane.is_not(None), Task.done.is_(False))
+            Task.user_id == user_id, Task.stream == stream, Task.lane.is_not(None), Task.done.is_(False), Task.archived_at.is_(None))
             .order_by(Task.lane_position, Task.id))).scalars().all()
         match = next((i for i in same if i.text.lower() == wanted), None)
         if match:  # the objective names an item already in the pipeline: link it instead of adding a twin

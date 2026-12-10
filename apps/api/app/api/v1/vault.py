@@ -442,9 +442,11 @@ async def post_note(day: date, data: NoteIn, user: User = Depends(get_current_us
 
 
 @router.get("/day/{day}/tasks", response_model=list[TaskResponse])
-async def get_day_tasks(day: date, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """Tasks due, scheduled or starting on `day`."""
-    return await planner_store.day_tasks(db, user.id, day)
+async def get_day_tasks(day: date, include_archived_done: bool = Query(default=False),
+                        user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Tasks due, scheduled or starting on `day`. Archived tasks are left out; `include_archived_done` keeps the archived
+    finished ones (the weekly report: a swept win is still a win)."""
+    return await planner_store.day_tasks(db, user.id, day, include_archived_done)
 
 
 @router.put("/tasks", response_model=EditResponse)
@@ -812,7 +814,7 @@ async def put_items_reorder(data: ItemReorderIn, user: User = Depends(get_curren
 
 @router.get("/archive", response_model=ArchiveResponse)
 async def get_archive(q: str = Query(default="", max_length=200), stream: str | None = Query(default=None, max_length=24),
-                      limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
+                      limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0, le=100_000),
                       user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """The user's archived items, newest archive first. `q` searches the titles (its % and _ match themselves); `stream` filters."""
     items, total = await planner_items.archived_items(db, user.id, q, stream, limit, offset)
@@ -979,12 +981,14 @@ async def get_weekly_log(week: str | None = Query(default=None, pattern=r"^\d{4}
 
 
 @router.get("/pipelines", response_model=PipelinesResponse)
-async def get_pipelines(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_pipelines(include_archived_done: bool = Query(default=False),
+                        user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Every stream's pipeline. Archived items are left out; `include_archived_done` keeps the archived finished ones (reports)."""
     cal = await _calendar(db, user)
     today, week_start = cal.today, cal.week_start
     await _db_run(db, lambda: plan_v2.carry_streams(db, user.id, today))
     streams = await planner_store.streams_for(db, user.id, today)
-    items = await planner_store.with_subtasks(db, user.id, await planner_store.pipeline_items(db, user.id, today))
+    items = await planner_store.with_subtasks(db, user.id, await planner_store.pipeline_items(db, user.id, today, include_archived_done))
     return pipelines_response(streams, items, today, await planner_store.ended_goals(db, user.id, today, items),
                               await planner_products.grouped(db, user.id), await plan_v2.quarter_goals(db, user.id, today), week_start=week_start)
 

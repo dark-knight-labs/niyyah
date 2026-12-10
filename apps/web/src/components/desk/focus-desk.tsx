@@ -215,26 +215,30 @@ export function FocusDesk(p: FocusDeskProps) {
   }, [act, list]);
 
   /** The batch bar and the sweep: one write for many rows, one Undo for all of them. */
-  const batch = useCallback(async (action: "archive" | "move_today" | "move_week" | "done", targets: ItemData[]) => {
+  const batch = useCallback(async (action: "archive" | "move_week" | "done", targets: ItemData[]) => {
     const usable = targets.filter((i) => i.id !== null && (action === "archive" || i.status === "open"));
     if (!usable.length) return false;
     const ids = usable.map((i) => i.id!);
     const drop = new Set(ids);
-    const undos = action === "archive" ? null : usable.map((i) => ({ id: i.id!, patch: action === "done" ? { status: i.status } : movePatch(i, action === "move_week" ? "week" : "today", dayKey, week)?.undo ?? null }));
-    if (focusId !== null && drop.has(focusId) && action !== "move_today") setFocusId(null);
-    const label = { archive: "Archived", move_today: "Today", move_week: "This week", done: "Done" }[action];
+    const undos = action === "archive" ? null : usable.map((i) => ({ id: i.id!, patch: action === "done" ? { status: i.status } : movePatch(i, "week", dayKey, week)?.undo ?? null }));
+    const lostFocus = focusId !== null && drop.has(focusId) ? focusId : null;
+    if (lostFocus !== null) setFocusId(null);
+    const label = { archive: "Archived", move_week: "This week", done: "Done" }[action];
     const ok = await act(
-      (l) => (action === "done" ? l.map((i) => (drop.has(i.id!) ? { ...i, status: "done", done: true } : i))
-        : action === "move_today" ? l.map((i) => (drop.has(i.id!) ? { ...i, day: dayKey, scheduled_on: dayKey } : i)) : l.filter((i) => !drop.has(i.id!))),
-      async () => { await vaultApi.batchItems(action, ids, action === "move_week" ? { target_week: week } : action === "move_today" ? { day: dayKey } : {}); p.onPlanChanged(); },
+      (l) => (action === "done" ? l.map((i) => (drop.has(i.id!) ? { ...i, status: "done", done: true } : i)) : l.filter((i) => !drop.has(i.id!))),
+      async () => { await vaultApi.batchItems(action, ids, action === "move_week" ? { target_week: week } : {}); p.onPlanChanged(); },
       ids.length === 1 ? `${label}: ${usable[0].title}` : `${label}: ${ids.length} items`,
       async () => {
-        if (!undos) { await vaultApi.batchItems("restore", ids); return; }
-        const back = await Promise.allSettled(undos.filter((u) => u.patch).map((u) => vaultApi.patchItem(u.id, u.patch!)));
-        const bad = back.find((r): r is PromiseRejectedResult => r.status === "rejected");
-        if (bad) throw bad.reason;
+        if (!undos) await vaultApi.batchItems("restore", ids);
+        else {
+          const back = await Promise.allSettled(undos.filter((u) => u.patch).map((u) => vaultApi.patchItem(u.id, u.patch!)));
+          const bad = back.find((r): r is PromiseRejectedResult => r.status === "rejected");
+          if (bad) throw bad.reason;
+        }
+        if (lostFocus !== null) setFocusId(lostFocus);   // Undo puts the focus back with the row
       });
     if (ok) setPicked(new Set());
+    else if (lostFocus !== null) setFocusId(lostFocus);   // refused: the row is back, so is its focus
     return ok;
   }, [act, dayKey, week, focusId, setFocusId, p]);
 
@@ -456,7 +460,6 @@ export function FocusDesk(p: FocusDeskProps) {
               <div role="toolbar" aria-label="Selected items" data-testid="batch-bar" className="mt-4 flex flex-wrap items-center gap-1.5 border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2">
                 <span className="mono mr-auto text-[var(--foreground)]">{pickedRows.length} selected</span>
                 <button type="button" className={QUIET_BTN} onClick={() => void batch("archive", pickedRows)}>Archive</button>
-                <button type="button" className={QUIET_BTN} onClick={() => void batch("move_today", pickedRows)}>Today</button>
                 <button type="button" className={QUIET_BTN} onClick={() => void batch("move_week", pickedRows)}>This week</button>
                 <button type="button" className={QUIET_BTN} onClick={() => void batch("done", pickedRows)}>Done</button>
                 <button type="button" className={`${QUIET_BTN} text-[var(--muted-foreground)]`} onClick={() => setPicked(new Set())} aria-label="Clear selection">Clear</button>
@@ -508,11 +511,12 @@ export function FocusDesk(p: FocusDeskProps) {
         </section>
       </div>
       <SweepSheet open={sheet === "sweep"} onOpenChange={(o) => setSheet(o ? "sweep" : null)} done={doneToday} openItems={openToday} tomorrow={tomorrow}
-        onArchiveDone={async () => { await batch("archive", doneToday); }}
-        onTriage={async (item, m) => { if (m === "archive") await archive(item); else await move(item, m === "week" ? "week" : "tomorrow"); }} />
+        undo={undo} error={error}
+        onArchiveDone={() => batch("archive", doneToday)}
+        onTriage={(item, m) => (m === "archive" ? archive(item) : move(item, m === "week" ? "week" : "tomorrow"))} />
       <ArchiveSheet open={sheet === "archive"} onOpenChange={(o) => setSheet(o ? "archive" : null)} streams={streams} today={dayKey} week={week}
         onChanged={() => { void load(); p.onPlanChanged(); }} />
-      <UndoToast undo={undo} />
+      {sheet !== "sweep" && <UndoToast undo={undo} />}{/* the Sweep shows its own Undo inside the dialog */}
     </div>
   );
 }
@@ -603,7 +607,7 @@ function WeekDrawer({ quarter, pipelines, objectives, today, week, todayIds, wee
   const weekly = new Map((objectives?.items ?? []).map((o) => [o.stream, o]));
   const streams = (quarter?.streams ?? []).filter((s) => s.status !== "archived");
   const shown = streams.filter((s) => weekly.get(s.stream)?.text || openNowItems(pipelines, s.stream).length);
-  const bucket = weekItems.filter((i) => i.target_week === week && !i.scheduled_on && i.status === "open");
+  const bucket = weekItems.filter((i) => i.target_week === week && !i.scheduled_on && i.status === "open" && !i.archived_at);
   const info = new Map(streams.map((s) => [s.stream, s]));
   async function add() {
     const clean = text.trim();

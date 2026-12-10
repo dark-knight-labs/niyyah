@@ -29,14 +29,19 @@ export function columnAlignment(cols: readonly Column[], byDate: ReadonlyMap<str
 /** y for a 0-1 value in a box `h` high with `pad` top and bottom. */
 export const rhythmY = (v: number, h: number, pad = 2) => pad + (1 - Math.max(0, Math.min(1, v))) * (h - 2 * pad);
 
-/** The rhythm line as an SVG path through column centres; a null column breaks the line (a new M). */
+/**
+ * The rhythm line as an SVG path through column centres; a null column breaks the line (a new M). A value with no neighbour (a first
+ * logged day, a one-day range) gets a short flat dash across its column, so it still shows (a lone M draws nothing).
+ */
 export function rhythmPath(values: readonly (number | null)[], col: number, h: number): string {
   let out = "";
-  let pen = false;
   values.forEach((v, i) => {
-    if (v === null) { pen = false; return; }
-    out += `${pen ? "L" : "M"}${(i * col + col / 2).toFixed(1)} ${rhythmY(v, h).toFixed(1)} `;
-    pen = true;
+    if (v === null) return;
+    const x = i * col + col / 2, y = rhythmY(v, h).toFixed(1);
+    const before = i > 0 && values[i - 1] !== null, after = i < values.length - 1 && values[i + 1] !== null;
+    if (before) out += `L${x.toFixed(1)} ${y} `;
+    else if (after) out += `M${x.toFixed(1)} ${y} `;
+    else out += `M${(x - col * 0.3).toFixed(1)} ${y} L${(x + col * 0.3).toFixed(1)} ${y} `;
   });
   return out.trim();
 }

@@ -28,7 +28,9 @@ async def list_for_device(db: AsyncSession, user_id: int, token_id: int, include
              .join(DeviceCapture, DeviceCapture.task_id == Task.id)
              .where(DeviceCapture.device_token_id == token_id, Task.user_id == user_id))
     if not include_done:
-        query = query.where(Task.done.is_(False), Task.status == "open")
+        query = query.where(Task.done.is_(False), Task.status == "open", Task.archived_at.is_(None))
+    else:  # finished work stays in the device's history even when swept; an archived open task is gone from every active list
+        query = query.where(Task.done.is_(True) | Task.archived_at.is_(None))
     rows = (await db.execute(query.order_by(DeviceCapture.id.desc()).limit(limit))).all()
     return [capture_task(task, client_id) for task, client_id in rows]
 

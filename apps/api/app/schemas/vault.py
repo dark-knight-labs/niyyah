@@ -709,7 +709,7 @@ class ItemCreateIn(ItemFieldsIn, TaskExtrasIn):
     end_min: int | None = Field(default=None, ge=0, le=1440)
     target_week: str | None = Field(default=None, pattern=WEEK_PATTERN)  # a weekly item ("2026-W50"): no day, stream optional; instead of `day` / `lane`
     est_minutes: int | None = Field(default=None, ge=1, le=1440)  # how long it should take
-    day_position: int | None = Field(default=None, ge=0)  # order in its day's list
+    day_position: int | None = Field(default=None, ge=0, le=2_147_483_647)  # order in its day's list
 
 
 class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
@@ -724,7 +724,7 @@ class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
     archived: bool | None = None  # true archives (off every active view, still counted in reports); false restores
     target_week: str | None = Field(default=None, pattern=WEEK_PATTERN)  # into that week's bucket (off its day, no time); null takes it out
     est_minutes: int | None = Field(default=None, ge=1, le=1440)  # null clears the estimate
-    day_position: int | None = Field(default=None, ge=0)
+    day_position: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
 class OverlayIn(ItemFieldsIn):

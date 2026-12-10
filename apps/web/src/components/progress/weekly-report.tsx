@@ -79,13 +79,13 @@ export function WeeklyReport({ today, weekStart }: { today: string; weekStart: n
 
   useEffect(() => {
     vaultApi.quarter().then((q) => setStreams(q.streams)).catch(() => setStreams([]));
-    vaultApi.pipelines().then((p) => setPipelines(p.streams)).catch(() => setPipelines([]));
+    vaultApi.pipelines(true).then((p) => setPipelines(p.streams)).catch(() => setPipelines([]));   // swept wins stay in the report
   }, [rev]);
   useEffect(() => {
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setTasks(null);
-    Promise.all(days.map(async (d) => [d, await vaultApi.tasks(d).catch(() => [] as VaultTaskData[])] as const)).then((all) => { if (live) setTasks(Object.fromEntries(all)); });
+    Promise.all(days.map(async (d) => [d, await vaultApi.tasks(d, true).catch(() => [] as VaultTaskData[])] as const)).then((all) => { if (live) setTasks(Object.fromEntries(all)); });
     return () => { live = false; };
   }, [days, rev]);
 
