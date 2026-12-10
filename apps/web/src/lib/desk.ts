@@ -44,7 +44,7 @@ type OpenLane = "now" | "next" | "backlog";
 const openLane = (lane: ItemData["lane"]): OpenLane | null => (lane === "now" || lane === "next" || lane === "backlog" ? lane : null);
 
 /** The item's own time, when it has one (a timed item on its scheduled day). */
-function timeOf(item: ItemData): { start_min: number; end_min: number } | null {
+function timeOf(item: Pick<ItemData, "start_min" | "end_min" | "all_day">): { start_min: number; end_min: number } | null {
   return item.start_min !== null && item.end_min !== null && !item.all_day ? { start_min: item.start_min, end_min: item.end_min } : null;
 }
 
@@ -88,7 +88,7 @@ export const MOVE_LABEL: Record<Move, string> = { today: "Today", tomorrow: "Tom
  * With `week` (this week's label), This week puts a plain item in the weekly bucket (`target_week`, no stream needed); a pipeline item
  * still goes to its stream's Now. Without it, This week is the stream's Now lane (the older rule).
  */
-export function movePatch(item: ItemData, move: Move, today: string, week = ""): { patch: ItemPatch; undo: ItemPatch } | null {
+export function movePatch(item: Pick<ItemData, "status" | "scheduled_on" | "day" | "lane" | "target_week" | "start_min" | "end_min" | "all_day">, move: Move, today: string, week = ""): { patch: ItemPatch; undo: ItemPatch } | null {
   if (item.status !== "open") return null;
   const from = item.scheduled_on ?? item.day;
   const lane = openLane(item.lane);

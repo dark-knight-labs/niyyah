@@ -222,6 +222,8 @@ test("capacity vessel: an over-full day shows the overflow; relief marks the lig
   await addItem(request, { day: isoIn(0), text: heavy, weight: 3, est_minutes: 60 });
   await addItem(request, { day: isoIn(0), text: light, weight: 0, est_minutes: 1440 });
   try {
+    // Free capacity shrinks with the clock: pin a Dhaka morning so the retraction below does not depend on when the suite runs.
+    await page.clock.setFixedTime(new Date(`${isoIn(0)}T09:00:00+06:00`));
     await openDesk(page);
     const v = page.getByTestId("capacity-vessel");
     await expect(v).toHaveAttribute("data-state", "over");

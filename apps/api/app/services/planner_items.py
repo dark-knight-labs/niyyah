@@ -349,6 +349,7 @@ async def create_item(db: AsyncSession, user_id: int, day: date | None, fields: 
             task.origin = LOG_ORIGIN
         db.add(task)
     set_extras(task, fields)
+    task.added_on = task.added_on or today
     task.est_minutes = estimate
     if fields.get("day_position") is not None:
         task.day_position = fields["day_position"]
@@ -434,8 +435,24 @@ async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict
 
     A pipeline item (an item with a lane) keeps the pipeline's rules: done goes to the Done lane and back to Now (a small
     domino's objective follows), a stream must have a pipeline this quarter, a rename keeps its tags and checkpoint."""
-    task = await _own_task(db, user_id, task_id)
     fields = dict(fields)
+    objective_week = fields.pop("objective_week", None)
+    if objective_week is None:
+        task = await _own_task(db, user_id, task_id)
+    else:
+        # Only this explicit operation can materialize an objective-only holder. Lock and verify
+        # its identity before detaching the marker, so a stale inspector cannot move a newer domino.
+        task = await db.scalar(select(Task).where(Task.user_id == user_id, Task.id == task_id,
+                               Task.focus_week == objective_week, Task.lane.is_(None),
+                               Task.archived_at.is_(None)).with_for_update())
+        if task is None or objective_week != week_for(today, week_start)[2]:
+            raise ItemNotFound("that weekly objective changed")
+        if fields == {"day": today} and not task.done:
+            await planner_work.clear_focus(db, task)  # retain the week's intention; this row becomes its dated task
+        elif fields == {"archived": True}:
+            task.focus_week = task.objective_text = task.objective_done = task.focus_checkpoint = None
+        else:
+            raise ValueError("a weekly objective can be pulled to today or archived")
     was_done, was_open, old_day = task.done, task.status == "open" and not task.done, task.scheduled_on
     archived = fields.pop("archived", None)
     week_sent = "target_week" in fields

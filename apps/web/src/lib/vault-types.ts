@@ -485,6 +485,7 @@ export interface ItemCreate extends ItemFields, ItemExtras {
 }
 
 export interface ItemPatch extends ItemFields, ItemExtras {
+  objective_week?: string;
   text?: string;
   /** Sent by the weekly log: #slug tags in `text` are matched with the stream's products, a new stream drops the products it lacks. */
   in_log?: boolean;
@@ -520,4 +521,26 @@ export interface WeeklyLogData {
   week: string; start: string; end: string; prev_week: string | null; next_week: string | null;
   streams: WeeklyLogStream[];
   days: { day: string; entries: WeeklyLogEntry[] }[];
+}
+
+export interface VisualItem extends Pick<ItemData, "title" | "stream" | "done" | "status" | "day" | "scheduled_on" | "due_on" |
+  "start_on" | "all_day" | "start_min" | "end_min" | "lane" | "products" | "weight" | "target_week" | "est_minutes" |
+  "archived_at" | "rollover_count"> {
+  id: number;
+  added_on: string | null;
+  blocked_by: string[];
+  focus_week: string | null;
+}
+
+export interface VisualsData {
+  today: string;
+  start: string;
+  end: string;
+  week: string;
+  items: VisualItem[];
+  objectives: { id: number; stream: string; title: string; done: boolean }[];
+  wins: { stream: string | null; day: string; tasks: number; minutes: number }[];
+  blockers: { stream: string; title: string }[];
+  checks: { stream: string | null; block: string; day: string }[];
+  votes: { block: string; day: string; stars: number }[];
 }

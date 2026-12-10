@@ -29,6 +29,7 @@ export const SHORTCUTS: Shortcut[] = [
   { scope: "Everywhere", combo: "mod+k", show: "Ctrl/Cmd+K", label: "Quick capture", via: "hotkeys" },
 
   // The Overview's Focus desk (the default): a bubble listener, so the layout's chords (g s, g h ...) keep their second key.
+  { scope: "Focus desk", combo: "o", show: "O", label: "Open Niyyah Orbit", via: "bubble" },
   { scope: "Focus desk", combo: "j", show: "J / ↓", label: "Pick the next row", via: "bubble" },
   { scope: "Focus desk", combo: "k", show: "K / ↑", label: "Pick the previous row", via: "bubble" },
   { scope: "Focus desk", combo: "x", show: "X / Space", label: "Tick the picked row done (again to reopen)", via: "bubble" },

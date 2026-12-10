@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LensPicker, VisualStudio } from "@/components/visuals/visual-studio";
+import { CAPTURED_EVENT } from "@/hooks/use-desk-focus";
 import { HabitWeeks } from "@/components/progress/habit-weeks";
 import { WeeklyReport } from "@/components/progress/weekly-report";
 import { DayDock } from "@/components/progress/day-dock";
@@ -27,10 +29,11 @@ export default function ProgressPage() {
   // An account without a schedule (GET /schedule is a 404) keeps the defaults: its zone and Sunday. The page never waits on this.
   useEffect(() => { vaultApi.schedule().then(setSchedule).catch(() => setSchedule(null)); }, []);
   const { tz, weekStart } = calendarPrefs(schedule, user?.timezone);
-  return <Progress tz={tz} weekStart={weekStart} />;
+  return <Progress schedule={schedule} tz={tz} weekStart={weekStart} />;
 }
 
-function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
+function Progress({ tz, weekStart, schedule }: { tz: string; weekStart: number; schedule: VaultScheduleData | null }) {
+  const [lens,setLens] = useState<"Rhythm"|"3D Orbit"|"Attention Flow"|"Backlog Treemap">("Rhythm");
   const blocks = useBlocks();
   const today = dateInTz(useNow(3_600_000), tz);
   const [map, setMap] = useState<DayMap>(new Map());
@@ -60,7 +63,7 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
     }
     setLoading(false);
   }, [today]); // eslint-disable-line react-hooks/exhaustive-deps -- reload when the day turns
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); window.addEventListener(CAPTURED_EVENT,load); return ()=>window.removeEventListener(CAPTURED_EVENT,load); }, [load]);
 
   const year = useMemo(() => lastDays(today, YEAR), [today]);
   const dates = useMemo(() => year.slice(-range), [year, range]);
@@ -122,6 +125,8 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
         {stat("logged", `${s.n}/${dates.length}`)}
       </div>
 
+      <LensPicker choices={["Rhythm","3D Orbit","Attention Flow","Backlog Treemap"] as const} value={lens} onChange={setLens} label="Visuals Studio"/>
+      {lens !== "Rhythm" ? <VisualStudio lens={lens==="3D Orbit"?"Orbit":lens==="Backlog Treemap"?"Treemap":"Attention Flow"} schedule={schedule} today={today}/> : <>
       <StripChart map={map} dates={dates} blocks={chartBlocks} selected={selected} onSelect={setPicked} rhythm={summary ? rhythm : undefined} alignment={summary ? alignment : undefined} />
 
       {modes.length > 0 && (
@@ -137,6 +142,7 @@ function Progress({ tz, weekStart }: { tz: string; weekStart: number }) {
       <WeeklyReport today={today} weekStart={weekStart} />
       <HabitWeeks />
       <p className="mt-3 text-xs text-[var(--muted-foreground)]">A good day is {GOOD_DAY_PCT}% or more of the possible stars. Consistency is the share of logged days that were good. Rhythm is the 14-day average of each day&apos;s stars against its possible: off and minimal days are rest and never break it; the band marks 70 to 100%. Intentional is the share of finished items that served a stream.</p>
+      </>}
     </div>
   );
 }

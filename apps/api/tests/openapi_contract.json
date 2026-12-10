@@ -3648,6 +3648,253 @@
    "type": "object"
   }
  },
+ "GET /api/v1/vault/visuals": {
+  "params": [],
+  "request": null,
+  "response": {
+   "properties": {
+    "blockers": {
+     "items": {
+      "properties": {
+       "stream": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "stream",
+       "title"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "checks": {
+     "items": {
+      "properties": {
+       "block": {
+        "type": "string"
+       },
+       "day": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "block",
+       "day",
+       "stream"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "end": {
+     "type": "string"
+    },
+    "items": {
+     "items": {
+      "properties": {
+       "added_on": {
+        "type": "string"
+       },
+       "all_day": {
+        "type": "boolean"
+       },
+       "blocked_by": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "day": {
+        "type": "string"
+       },
+       "done": {
+        "type": "boolean"
+       },
+       "due_on": {
+        "type": "string"
+       },
+       "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
+        "type": "integer"
+       },
+       "focus_week": {
+        "type": "string"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "lane": {
+        "type": "string"
+       },
+       "products": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "rollover_count": {
+        "type": "integer"
+       },
+       "scheduled_on": {
+        "type": "string"
+       },
+       "start_min": {
+        "type": "integer"
+       },
+       "start_on": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "target_week": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "weight": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "added_on",
+       "all_day",
+       "blocked_by",
+       "day",
+       "done",
+       "due_on",
+       "end_min",
+       "est_minutes",
+       "focus_week",
+       "id",
+       "lane",
+       "products",
+       "rollover_count",
+       "scheduled_on",
+       "start_min",
+       "start_on",
+       "status",
+       "stream",
+       "target_week",
+       "title",
+       "weight"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "objectives": {
+     "items": {
+      "properties": {
+       "done": {
+        "type": "boolean"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "done",
+       "id",
+       "stream",
+       "title"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "start": {
+     "type": "string"
+    },
+    "today": {
+     "type": "string"
+    },
+    "votes": {
+     "items": {
+      "properties": {
+       "block": {
+        "type": "string"
+       },
+       "day": {
+        "type": "string"
+       },
+       "stars": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "block",
+       "day",
+       "stars"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "week": {
+     "type": "string"
+    },
+    "wins": {
+     "items": {
+      "properties": {
+       "day": {
+        "type": "string"
+       },
+       "minutes": {
+        "type": "integer"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "tasks": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "day",
+       "minutes",
+       "stream",
+       "tasks"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "blockers",
+    "checks",
+    "end",
+    "items",
+    "objectives",
+    "start",
+    "today",
+    "votes",
+    "week",
+    "wins"
+   ],
+   "type": "object"
+  }
+ },
  "GET /api/v1/vault/week": {
   "params": [],
   "request": null,
@@ -4549,6 +4796,9 @@
      "type": "string"
     },
     "link": {
+     "type": "string"
+    },
+    "objective_week": {
      "type": "string"
     },
     "parent_id": {

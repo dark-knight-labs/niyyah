@@ -1,7 +1,7 @@
 import { api } from "@/lib/api-client";
 import { VaultScheduleData } from "@/lib/routine";
 import {
-  type ArchiveData, type BatchAction, type ItemBatchData, type ProgressSummaryData,
+  type VisualsData, type ArchiveData, type BatchAction, type ItemBatchData, type ProgressSummaryData,
   BlockConfig,
   BlocksConfigData,
   FeedData,
@@ -161,6 +161,7 @@ export const vaultApi = {
   /** Persist the order of a day's items. */
   reorderItems: (ids: number[]) => api.put<{ items: ItemData[] }>("/vault/items/reorder", { ids }),
   /** The Progress page in one read. */
+  visuals: () => api.get<VisualsData>("/vault/visuals"),
   progressSummary: (days = 365) => api.get<ProgressSummaryData>(`/vault/progress-summary?days=${days}`),
   addItem: (item: ItemCreate) => api.post<ItemData>("/vault/items", item),
   patchItem: (id: number, change: ItemPatch) => api.patch<ItemData>(`/vault/items/${id}`, change),
