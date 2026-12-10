@@ -1,5 +1,6 @@
 "use client";
 
+import { WeekMatrixPanel } from "@/components/desk/domino-matrix";
 import { useEffect, useState } from "react";
 import { usePlanner } from "@/hooks/use-planner";
 import { useNow } from "@/hooks/use-now";
@@ -168,6 +169,7 @@ export default function PlanPage() {
       <AdvisorPanel onApplied={reload} />
       <PlanHeader quarter={quarter} week={pipelines.week} objectives={objectives} streams={streams} schedule={schedule} today={today} busy={busy}
         onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))} />
+      {streams.length > 0 && <WeekMatrixPanel quarter={quarter} objectives={objectives} schedule={schedule} today={today} version={pipelines} />}
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
       <CaptureBar streams={streams} stream={stream} busy={busy} run={run}

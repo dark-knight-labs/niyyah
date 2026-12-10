@@ -41,8 +41,14 @@ from app.schemas.vault import (
     GoalsResponse,
     GoogleConnectResponse,
     GoogleStatusResponse,
+    ArchiveResponse,
+    ItemBatchIn,
+    ItemBatchResponse,
     ItemCreateIn,
     ItemPatchIn,
+    ItemReorderIn,
+    ItemReorderResponse,
+    ProgressSummaryResponse,
     ItemResponse,
     ItemsResponse,
     OverlayIn,
@@ -106,7 +112,7 @@ from app.schemas.vault import (
     VaultWeekResponse,
     VoteIn,
 )
-from app.services import capture_tasks, device_tokens, google_calendar, plan_v2, planner_blocks, planner_config, planner_day, planner_habits, planner_items, planner_products, planner_store, planner_work
+from app.services import capture_tasks, device_tokens, google_calendar, plan_v2, planner_blocks, planner_config, planner_day, planner_habits, planner_items, planner_products, planner_store, planner_work, progress_summary
 from app.services.calendar_events import events_for_day, events_for_range, fixture_feeds
 from app.services.google_calendar import GoogleCalendarError
 from app.services.planner_views import notebooks_response, objectives_response, pipelines_response, quarter_response
@@ -436,9 +442,11 @@ async def post_note(day: date, data: NoteIn, user: User = Depends(get_current_us
 
 
 @router.get("/day/{day}/tasks", response_model=list[TaskResponse])
-async def get_day_tasks(day: date, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """Tasks due, scheduled or starting on `day`."""
-    return await planner_store.day_tasks(db, user.id, day)
+async def get_day_tasks(day: date, include_archived_done: bool = Query(default=False),
+                        user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Tasks due, scheduled or starting on `day`. Archived tasks are left out; `include_archived_done` keeps the archived
+    finished ones (the weekly report: a swept win is still a win)."""
+    return await planner_store.day_tasks(db, user.id, day, include_archived_done)
 
 
 @router.put("/tasks", response_model=EditResponse)
@@ -680,15 +688,18 @@ def _google_holds(cred: GoogleCredential, uids: list[str]) -> set[str]:
 
 @router.get("/items", response_model=ItemsResponse)
 async def get_items(from_: date = Query(alias="from"), to: date = Query(), overdue_before: date | None = Query(default=None),
+                    week: str | None = Query(default=None, pattern=r"^\d{4}-W\d{2}$"),
                     user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Own items and calendar events (with the user's annotations) from `from` to `to`, at most 14 days.
 
     Each calendar is read once for the whole range; one that fails is named in `errors` and the rest still show.
     `overdue_before` (usually today) also returns the unfinished own items scheduled before that day and before `from`, each once on
-    its scheduled date (the Overview's rollover list), in the same read."""
+    its scheduled date (the Overview's rollover list), in the same read. `week` (2026-W50) also returns `week_items`: that week's
+    unarchived own items, the weekly bucket (no day, stream optional) plus the items scheduled on its days. Archived items never show."""
     cal = await _calendar(db, user)
     try:
         planner_items.check_range(from_, to)
+        week_items = await planner_items.week_items(db, user.id, week, cal.week_start) if week else []
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     feeds, google, cred = await _event_sources(db, user)
@@ -708,7 +719,7 @@ async def get_items(from_: date = Query(alias="from"), to: date = Query(), overd
         orphans += [o for o in asked if planner_items.key_uid(o.event_key) not in held]
     elif to_check:
         orphans += to_check
-    return {"items": items, "orphans": [planner_items.overlay_out(o) for o in orphans], "errors": read.errors}
+    return {"items": items, "orphans": [planner_items.overlay_out(o) for o in orphans], "errors": read.errors, "week_items": week_items}
 
 
 async def _item_run(db: AsyncSession, work):
@@ -779,6 +790,45 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
             raise
         return reply_with(found)
     return planner_items.written_task(task)
+
+
+@router.post("/items/batch", response_model=ItemBatchResponse)
+async def post_items_batch(data: ItemBatchIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """One action on up to 200 own items in one transaction: all of them change, or (any refusal, any id not the user's) none."""
+    cal = await _calendar(db, user)
+    if data.day is not None and not date(2000, 1, 1) <= data.day <= cal.today + timedelta(days=366):
+        raise HTTPException(status_code=422, detail="That day is out of range for a task")
+    user_id = user.id
+    tasks = await _item_run(db, lambda: planner_items.batch_items(db, user_id, data.action, data.ids, cal.today, week_start=cal.week_start,
+                                                                  day=data.day, target_week=data.target_week))
+    return {"action": data.action, "items": [planner_items.written_task(t) for t in tasks]}
+
+
+@router.put("/items/reorder", response_model=ItemReorderResponse)
+async def put_items_reorder(data: ItemReorderIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Save the order of a day's own items: each id's index becomes its `day_position`."""
+    user_id = user.id
+    tasks = await _item_run(db, lambda: planner_items.reorder_items(db, user_id, data.ids))
+    return {"items": [planner_items.written_task(t) for t in tasks]}
+
+
+@router.get("/archive", response_model=ArchiveResponse)
+async def get_archive(q: str = Query(default="", max_length=200), stream: str | None = Query(default=None, max_length=24),
+                      limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0, le=100_000),
+                      user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """The user's archived items, newest archive first. `q` searches the titles (its % and _ match themselves); `stream` filters."""
+    items, total = await planner_items.archived_items(db, user.id, q, stream, limit, offset)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/progress-summary", response_model=ProgressSummaryResponse)
+async def get_progress_summary(days: int = Query(365, ge=1, le=366), user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """The Progress page in one read: logged days, block averages and streaks, the 14-day rhythm (rest days keep it), the daily share
+    of finished items that served a stream, and each day's finished items (archived ones too)."""
+    cal = await _calendar(db, user)
+    out = await progress_summary.summary(db, user.id, cal.today, days)
+    out["days"] = [_day_to_response(d) for d in out.pop("_days")]
+    return out
 
 
 @router.patch("/items/{item_id}", response_model=ItemResponse)
@@ -931,12 +981,14 @@ async def get_weekly_log(week: str | None = Query(default=None, pattern=r"^\d{4}
 
 
 @router.get("/pipelines", response_model=PipelinesResponse)
-async def get_pipelines(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_pipelines(include_archived_done: bool = Query(default=False),
+                        user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Every stream's pipeline. Archived items are left out; `include_archived_done` keeps the archived finished ones (reports)."""
     cal = await _calendar(db, user)
     today, week_start = cal.today, cal.week_start
     await _db_run(db, lambda: plan_v2.carry_streams(db, user.id, today))
     streams = await planner_store.streams_for(db, user.id, today)
-    items = await planner_store.with_subtasks(db, user.id, await planner_store.pipeline_items(db, user.id, today))
+    items = await planner_store.with_subtasks(db, user.id, await planner_store.pipeline_items(db, user.id, today, include_archived_done))
     return pipelines_response(streams, items, today, await planner_store.ended_goals(db, user.id, today, items),
                               await planner_products.grouped(db, user.id), await plan_v2.quarter_goals(db, user.id, today), week_start=week_start)
 
@@ -964,10 +1016,11 @@ async def put_pipeline_move(data: PipelineMoveIn, user: User = Depends(get_curre
     streams = await planner_store.streams_for(db, user.id, today)
 
     async def work():
-        item = await planner_work.item_row(db, user.id, data.stream, data.line)
+        # A swept (archived) win is reachable here: the weekly report reopens it (it leaves the Archive); an archived open item is not.
+        item = await planner_work.item_row(db, user.id, data.stream, data.line, archived_done=True)
         if item.focus_week == week and (data.lane == "done") != item.done:  # finishing the small domino ticks the objective
             await planner_work.update_objective(db, user.id, today, data.stream, None, data.lane == "done", None, streams, week_start=cal.week_start)
-        await planner_work.move_item(db, user.id, data.stream, data.line, data.lane, today)
+        await planner_work.move_item(db, user.id, data.stream, data.line, data.lane, today, archived_done=True)
 
     return await _day_write(db, work)
 
@@ -1112,7 +1165,8 @@ async def put_pipeline_text(data: PipelineTextIn, user: User = Depends(get_curre
     cal = await _calendar(db, user)
     today = cal.today
     await _known_stream(db, user, data.stream, today)
-    return await _day_write(db, lambda: planner_work.set_text(db, user.id, data.stream, data.line, data.text, today))
+    # archived_done: the weekly report renames a swept win too; an archived open item stays out of reach.
+    return await _day_write(db, lambda: planner_work.set_text(db, user.id, data.stream, data.line, data.text, today, archived_done=True))
 
 
 @router.put("/pipeline/description", response_model=EditResponse)

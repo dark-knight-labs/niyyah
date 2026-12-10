@@ -3,7 +3,7 @@
 Each function makes one change and flushes; the caller commits (see `_db_run` in the vault router).
 A `ValueError` carries the same message the vault path gives for the same bad input.
 """
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
@@ -157,9 +157,16 @@ async def add_task(db, user_id: int, day: date, text: str, stream: str | None = 
 
 def set_status(task: Task, status: str, today: date) -> None:
     """The one place a task's status changes: `done` and `done_on` follow it (a skipped task has no done_on)."""
+    was_done = task.done
     task.status = clean_status(status)
     task.done = status == "done"
     task.done_on = today if task.done else None
+    if task.done and not was_done:
+        task.completed_at = datetime.now(timezone.utc)
+    elif not task.done:
+        task.completed_at = None
+        if was_done:
+            task.archived_at = None  # a swept win reopened (the report's tick): back on the desk, never open and hidden
 
 
 async def set_task_done(db, user_id: int, task_id: int, done: bool, today: date, *, week_start: int) -> None:

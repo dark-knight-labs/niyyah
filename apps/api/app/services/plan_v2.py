@@ -69,7 +69,7 @@ async def reorder(db, user_id: int, stream: str, item_id: int, direction: str) -
         raise ValueError("direction must be up or down")
     row = await planner_work.item_row(db, user_id, stream, item_id)
     rows = list((await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.stream == stream, Task.lane == row.lane)
+        Task.user_id == user_id, Task.stream == stream, Task.lane == row.lane, Task.archived_at.is_(None))
         .order_by(Task.lane_position, Task.id))).scalars().all())
     at = next(i for i, r in enumerate(rows) if r.id == row.id)
     to = at - 1 if direction == "up" else at + 1

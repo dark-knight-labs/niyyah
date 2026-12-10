@@ -32,6 +32,21 @@ describe("desk: today and the rollover", () => {
     const focus = task({ title: "focus" });
     expect(sortToday([done, light, late, heavy, early, focus], focus.id).map((i) => i.title)).toEqual(["early", "late", "heavy", "light", "done"]);
   });
+
+  it("is a strict weak order with a partial saved order: the same result from every input order (review r1 P1-4)", () => {
+    // The cycle the old comparator had: B < A by day_position, A < C by weight, C < B by weight.
+    const b = task({ title: "B", weight: 0, day_position: 0 });
+    const a = task({ title: "A", weight: 3, day_position: 1 });
+    const c = task({ title: "C", weight: 1, day_position: null });
+    const timed = task({ title: "timed", weight: 0, start_min: 480, end_min: 540, all_day: false });
+    const heavy = task({ title: "heavy", weight: 3 });
+    const pinnedTimed = task({ title: "pinned timed", weight: 2, day_position: 2, start_min: 300, end_min: 360, all_day: false });
+    const finished = task({ title: "done", status: "done", done: true, day_position: 0 });
+    const all = [b, a, c, timed, heavy, pinnedTimed, finished];
+    const want = ["B", "A", "pinned timed", "timed", "heavy", "C", "done"];
+    const perms = (xs: ItemData[]): ItemData[][] => (xs.length <= 1 ? [xs] : xs.flatMap((x, n) => perms([...xs.slice(0, n), ...xs.slice(n + 1)]).map((rest) => [x, ...rest])));
+    for (const order of perms(all)) expect(sortToday(order, null).map((i) => i.title)).toEqual(want);
+  });
 });
 
 describe("desk: undo bodies", () => {
@@ -63,6 +78,17 @@ describe("desk: triage moves and their undo", () => {
     expect(movePatch(old, "today", today)).toEqual({ patch: { day: today }, undo: { day: "2026-12-05" } });
     expect(movePatch(task(), "tomorrow", today)).toEqual({ patch: { day: "2026-12-11" }, undo: { day: today } });
     expect(movePatch(task(), "today", today)).toBeNull();
+  });
+
+  it("this week with a week label: a plain task goes to the weekly bucket, stream or not; a pipeline item to its Now", () => {
+    const week = "2026-W50";
+    expect(movePatch(task(), "week", today, week)).toEqual({ patch: { target_week: week }, undo: { day: today } });
+    expect(movePatch(task({ stream: "ops", start_min: 540, end_min: 600, all_day: false }), "week", today, week))
+      .toEqual({ patch: { target_week: week }, undo: { day: today, start_min: 540, end_min: 600 } });
+    const bucket = task({ day: null, scheduled_on: null, target_week: week });
+    expect(movePatch(bucket, "week", today, week)).toBeNull();
+    expect(movePatch(bucket, "today", today, week)).toEqual({ patch: { day: today }, undo: { target_week: week } });
+    expect(movePatch(task({ stream: "ops", lane: "next" }), "week", today, week)).toEqual({ patch: { lane: "now" }, undo: { lane: "next", day: today } });
   });
 
   it("this week / someday move into a lane; undo takes a plain task back out onto its day", () => {

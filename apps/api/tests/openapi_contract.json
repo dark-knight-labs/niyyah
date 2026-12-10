@@ -1345,6 +1345,209 @@
    "type": "object"
   }
  },
+ "GET /api/v1/vault/archive": {
+  "params": [
+   "query:limit",
+   "query:offset",
+   "query:q",
+   "query:stream"
+  ],
+  "request": null,
+  "response": {
+   "properties": {
+    "items": {
+     "items": {
+      "properties": {
+       "all_day": {
+        "type": "boolean"
+       },
+       "annotated": {
+        "type": "boolean"
+       },
+       "archived_at": {
+        "type": "string"
+       },
+       "calendar": {
+        "type": "string"
+       },
+       "checklist": {
+        "items": {
+         "properties": {
+          "done": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "product": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "done",
+          "id",
+          "text"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "checkpoint": {
+        "type": "string"
+       },
+       "color": {
+        "type": "string"
+       },
+       "completed_at": {
+        "type": "string"
+       },
+       "day": {
+        "type": "string"
+       },
+       "day_position": {
+        "type": "integer"
+       },
+       "deadline_at": {
+        "type": "string"
+       },
+       "description": {
+        "type": "string"
+       },
+       "done": {
+        "type": "boolean"
+       },
+       "done_on": {
+        "type": "string"
+       },
+       "due_on": {
+        "type": "string"
+       },
+       "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
+        "type": "integer"
+       },
+       "event_id": {
+        "type": "string"
+       },
+       "focus_week": {
+        "type": "string"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "instance": {
+        "type": "string"
+       },
+       "key": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "lane": {
+        "type": "string"
+       },
+       "link": {
+        "type": "string"
+       },
+       "location": {
+        "type": "string"
+       },
+       "meeting_url": {
+        "type": "string"
+       },
+       "parent_id": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "products": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "rollover_count": {
+        "type": "integer"
+       },
+       "scheduled_on": {
+        "type": "string"
+       },
+       "start_min": {
+        "type": "integer"
+       },
+       "start_on": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "target_week": {
+        "type": "string"
+       },
+       "timer_started_at": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "tracked_seconds": {
+        "type": "integer"
+       },
+       "uid": {
+        "type": "string"
+       },
+       "weight": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "all_day",
+       "checklist",
+       "day",
+       "description",
+       "done",
+       "end_min",
+       "kind",
+       "products",
+       "start_min",
+       "status",
+       "stream",
+       "title",
+       "weight"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "limit": {
+     "type": "integer"
+    },
+    "offset": {
+     "type": "integer"
+    },
+    "total": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "items",
+    "limit",
+    "offset",
+    "total"
+   ],
+   "type": "object"
+  }
+ },
  "GET /api/v1/vault/blocks": {
   "params": [
    "query:days"
@@ -1590,7 +1793,8 @@
  },
  "GET /api/v1/vault/day/{day}/tasks": {
   "params": [
-   "path:day*"
+   "path:day*",
+   "query:include_archived_done"
   ],
   "request": null,
   "response": {
@@ -1852,7 +2056,8 @@
   "params": [
    "query:from*",
    "query:overdue_before",
-   "query:to*"
+   "query:to*",
+   "query:week"
   ],
   "request": null,
   "response": {
@@ -1871,6 +2076,9 @@
        },
        "annotated": {
         "type": "boolean"
+       },
+       "archived_at": {
+        "type": "string"
        },
        "calendar": {
         "type": "string"
@@ -1906,8 +2114,14 @@
        "color": {
         "type": "string"
        },
+       "completed_at": {
+        "type": "string"
+       },
        "day": {
         "type": "string"
+       },
+       "day_position": {
+        "type": "integer"
        },
        "deadline_at": {
         "type": "string"
@@ -1918,10 +2132,16 @@
        "done": {
         "type": "boolean"
        },
+       "done_on": {
+        "type": "string"
+       },
        "due_on": {
         "type": "string"
        },
        "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
         "type": "integer"
        },
        "event_id": {
@@ -1966,6 +2186,9 @@
         },
         "type": "array"
        },
+       "rollover_count": {
+        "type": "integer"
+       },
        "scheduled_on": {
         "type": "string"
        },
@@ -1979,6 +2202,9 @@
         "type": "string"
        },
        "stream": {
+        "type": "string"
+       },
+       "target_week": {
         "type": "string"
        },
        "timer_started_at": {
@@ -2098,22 +2324,8 @@
       "type": "object"
      },
      "type": "array"
-    }
-   },
-   "required": [
-    "errors",
-    "items",
-    "orphans"
-   ],
-   "type": "object"
-  }
- },
- "GET /api/v1/vault/items/undated": {
-  "params": [],
-  "request": null,
-  "response": {
-   "properties": {
-    "items": {
+    },
+    "week_items": {
      "items": {
       "properties": {
        "all_day": {
@@ -2121,6 +2333,9 @@
        },
        "annotated": {
         "type": "boolean"
+       },
+       "archived_at": {
+        "type": "string"
        },
        "calendar": {
         "type": "string"
@@ -2156,8 +2371,14 @@
        "color": {
         "type": "string"
        },
+       "completed_at": {
+        "type": "string"
+       },
        "day": {
         "type": "string"
+       },
+       "day_position": {
+        "type": "integer"
        },
        "deadline_at": {
         "type": "string"
@@ -2168,10 +2389,204 @@
        "done": {
         "type": "boolean"
        },
+       "done_on": {
+        "type": "string"
+       },
        "due_on": {
         "type": "string"
        },
        "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
+        "type": "integer"
+       },
+       "event_id": {
+        "type": "string"
+       },
+       "focus_week": {
+        "type": "string"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "instance": {
+        "type": "string"
+       },
+       "key": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "lane": {
+        "type": "string"
+       },
+       "link": {
+        "type": "string"
+       },
+       "location": {
+        "type": "string"
+       },
+       "meeting_url": {
+        "type": "string"
+       },
+       "parent_id": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "products": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "rollover_count": {
+        "type": "integer"
+       },
+       "scheduled_on": {
+        "type": "string"
+       },
+       "start_min": {
+        "type": "integer"
+       },
+       "start_on": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "target_week": {
+        "type": "string"
+       },
+       "timer_started_at": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "tracked_seconds": {
+        "type": "integer"
+       },
+       "uid": {
+        "type": "string"
+       },
+       "weight": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "all_day",
+       "checklist",
+       "day",
+       "description",
+       "done",
+       "end_min",
+       "kind",
+       "products",
+       "start_min",
+       "status",
+       "stream",
+       "title",
+       "weight"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "errors",
+    "items",
+    "orphans"
+   ],
+   "type": "object"
+  }
+ },
+ "GET /api/v1/vault/items/undated": {
+  "params": [],
+  "request": null,
+  "response": {
+   "properties": {
+    "items": {
+     "items": {
+      "properties": {
+       "all_day": {
+        "type": "boolean"
+       },
+       "annotated": {
+        "type": "boolean"
+       },
+       "archived_at": {
+        "type": "string"
+       },
+       "calendar": {
+        "type": "string"
+       },
+       "checklist": {
+        "items": {
+         "properties": {
+          "done": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "product": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "done",
+          "id",
+          "text"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "checkpoint": {
+        "type": "string"
+       },
+       "color": {
+        "type": "string"
+       },
+       "completed_at": {
+        "type": "string"
+       },
+       "day": {
+        "type": "string"
+       },
+       "day_position": {
+        "type": "integer"
+       },
+       "deadline_at": {
+        "type": "string"
+       },
+       "description": {
+        "type": "string"
+       },
+       "done": {
+        "type": "boolean"
+       },
+       "done_on": {
+        "type": "string"
+       },
+       "due_on": {
+        "type": "string"
+       },
+       "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
         "type": "integer"
        },
        "event_id": {
@@ -2222,6 +2637,9 @@
         },
         "type": "array"
        },
+       "rollover_count": {
+        "type": "integer"
+       },
        "scheduled_on": {
         "type": "string"
        },
@@ -2235,6 +2653,9 @@
         "type": "string"
        },
        "stream": {
+        "type": "string"
+       },
+       "target_week": {
         "type": "string"
        },
        "timer_started_at": {
@@ -2516,7 +2937,9 @@
   }
  },
  "GET /api/v1/vault/pipelines": {
-  "params": [],
+  "params": [
+   "query:include_archived_done"
+  ],
   "request": null,
   "response": {
    "properties": {
@@ -2793,6 +3216,178 @@
    },
    "required": [
     "products"
+   ],
+   "type": "object"
+  }
+ },
+ "GET /api/v1/vault/progress-summary": {
+  "params": [
+   "query:days"
+  ],
+  "request": null,
+  "response": {
+   "properties": {
+    "alignment": {
+     "items": {
+      "properties": {
+       "aligned": {
+        "type": "integer"
+       },
+       "completed": {
+        "type": "integer"
+       },
+       "date": {
+        "type": "string"
+       },
+       "share": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "aligned",
+       "completed",
+       "date",
+       "share"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "averages": {
+     "type": "object"
+    },
+    "days": {
+     "items": {
+      "properties": {
+       "blocks": {
+        "type": "object"
+       },
+       "date": {
+        "type": "string"
+       },
+       "focus": {
+        "type": "string"
+       },
+       "log": {
+        "type": "string"
+       },
+       "mode": {
+        "type": "string"
+       },
+       "pct": {
+        "type": "integer"
+       },
+       "possible": {
+        "type": "integer"
+       },
+       "total": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "blocks",
+       "date",
+       "focus",
+       "log",
+       "mode",
+       "pct",
+       "possible",
+       "total"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "end": {
+     "type": "string"
+    },
+    "range": {
+     "type": "integer"
+    },
+    "rhythm": {
+     "items": {
+      "properties": {
+       "date": {
+        "type": "string"
+       },
+       "rest": {
+        "type": "boolean"
+       },
+       "value": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "date",
+       "rest",
+       "value"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "start": {
+     "type": "string"
+    },
+    "streaks": {
+     "type": "object"
+    },
+    "wins": {
+     "items": {
+      "properties": {
+       "count": {
+        "type": "integer"
+       },
+       "date": {
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "properties": {
+          "archived": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "integer"
+          },
+          "stream": {
+           "type": "string"
+          },
+          "title": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "archived",
+          "id",
+          "stream",
+          "title"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "count",
+       "date",
+       "items"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "alignment",
+    "averages",
+    "days",
+    "end",
+    "range",
+    "rhythm",
+    "start",
+    "streaks",
+    "wins"
    ],
    "type": "object"
   }
@@ -3900,6 +4495,9 @@
   ],
   "request": {
    "properties": {
+    "archived": {
+     "type": "boolean"
+    },
     "checklist": {
      "items": {
       "properties": {
@@ -3926,6 +4524,9 @@
     "day": {
      "type": "string"
     },
+    "day_position": {
+     "type": "integer"
+    },
     "deadline_at": {
      "type": "string"
     },
@@ -3936,6 +4537,9 @@
      "type": "string"
     },
     "end_min": {
+     "type": "integer"
+    },
+    "est_minutes": {
      "type": "integer"
     },
     "in_log": {
@@ -3965,6 +4569,9 @@
     "stream": {
      "type": "string"
     },
+    "target_week": {
+     "type": "string"
+    },
     "text": {
      "type": "string"
     },
@@ -3988,6 +4595,9 @@
     },
     "annotated": {
      "type": "boolean"
+    },
+    "archived_at": {
+     "type": "string"
     },
     "calendar": {
      "type": "string"
@@ -4023,8 +4633,14 @@
     "color": {
      "type": "string"
     },
+    "completed_at": {
+     "type": "string"
+    },
     "day": {
      "type": "string"
+    },
+    "day_position": {
+     "type": "integer"
     },
     "deadline_at": {
      "type": "string"
@@ -4035,10 +4651,16 @@
     "done": {
      "type": "boolean"
     },
+    "done_on": {
+     "type": "string"
+    },
     "due_on": {
      "type": "string"
     },
     "end_min": {
+     "type": "integer"
+    },
+    "est_minutes": {
      "type": "integer"
     },
     "event_id": {
@@ -4083,6 +4705,9 @@
      },
      "type": "array"
     },
+    "rollover_count": {
+     "type": "integer"
+    },
     "scheduled_on": {
      "type": "string"
     },
@@ -4096,6 +4721,9 @@
      "type": "string"
     },
     "stream": {
+     "type": "string"
+    },
+    "target_week": {
      "type": "string"
     },
     "timer_started_at": {
@@ -6418,6 +7046,9 @@
     "day": {
      "type": "string"
     },
+    "day_position": {
+     "type": "integer"
+    },
     "deadline_at": {
      "type": "string"
     },
@@ -6425,6 +7056,9 @@
      "type": "string"
     },
     "end_min": {
+     "type": "integer"
+    },
+    "est_minutes": {
      "type": "integer"
     },
     "in_log": {
@@ -6454,6 +7088,9 @@
     "stream": {
      "type": "string"
     },
+    "target_week": {
+     "type": "string"
+    },
     "text": {
      "type": "string"
     },
@@ -6479,6 +7116,9 @@
     },
     "annotated": {
      "type": "boolean"
+    },
+    "archived_at": {
+     "type": "string"
     },
     "calendar": {
      "type": "string"
@@ -6514,8 +7154,14 @@
     "color": {
      "type": "string"
     },
+    "completed_at": {
+     "type": "string"
+    },
     "day": {
      "type": "string"
+    },
+    "day_position": {
+     "type": "integer"
     },
     "deadline_at": {
      "type": "string"
@@ -6526,10 +7172,16 @@
     "done": {
      "type": "boolean"
     },
+    "done_on": {
+     "type": "string"
+    },
     "due_on": {
      "type": "string"
     },
     "end_min": {
+     "type": "integer"
+    },
+    "est_minutes": {
      "type": "integer"
     },
     "event_id": {
@@ -6574,6 +7226,9 @@
      },
      "type": "array"
     },
+    "rollover_count": {
+     "type": "integer"
+    },
     "scheduled_on": {
      "type": "string"
     },
@@ -6587,6 +7242,9 @@
      "type": "string"
     },
     "stream": {
+     "type": "string"
+    },
+    "target_week": {
      "type": "string"
     },
     "timer_started_at": {
@@ -6619,6 +7277,219 @@
     "stream",
     "title",
     "weight"
+   ],
+   "type": "object"
+  }
+ },
+ "POST /api/v1/vault/items/batch": {
+  "params": [],
+  "request": {
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "day": {
+     "type": "string"
+    },
+    "ids": {
+     "items": {
+      "type": "integer"
+     },
+     "type": "array"
+    },
+    "target_week": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "action",
+    "ids"
+   ],
+   "type": "object"
+  },
+  "response": {
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "items": {
+     "items": {
+      "properties": {
+       "all_day": {
+        "type": "boolean"
+       },
+       "annotated": {
+        "type": "boolean"
+       },
+       "archived_at": {
+        "type": "string"
+       },
+       "calendar": {
+        "type": "string"
+       },
+       "checklist": {
+        "items": {
+         "properties": {
+          "done": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "product": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "done",
+          "id",
+          "text"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "checkpoint": {
+        "type": "string"
+       },
+       "color": {
+        "type": "string"
+       },
+       "completed_at": {
+        "type": "string"
+       },
+       "day": {
+        "type": "string"
+       },
+       "day_position": {
+        "type": "integer"
+       },
+       "deadline_at": {
+        "type": "string"
+       },
+       "description": {
+        "type": "string"
+       },
+       "done": {
+        "type": "boolean"
+       },
+       "done_on": {
+        "type": "string"
+       },
+       "due_on": {
+        "type": "string"
+       },
+       "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
+        "type": "integer"
+       },
+       "event_id": {
+        "type": "string"
+       },
+       "focus_week": {
+        "type": "string"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "instance": {
+        "type": "string"
+       },
+       "key": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "lane": {
+        "type": "string"
+       },
+       "link": {
+        "type": "string"
+       },
+       "location": {
+        "type": "string"
+       },
+       "meeting_url": {
+        "type": "string"
+       },
+       "parent_id": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "products": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "rollover_count": {
+        "type": "integer"
+       },
+       "scheduled_on": {
+        "type": "string"
+       },
+       "start_min": {
+        "type": "integer"
+       },
+       "start_on": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "target_week": {
+        "type": "string"
+       },
+       "timer_started_at": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "tracked_seconds": {
+        "type": "integer"
+       },
+       "uid": {
+        "type": "string"
+       },
+       "weight": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "all_day",
+       "checklist",
+       "day",
+       "description",
+       "done",
+       "end_min",
+       "kind",
+       "products",
+       "start_min",
+       "status",
+       "stream",
+       "title",
+       "weight"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "action",
+    "items"
    ],
    "type": "object"
   }
@@ -8594,6 +9465,205 @@
     "stream",
     "title",
     "weight"
+   ],
+   "type": "object"
+  }
+ },
+ "PUT /api/v1/vault/items/reorder": {
+  "params": [],
+  "request": {
+   "properties": {
+    "ids": {
+     "items": {
+      "type": "integer"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "ids"
+   ],
+   "type": "object"
+  },
+  "response": {
+   "properties": {
+    "items": {
+     "items": {
+      "properties": {
+       "all_day": {
+        "type": "boolean"
+       },
+       "annotated": {
+        "type": "boolean"
+       },
+       "archived_at": {
+        "type": "string"
+       },
+       "calendar": {
+        "type": "string"
+       },
+       "checklist": {
+        "items": {
+         "properties": {
+          "done": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "product": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "done",
+          "id",
+          "text"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "checkpoint": {
+        "type": "string"
+       },
+       "color": {
+        "type": "string"
+       },
+       "completed_at": {
+        "type": "string"
+       },
+       "day": {
+        "type": "string"
+       },
+       "day_position": {
+        "type": "integer"
+       },
+       "deadline_at": {
+        "type": "string"
+       },
+       "description": {
+        "type": "string"
+       },
+       "done": {
+        "type": "boolean"
+       },
+       "done_on": {
+        "type": "string"
+       },
+       "due_on": {
+        "type": "string"
+       },
+       "end_min": {
+        "type": "integer"
+       },
+       "est_minutes": {
+        "type": "integer"
+       },
+       "event_id": {
+        "type": "string"
+       },
+       "focus_week": {
+        "type": "string"
+       },
+       "id": {
+        "type": "integer"
+       },
+       "instance": {
+        "type": "string"
+       },
+       "key": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "lane": {
+        "type": "string"
+       },
+       "link": {
+        "type": "string"
+       },
+       "location": {
+        "type": "string"
+       },
+       "meeting_url": {
+        "type": "string"
+       },
+       "parent_id": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "products": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "rollover_count": {
+        "type": "integer"
+       },
+       "scheduled_on": {
+        "type": "string"
+       },
+       "start_min": {
+        "type": "integer"
+       },
+       "start_on": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string"
+       },
+       "stream": {
+        "type": "string"
+       },
+       "target_week": {
+        "type": "string"
+       },
+       "timer_started_at": {
+        "type": "string"
+       },
+       "title": {
+        "type": "string"
+       },
+       "tracked_seconds": {
+        "type": "integer"
+       },
+       "uid": {
+        "type": "string"
+       },
+       "weight": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "all_day",
+       "checklist",
+       "day",
+       "description",
+       "done",
+       "end_min",
+       "kind",
+       "products",
+       "start_min",
+       "status",
+       "stream",
+       "title",
+       "weight"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "items"
    ],
    "type": "object"
   }

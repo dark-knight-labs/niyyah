@@ -6,22 +6,24 @@ import { QuickCaptureBar } from "@/components/desk/quick-capture-bar";
 import { useAuth } from "@/hooks/use-auth";
 import type { CaptureStream } from "@/lib/quick-capture";
 import { dateInTz } from "@/lib/routine";
+import { calendarPrefs } from "@/lib/calendar-prefs";
 import { resolveTz } from "@/lib/timezone";
 import { vaultApi } from "@/lib/vault-api";
 
 /** The streams `@name` may name and the user's today, read once when the capture first opens (and again on each open, quietly). */
-function useCaptureContext(open: boolean): { streams: CaptureStream[]; today: string | null } {
+function useCaptureContext(open: boolean): { streams: CaptureStream[]; today: string | null; weekStart: number | undefined } {
   const { user } = useAuth(false);
   const [streams, setStreams] = useState<CaptureStream[]>([]);
   const [tz, setTz] = useState<string | null>(null);
+  const [weekStart, setWeekStart] = useState<number | undefined>(undefined);
   useEffect(() => {
     if (!open) return;
     let live = true;
     vaultApi.quarter().then((q) => { if (live) setStreams(q.streams.filter((s) => s.status !== "archived").map((s) => ({ id: s.stream, label: s.name }))); }).catch(() => undefined);
-    vaultApi.schedule().then((s) => { if (live) setTz(resolveTz(s.meta.tz, user?.timezone)); }).catch(() => { if (live) setTz(resolveTz(null, user?.timezone)); });
+    vaultApi.schedule().then((s) => { if (live) { setTz(resolveTz(s.meta.tz, user?.timezone)); setWeekStart(calendarPrefs(s, user?.timezone).weekStart); } }).catch(() => { if (live) setTz(resolveTz(null, user?.timezone)); });
     return () => { live = false; };
   }, [open, user?.timezone]);
-  return { streams, today: tz ? dateInTz(new Date(), tz) : null };
+  return { streams, today: tz ? dateInTz(new Date(), tz) : null, weekStart };
 }
 
 const INPUT_ID = "global-capture-input";
@@ -31,7 +33,7 @@ const INPUT_ID = "global-capture-input";
  * says otherwise, the dialog stays open for the next line. Esc on an empty line closes it.
  */
 export function GlobalCapture({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { streams, today } = useCaptureContext(open);
+  const { streams, today, weekStart } = useCaptureContext(open);
   const content = useRef<HTMLDivElement>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -53,7 +55,7 @@ export function GlobalCapture({ open, onOpenChange }: { open: boolean; onOpenCha
             <Dialog.Close aria-label="Close" className="mono px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</Dialog.Close>
           </div>
           {today
-            ? <QuickCaptureBar streams={streams} today={today} inputId={INPUT_ID} autoFocus onCancel={() => onOpenChange(false)} />
+            ? <QuickCaptureBar streams={streams} today={today} weekStart={weekStart} inputId={INPUT_ID} autoFocus onCancel={() => onOpenChange(false)} />
             : <p role="status" className="py-3 text-small text-[var(--muted-foreground)]">Loading…</p>}
         </Dialog.Content>
       </Dialog.Portal>

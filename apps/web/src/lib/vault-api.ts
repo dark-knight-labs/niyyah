@@ -1,6 +1,7 @@
 import { api } from "@/lib/api-client";
 import { VaultScheduleData } from "@/lib/routine";
 import {
+  type ArchiveData, type BatchAction, type ItemBatchData, type ProgressSummaryData,
   BlockConfig,
   BlocksConfigData,
   FeedData,
@@ -55,7 +56,8 @@ export const vaultApi = {
   setMode: (day: string, mode: string) => api.put<VaultEditData>(`/vault/day/${day}/mode`, { mode }),
   setVote: (day: string, block: string, stars: number) => api.put<VaultEditData>(`/vault/day/${day}/vote`, { block, stars }),
   addNote: (day: string, section: string, span: string, text: string) => api.post<VaultEditData>(`/vault/day/${day}/notes`, { section, span, text }),
-  tasks: (day: string) => api.get<VaultTaskData[]>(`/vault/day/${day}/tasks`),
+  /** `includeArchivedDone`: keep archived finished tasks (reports; a swept win is still a win). Active views leave it off. */
+  tasks: (day: string, includeArchivedDone = false) => api.get<VaultTaskData[]>(`/vault/day/${day}/tasks${includeArchivedDone ? "?include_archived_done=true" : ""}`),
   addTask: (day: string, text: string, stream: string | null = null) => api.post<VaultEditData>(`/vault/day/${day}/tasks`, { text, stream }),
   setTaskStream: (task: VaultTaskData, stream: string | null) => api.put<VaultEditData>("/vault/tasks/stream", { line: task.line, stream }),
   describeTask: (task: VaultTaskData, description: string) => api.put<VaultEditData>("/vault/tasks/description", { line: task.line, description }),
@@ -94,7 +96,7 @@ export const vaultApi = {
     api.put<VaultEditData>("/vault/pipeline/description", { stream, line: item.line, hash: item.hash, description }),
   blockPipelineItem: (stream: string, item: PipelineItemData, ids: string[]) =>
     api.put<VaultEditData>("/vault/pipeline/blocked-by", { stream, line: item.line, hash: item.hash, ids }),
-  pipelines: () => api.get<PipelinesData>("/vault/pipelines"),
+  pipelines: (includeArchivedDone = false) => api.get<PipelinesData>(`/vault/pipelines${includeArchivedDone ? "?include_archived_done=true" : ""}`),
   addPipelineItems: (stream: string, texts: string[], lane: Lane = "backlog", descriptions?: string[]) =>
     api.post<VaultEditData>(`/vault/pipeline/${stream}/items`, { texts, lane, descriptions }),
   movePipelineItem: (stream: string, item: PipelineItemData, lane: Lane) =>
@@ -148,8 +150,18 @@ export const vaultApi = {
   checkHabit: (id: number, day: string, level: HabitLevel | null) => api.put<HabitsData>(`/vault/habits/${id}/check`, { day, level }),
   status: () => api.get<DaysStatusData>("/vault/status"),
   /** Own items and calendar events from `from` to `to` (YYYY-MM-DD, at most 14 days). */
-  items: (from: string, to: string, overdueBefore?: string) =>
-    api.get<ItemsData>(`/vault/items?from=${from}&to=${to}${overdueBefore ? `&overdue_before=${overdueBefore}` : ""}`),
+  items: (from: string, to: string, overdueBefore?: string, week?: string) =>
+    api.get<ItemsData>(`/vault/items?from=${from}&to=${to}${overdueBefore ? `&overdue_before=${overdueBefore}` : ""}${week ? `&week=${week}` : ""}`),
+  /** Archived items, newest first; `q` searches titles. */
+  archive: (q = "", stream?: string, limit = 50, offset = 0) =>
+    api.get<ArchiveData>(`/vault/archive?${new URLSearchParams({ q, ...(stream ? { stream } : {}), limit: String(limit), offset: String(offset) })}`),
+  /** One action on many own items, all or none. */
+  batchItems: (action: BatchAction, ids: number[], extra: { day?: string; target_week?: string } = {}) =>
+    api.post<ItemBatchData>("/vault/items/batch", { action, ids, ...extra }),
+  /** Persist the order of a day's items. */
+  reorderItems: (ids: number[]) => api.put<{ items: ItemData[] }>("/vault/items/reorder", { ids }),
+  /** The Progress page in one read. */
+  progressSummary: (days = 365) => api.get<ProgressSummaryData>(`/vault/progress-summary?days=${days}`),
   addItem: (item: ItemCreate) => api.post<ItemData>("/vault/items", item),
   patchItem: (id: number, change: ItemPatch) => api.patch<ItemData>(`/vault/items/${id}`, change),
   /** Move an own item off `fromDay` the way a task drag always has: its due, scheduled and start dates on that day follow it. */

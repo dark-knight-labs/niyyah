@@ -2,10 +2,11 @@
  * One-line quick capture: a pure, deterministic reader for "Ship DNS probe @burak #ops tmr !2 ~30m".
  *
  * Sigil tokens are read anywhere in the line: `@stream` (`@week` = This week), `#tag`, `!1`..`!3` / `!low` `!med` `!high` / `!focus`,
- * `HH:MM-HH:MM` or `HH:MM`, `~15m` / `~1h` / `~1h30m`, and an ISO date `YYYY-MM-DD`. Plain words that name a day or a horizon
+ * `HH:MM-HH:MM` or `HH:MM`, `~15m` / `~1h` / `~1h30m` (the item's estimate), and an ISO date `YYYY-MM-DD`. Plain words that name a day or a horizon
  * (`today`, `tmr`, `tomorrow`, `mon`..`sun`, `this week`, `next`, `someday`) are read only at the end of the line, after the last ordinary
  * word, so "Plan next sprint" keeps its "next" while "Plan sprint next" goes to Next. Everything read leaves the title. Nothing is
- * required: plain text is a task for today (or the page's day). An `@name` that matches no stream (or more than one) stays in the title
+ * required: plain text is a task for today (or the page's day). `this week` / `@week` with no stream is a weekly item (`target_week`); with a
+ * stream it goes to that stream's Now. An `@name` that matches no stream (or more than one) stays in the title
  * and is reported, never silently filed under the wrong stream.
  */
 
@@ -185,6 +186,8 @@ export interface ResolvedCapture {
   start: number | null;
   end: number | null;
   estimate: number | null;
+  /** This week with no stream: a weekly item (`target_week`), no day and no lane. */
+  week: boolean;
   /** Why it cannot be saved yet; null = ready. */
   error: string | null;
   warnings: string[];
@@ -194,24 +197,27 @@ export const HORIZON_LABEL: Record<Horizon, string> = { now: "This week", next: 
 
 /** The parsed line with the manual choices on top; `defaultDay` is where a line with no day or horizon goes (today, or the page's day). */
 export function resolveCapture(p: ParsedCapture, manual: ManualOverrides, defaultDay: string): ResolvedCapture {
-  const lane = manual.when ? ("lane" in manual.when ? manual.when.lane : null) : p.lane;
-  const day = lane ? null : manual.when && "day" in manual.when ? manual.when.day : p.day ?? defaultDay;
+  const picked = manual.when ? ("lane" in manual.when ? manual.when.lane : null) : p.lane;
   const stream = manual.stream !== undefined ? manual.stream : p.stream;
+  // This week needs no stream: without one it is a weekly item (its own bucket), with one it goes to that stream's Now.
+  const week = picked === "now" && !stream;
+  const lane = week ? null : picked;
+  const day = picked ? null : manual.when && "day" in manual.when ? manual.when.day : p.day ?? defaultDay;
   const weight = manual.weight ?? p.weight ?? 0;
   // A manual day beat a typed horizon: the time the horizon left out comes back and its warnings go.
-  const unhorizoned = !lane && p.lane !== null;
+  const unhorizoned = !picked && p.lane !== null;
   const time = unhorizoned ? p.droppedTime : p.start !== null && p.end !== null ? { start: p.start, end: p.end } : null;
   let warnings = unhorizoned ? p.warnings.filter((w) => w !== NO_DAY && w !== NO_TIME) : p.warnings;
-  if (lane && !p.lane && time) warnings = [...warnings, NO_TIME];   // a manual horizon leaves a typed time out, and says so
-  const timed = !lane && time !== null;
+  if (picked && !p.lane && time) warnings = [...warnings, NO_TIME];   // a manual horizon leaves a typed time out, and says so
+  const timed = !picked && time !== null;
   // !focus pins the item as the day's focus: not when the weight was picked lower by hand, nor for an undated horizon (no day to pin).
-  const focus = p.focus && (manual.weight === undefined || manual.weight === 3) && !lane;
+  const focus = p.focus && (manual.weight === undefined || manual.weight === 3) && !picked;
   let error: string | null = null;
   if (!p.title.trim()) error = "Type what to do";
   else if (lane && !stream) error = `${HORIZON_LABEL[lane]} needs a stream: type @stream or pick one`;
   return {
     title: p.title.trim(), day, lane, stream, tags: p.tags, weight, focus, start: timed ? time.start : null, end: timed ? time.end : null,
-    estimate: p.estimate, error, warnings,
+    estimate: p.estimate, week, error, warnings,
   };
 }
 
@@ -223,7 +229,7 @@ export function formatEstimate(min: number): string {
 
 const ESTIMATE_NOTE = /(?:^|\n)~(\d+h)?(\d+m)? estimate(?=\n|$)/;
 
-/** The estimate kept in an item's notes (until items get their own estimate field): one line, "~30m estimate". */
+/** The estimate line older captures kept in an item's notes ("~30m estimate"); new ones write `est_minutes`. Still read as a fallback. */
 export function estimateNote(min: number): string {
   return `~${formatEstimate(min)} estimate`;
 }
@@ -250,7 +256,7 @@ export function dayLabel(iso: string, today: string): string {
 /** The pills the live preview shows, in reading order. */
 export function pills(r: ResolvedCapture, ctx: { today: string; streams: readonly CaptureStream[] }): Pill[] {
   const out: Pill[] = [];
-  out.push({ kind: "when", label: r.lane ? HORIZON_LABEL[r.lane] : r.day ? dayLabel(r.day, ctx.today) : "Today" });
+  out.push({ kind: "when", label: r.week ? HORIZON_LABEL.now : r.lane ? HORIZON_LABEL[r.lane] : r.day ? dayLabel(r.day, ctx.today) : "Today" });
   if (r.stream) out.push({ kind: "stream", label: `@${ctx.streams.find((s) => s.id === r.stream)?.label ?? r.stream}` });
   for (const t of r.tags) out.push({ kind: "tag", label: `#${t}` });
   if (r.focus) out.push({ kind: "weight", label: "Focus" });
@@ -261,17 +267,18 @@ export function pills(r: ResolvedCapture, ctx: { today: string; streams: readonl
   return out;
 }
 
-/** The POST /vault/items body for a ready capture. */
-export function toItemCreate(r: ResolvedCapture): {
-  text: string; day?: string; lane?: Horizon; stream?: string; products?: string[]; weight?: number; start_min?: number; end_min?: number; description?: string;
+/** The POST /vault/items body for a ready capture; `week` is this week's label ("2026-W50"), used by a weekly item. */
+export function toItemCreate(r: ResolvedCapture, week = ""): {
+  text: string; day?: string; lane?: Horizon; target_week?: string; stream?: string; products?: string[]; weight?: number; start_min?: number; end_min?: number;
+  est_minutes?: number;
 } {
   return {
     text: r.title,
-    ...(r.lane ? { lane: r.lane } : { day: r.day! }),
+    ...(r.week ? { target_week: week } : r.lane ? { lane: r.lane } : { day: r.day! }),
     ...(r.stream ? { stream: r.stream } : {}),
     ...(r.tags.length ? { products: r.tags } : {}),
     ...(r.weight ? { weight: r.weight } : {}),
     ...(r.start !== null && r.end !== null ? { start_min: r.start, end_min: r.end } : {}),
-    ...(r.estimate ? { description: estimateNote(r.estimate) } : {}),
+    ...(r.estimate ? { est_minutes: r.estimate } : {}),
   };
 }

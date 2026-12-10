@@ -220,6 +220,10 @@
   "GET"
  ],
  [
+  "/api/v1/vault/archive",
+  "GET"
+ ],
+ [
   "/api/v1/vault/blocks",
   "GET"
  ],
@@ -352,7 +356,15 @@
   "POST"
  ],
  [
+  "/api/v1/vault/items/batch",
+  "POST"
+ ],
+ [
   "/api/v1/vault/items/overlay",
+  "PUT"
+ ],
+ [
+  "/api/v1/vault/items/reorder",
   "PUT"
  ],
  [
@@ -486,6 +498,10 @@
  [
   "/api/v1/vault/products/{product_id}",
   "PUT"
+ ],
+ [
+  "/api/v1/vault/progress-summary",
+  "GET"
  ],
  [
   "/api/v1/vault/quarter",
