@@ -208,6 +208,11 @@ export interface PipelineItemData {
   label_date?: string | null;
   /** How many sub-tasks it has. */
   subtasks?: number;
+  /** Capture extras (docs/capture-api.md); older answers leave them out. */
+  link?: string | null;
+  deadline_at?: string | null;
+  tracked_seconds?: number;
+  timer_started_at?: string | null;
 }
 
 /** A goal line of an earlier quarter that some item of the block is still nested under. */
@@ -532,6 +537,11 @@ export interface VisualItem extends Pick<ItemData, "title" | "stream" | "done" |
   added_on: string | null;
   blocked_by: string[];
   focus_week: string | null;
+  /** Capture extras: a running timer pulses the Orbit satellite, tracked time is stream mass and Sankey actuals. */
+  link?: string | null;
+  deadline_at?: string | null;
+  tracked_seconds?: number;
+  timer_started_at?: string | null;
 }
 
 export interface VisualsData {
@@ -541,7 +551,8 @@ export interface VisualsData {
   week: string;
   items: VisualItem[];
   objectives: { id: number; stream: string; title: string; done: boolean }[];
-  wins: { stream: string | null; day: string; tasks: number; minutes: number }[];
+  /** `minutes` are estimates (30m when none); `actual_minutes` prefer tracked time (older answers leave it out). */
+  wins: { stream: string | null; day: string; tasks: number; minutes: number; actual_minutes?: number }[];
   blockers: { stream: string; title: string }[];
   checks: { stream: string | null; block: string; day: string }[];
   votes: { block: string; day: string; stars: number }[];

@@ -337,6 +337,11 @@ class PipelineItem(BaseModel):
     label_date: str | None = None  # a day, ISO; never together with label_month
     subtasks: int = 0  # how many sub-tasks (checklist lines) it has
     stale: bool
+    # capture extras (docs/capture-api.md), for the Plan cards; tracked_seconds is 0 when none is banked
+    link: str | None = None
+    deadline_at: datetime | None = None
+    tracked_seconds: int = 0
+    timer_started_at: datetime | None = None
 
 
 class EndedGoal(BaseModel):
@@ -907,6 +912,11 @@ class VisualItem(BaseModel):
     rollover_count: int
     added_on: date | None
     blocked_by: list[str]
+    # capture extras: a running timer pulses its satellite, tracked time feeds stream mass
+    link: str | None = None
+    deadline_at: datetime | None = None
+    tracked_seconds: int = 0
+    timer_started_at: datetime | None = None
 
 
 class VisualObjective(BaseModel):
@@ -920,7 +930,8 @@ class VisualWins(BaseModel):
     stream: str | None
     day: date
     tasks: int
-    minutes: int
+    minutes: int  # estimates (30m when none)
+    actual_minutes: int = 0  # tracked time where a finished task has some, else its estimate (30m when none)
 
 
 class VisualBlocker(BaseModel):

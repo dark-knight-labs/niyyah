@@ -1,4 +1,9 @@
-import { frameMode, HOME, project, spring, type Camera, type OrbitNode, type Point3 } from "./orbit-3d";
+import { frameMode, HOME, massRadius, placeLabel, project, spring, trailPoint, type Camera, type OrbitNode, type Point3 } from "./orbit-3d";
+
+/** Radians per second of the gentle orbital drift (motion allowed, nothing inspected, nothing held). */
+const DRIFT = 0.045;
+/** A stable 0..1 phase per node, so momentum pulses do not march in step. */
+const phase = (id: string) => { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 997) / 997; };
 
 const axes = ["x", "y", "z", "yaw", "tilt", "zoom"] as const;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -22,6 +27,8 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
   let yawVelocity = 0,
     tiltVelocity = 0;
   let pulse: { from: Point3; star: Point3; start: number } | null = null;
+  let drifting = false;
+  const pointers = new Map<number, XY>();
   const camera = { ...HOME },
     target = { ...HOME };
   const velocity: Camera = { x: 0, y: 0, z: 0, yaw: 0, tilt: 0, zoom: 0 };
@@ -115,7 +122,7 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
                 ...p,
                 node,
                 r:
-                  (node.kind === "sun" ? 12 : node.kind === "stream" || node.kind === "general" ? 7 : 3.8) *
+                  (node.kind === "sun" ? 12 : node.kind === "stream" || node.kind === "general" ? massRadius(7, node.mass) : 3.8) *
                   clamp(4 / p.depth, 0.8, 1.25),
               },
             ]
@@ -126,12 +133,21 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
     for (const h of hits) {
       const parent = h.node.parent && byId.get(h.node.parent);
       if (!parent) continue;
-      g.strokeStyle = ink("--control-border");
-      g.globalAlpha = h.node.kind === "stream" ? 0.28 : 0.52;
+      // Curved orbital trails: a quadratic arc bowed sideways, tinted by the stream.
+      const c = trailPoint(h, parent, 0.5, h.node.kind === "stream" ? 0.12 : 0.22);
+      g.strokeStyle = h.node.stream && !h.node.cold ? ink("--stream-" + h.node.stream.color) : ink("--control-border");
+      g.globalAlpha = h.node.kind === "stream" ? 0.22 : 0.38;
       g.beginPath();
-      g.moveTo(parent.x, parent.y);
-      g.lineTo(h.x, h.y);
+      g.moveTo(h.x, h.y);
+      g.quadraticCurveTo(c.cx, c.cy, parent.x, parent.y);
       g.stroke();
+      // Momentum: while the plate drifts, a bead runs from live work and dominoes toward their stream, and from warm streams to the nucleus.
+      if (drifting && (h.node.live || h.node.kind === "domino" || (h.node.kind === "stream" && !h.node.cold))) {
+        const t = (now / (h.node.kind === "stream" ? 3600 : 2400) + phase(h.node.id)) % 1;
+        const b = trailPoint(h, parent, t, h.node.kind === "stream" ? 0.12 : 0.22);
+        g.globalAlpha = 0.85 * Math.sin(Math.PI * t);
+        circle(b.x, b.y, h.node.kind === "stream" ? 2.2 : 1.8, ink("--accent"), true);
+      }
     }
     const labels: { x: number; y: number; w: number }[] = [];
     for (const { node, x, y, r, depth } of hits) {
@@ -142,8 +158,22 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
           ? ink("--stream-" + node.stream.color)
           : ink("--accent");
       if (node.kind === "sun" || node.kind === "stream") {
+        // Depth-scaled glow: nearer bodies shine a little more.
+        g.save();
+        g.shadowColor = color;
+        g.shadowBlur = clamp(18 - depth * 2.5, 4, 14);
         circle(x, y, r + 4, ink("--paper"), true);
+        g.restore();
         circle(x, y, r + 4 + (node.wins ? Math.min(8, node.wins) : 0), color);
+      }
+      if (node.live) {
+        // A running Mac timer: a breathing ring (still when motion is reduced).
+        const breath = drifting ? 0.5 + 0.5 * Math.sin(now / 320 + phase(node.id) * 6) : 0.5;
+        g.save();
+        g.globalAlpha = 0.35 + 0.45 * breath;
+        g.lineWidth = 1.5;
+        circle(x, y, r + 3 + 4 * breath, ink("--accent"));
+        g.restore();
       }
       if (node.blockers?.length) {
         g.setLineDash([3, 3]);
@@ -179,9 +209,9 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
       g.globalAlpha = 1;
       g.font = node.kind === "sun" ? "italic 15px Georgia, serif" : "12px system-ui";
       const { text: label, width: w } = fitLabel(node, Math.min(width * 0.35, 190));
-      const lx = clamp(x - w / 2, 4, Math.max(4, width - w - 4));
-      let ly = y + r + 22;
-      if (labels.some((b) => Math.abs(ly - b.y) < 16 && lx < b.x + b.w + 4 && lx + w + 4 > b.x)) ly = y - r - 14;
+      const spot = placeLabel(x, y, r + 4, w, labels, width);
+      const lx = spot.x,
+        ly = spot.y;
       labels.push({ x: lx, y: ly, w });
       g.strokeStyle = ink("--paper");
       g.lineWidth = 4;
@@ -232,6 +262,12 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
     yawVelocity *= Math.exp(-7 * dt);
     tiltVelocity *= Math.exp(-7 * dt);
     let moving = Math.abs(yawVelocity) + Math.abs(tiltVelocity) > 0.002;
+    // Gentle orbital drift: only with motion allowed, nothing inspected and no pointer held.
+    drifting = !reduce.matches && !selected && pointers.size === 0 && nodes.length > 1;
+    if (drifting) {
+      target.yaw += DRIFT * dt;
+      moving = true;
+    }
     for (const key of axes) {
       const step = spring(camera[key], velocity[key], target[key], dt);
       if (reduce.matches || (Math.abs(step.value - target[key]) < 0.00015 && Math.abs(step.velocity) < 0.001)) {
@@ -292,7 +328,6 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
     attributes: true,
     attributeFilter: ["class", "data-skin", "data-theme", "style"],
   });
-  const pointers = new Map<number, XY>();
   let origin: XY | null = null,
     dragged = false,
     sample = 0;

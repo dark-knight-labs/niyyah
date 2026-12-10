@@ -134,7 +134,7 @@ test("Settings, Plan and Overview agree with the API for each week start", async
       await expect(view.locator("p[aria-live]")).toContainText(log.week);
       await expect(view.locator("li[data-day]").first()).toHaveAttribute("data-day", log.start);
       await expect(view.locator("li[data-day]").last()).toHaveAttribute("data-day", log.end);
-      await expect(page.locator("p").filter({ hasText: new RegExp("^" + log.week.slice(5) + " ·") })).toBeVisible();
+      await expect(page.getByTestId("one-thing-banner")).toContainText(`This week · ${log.week.slice(5)} ·`);   // the ONE Thing banner names the same week
       const items = page.waitForRequest((r) => {
         const url = new URL(r.url());
         return url.pathname.endsWith("/vault/items") && url.searchParams.get("from") === log.start && url.searchParams.get("to") === log.end;

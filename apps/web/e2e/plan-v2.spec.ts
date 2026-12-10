@@ -42,20 +42,22 @@ async function addTasks(request: APIRequestContext, texts: string[], lane: "now"
 
 const row = (page: Page, text: string) => page.locator("[data-task]").filter({ hasText: text });
 const cell = (page: Page, col: "now" | "next" | "someday") => page.locator(`[data-block="studio"] [data-col="${col}"]`);
-const open = async (page: Page) => { await page.goto("/plan"); await expect(page.getByRole("table", { name: "Plan" })).toBeVisible(); };
+const open = async (page: Page) => { await page.goto("/plan"); await expect(page.getByTestId("plan-streams")).toBeVisible(); };
 
-test("one table: blocks against Now, Next and Someday, with the header and the quarter goals", async ({ page }) => {
+test("a section per stream: quarter goals, then Now, Next and Someday, under the ONE Thing banner", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("region", { name: "Map" })).toHaveCount(0);       // the old Horizons map is gone
   await expect(page.getByRole("listbox", { name: "Work items" })).toHaveCount(0); // and so is the old work list
-  const heads = page.getByRole("table", { name: "Plan" }).getByRole("columnheader");
-  await expect(heads.nth(0)).toContainText("Block");
-  await expect(heads.nth(1)).toContainText("Now");
-  await expect(heads.nth(1)).toContainText("this week · W");
-  await expect(heads.nth(2)).toContainText("prioritized");
-  await expect(heads.nth(3)).toContainText("ideas, notes, links");
-  await expect(page.getByText(/Plan · Q\d'\d\d/).first()).toBeVisible();
-  await expect(page.getByText(/W\d\d · [A-Z][a-z]{2}-\d{4}/).first()).toBeVisible();
+  await expect(page.getByRole("table", { name: "Plan" })).toHaveCount(0);         // and so is the cramped 4-column table
+  const head = (col: string) => page.locator(`[data-block="studio"] [data-col="${col}"] header`);
+  await expect(head("now")).toContainText("Now");
+  await expect(head("now")).toContainText("this week · W");
+  await expect(head("next")).toContainText("prioritized");
+  await expect(head("someday")).toContainText("ideas, notes, blockers");
+  const banner = page.getByTestId("one-thing-banner");
+  await expect(banner).toContainText("Super Objective");
+  await expect(banner).toContainText(/Quarter · Q\d'\d\d/);
+  await expect(banner).toContainText(/This week · W\d\d · Small domino/);
   const block = page.locator('[data-block="studio"]');
   await expect(block.getByText("Studio", { exact: true })).toBeVisible();
   await expect(block.getByRole("listitem", { name: "" }).first()).toContainText("Ship DNS");
@@ -63,13 +65,10 @@ test("one table: blocks against Now, Next and Someday, with the header and the q
   await expect(cell(page, "now")).toContainText("Wire the router");
   await expect(cell(page, "next")).toContainText("Plan the DNS cutover");
   await expect(cell(page, "someday")).toContainText("Replace the switch");
-  // narrow screens: one column open (Now), the others rails, and no sideways scroll of the page
+  // narrow screens: the three columns stack, and the page never scrolls sideways
   await page.setViewportSize({ width: 600, height: 900 });
-  await expect(page.locator("thead th[data-col]:not([data-rail])")).toHaveCount(1);
-  await expect(page.locator('thead th[data-col="now"]:not([data-rail])')).toHaveCount(1);
-  await page.locator('thead th[data-col="someday"][data-rail] button').click();
-  await expect(page.locator('thead th[data-col="someday"]:not([data-rail])')).toHaveCount(1);
-  await expect(page.locator("thead th[data-rail]")).toHaveCount(2);
+  const [a, b] = await Promise.all(["now", "next"].map((c) => page.locator(`[data-block="studio"] [data-col="${c}"]`).boundingBox()));
+  expect(b!.y).toBeGreaterThan(a!.y + 10);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });
 
@@ -86,13 +85,12 @@ test("a goal can be added, a task nested under it, and focus mode dims the rest"
   const card = page.getByRole("complementary", { name: "Item" });
   await card.getByRole("group", { name: "Goal" }).getByRole("button", { name: new RegExp(goal) }).click();
   await expect(cell(page, "now").getByText(`↳ ${goal}`)).toBeVisible();
-  await expect(cell(page, "now").getByText("not nested", { exact: true })).toBeVisible();
   await expect(block.locator(`[data-goal]`).filter({ hasText: goal })).toContainText("0/1");
-  await block.getByRole("button", { name: goal }).click();                       // focus mode
-  await expect(row(page, loose)).toHaveClass(/opacity-30/);
-  await expect(row(page, nested)).not.toHaveClass(/opacity-30/);
-  await page.getByRole("button", { name: "One goal ×" }).click();
-  await expect(row(page, loose)).not.toHaveClass(/opacity-30/);
+  await block.getByRole("button", { name: goal }).click();                       // focus: the board narrows to that goal's tasks
+  await expect(row(page, loose)).toHaveCount(0);
+  await expect(row(page, nested)).toBeVisible();
+  await block.getByRole("button", { name: "One goal ×" }).click();
+  await expect(row(page, loose)).toBeVisible();
   // un-nest from the card
   await card.getByRole("group", { name: "Goal" }).getByRole("button", { name: "Not nested" }).click();
   await expect(cell(page, "now").getByText(`↳ ${goal}`)).toHaveCount(0);
@@ -172,7 +170,7 @@ test("Done view: ticking moves a task there, its checkbox reopens it", async ({ 
   await expect(row(page, t)).toHaveCount(0);
   await page.getByRole("button", { name: /^Done \d+$/ }).click();
   const done = page.getByRole("table", { name: "Done" });
-  await expect(done.getByRole("columnheader")).toHaveText(["Item", "Block", "Goal", "Label"]);
+  await expect(done.getByRole("columnheader")).toHaveText(["Item", "Stream", "Goal", "Label"]);
   const doneRow = done.getByRole("row").filter({ hasText: t });
   await expect(doneRow).toContainText("Studio");
   await doneRow.getByLabel(`Reopen: ${t}`).click({ force: true });
@@ -201,7 +199,7 @@ test("the side card keeps rename, details and delete, and adds Status", async ({
 test("dark theme keeps the table readable", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await open(page);
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
 });
 
 test("an open blocker is flagged in the block cell and listed first in Someday, whatever the filters", async ({ page }) => {
@@ -245,7 +243,7 @@ test("keyboard: j selects the next task, x ticks it, / goes to the capture bar",
   await open(page);
   await page.keyboard.press("j");
   await expect(page.getByRole("complementary", { name: "Item" })).toBeVisible();
-  const first = await page.locator("[data-task].shadow-\\[inset_2px_0_0_var\\(--accent\\)\\]").first().getAttribute("data-task");
+  const first = await page.locator("[data-task][data-picked]").first().getAttribute("data-task");
   expect(first).not.toBeNull();
   await page.keyboard.press("/");
   await expect(page.locator("#plan-capture")).toBeFocused();
@@ -262,19 +260,18 @@ test("Next arrows act on the order shown: numbered as displayed, hidden while a 
   await expect(page.getByRole("button", { name: /^Move up: / }).first()).toBeVisible();
   await page.locator('select[aria-label="Label"]').selectOption("none");
   await expect(page.getByRole("button", { name: /^Move up: / })).toHaveCount(0);
-  const nums = (await cell(page, "next").locator("[data-task] > span.mono").first().innerText()).trim();
+  const nums = (await cell(page, "next").locator("[data-task] span.mono").first().innerText()).trim();
   expect(nums).toBe("1");
 });
 
-test("add to column: the header plus sends a new task to Now, Next or Someday", async ({ page }) => {
+test("add to column: the column plus writes a new task inline into Now, Next or Someday", async ({ page }) => {
   await open(page);
   await page.locator('select[aria-label="Block"]').selectOption("studio");
-  const table = page.getByRole("table", { name: "Plan" });
+  const table = page.getByTestId("plan-streams");
   for (const [col, name] of [["next", "Next"], ["now", "Now"], ["someday", "Someday"]] as const) {
     const t = uniq(`Plus ${name}`);
-    await table.getByRole("button", { name: `Add to ${name}` }).click();
-    await expect(page.locator("#plan-capture")).toBeFocused();
-    await expect(page.getByRole("button", { name: "Add to column" })).toContainText(name);
+    await table.getByRole("button", { name: `Add to ${name} in Studio` }).click();
+    await expect(page.getByLabel(`New ${name} task in Studio`)).toBeFocused();
     await page.keyboard.type(t);
     await page.keyboard.press("Enter");
     await expect(cell(page, col).locator("[data-task]").filter({ hasText: t })).toBeVisible();
@@ -297,7 +294,7 @@ test("add to column: a column over its cap opens so the new row is visible", asy
   await page.locator('select[aria-label="Block"]').selectOption("studio");
   await expect(cell(page, "next").getByRole("button", { name: /^\+\d+ more$/ })).toBeVisible();
   const t = uniq("Lands last");
-  await page.getByRole("table", { name: "Plan" }).getByRole("button", { name: "Add to Next" }).click();
+  await page.getByTestId("plan-streams").getByRole("button", { name: "Add to Next in Studio" }).click();
   await page.keyboard.type(t);
   await page.keyboard.press("Enter");
   await expect(cell(page, "next").locator("[data-task]").filter({ hasText: t })).toBeVisible();

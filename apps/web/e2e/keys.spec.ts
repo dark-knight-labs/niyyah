@@ -36,7 +36,7 @@ async function openCalendar(page: Page) {
 }
 async function openPlan(page: Page) {
   await page.goto("/plan");
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
 }
 /** "Show done N" in the View options menu is on or off (week grid only); the menu is closed again after. */
 async function showDoneOn(page: Page) {
@@ -80,7 +80,7 @@ test("hotkeys plan: 1 2 3 pick a column, n adds there, g s still opens Settings,
   await openPlan(page);
   await page.locator('select[aria-label="Block"]').selectOption("studio");
   await page.locator("body").click({ position: { x: 5, y: 400 } });
-  const picked = (col: string) => page.locator(`td[data-col="${col}"] [data-task].shadow-\\[inset_2px_0_0_var\\(--accent\\)\\]`);
+  const picked = (col: string) => page.locator(`[data-col="${col}"] [data-task][data-picked]`);
   await page.keyboard.press("2");
   await expect(picked("next")).toHaveCount(1);
   await expect(page.getByRole("complementary", { name: "Item" })).toBeVisible();
@@ -100,7 +100,7 @@ test("hotkeys plan: 1 2 3 pick a column, n adds there, g s still opens Settings,
   const added = uniq("Added by n");
   await page.locator("#plan-capture").fill(added);
   await page.keyboard.press("Enter");
-  await expect(page.locator('td[data-col="now"] [data-task]').filter({ hasText: added })).toBeVisible();
+  await expect(page.locator('[data-col="now"] [data-task]').filter({ hasText: added })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator("body").click({ position: { x: 5, y: 400 } });
   await page.keyboard.press("g");

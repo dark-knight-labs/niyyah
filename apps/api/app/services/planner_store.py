@@ -2,7 +2,7 @@
 
 `line` carries the row id and `hash` is empty; the frontend moves to ids in phase 3.
 """
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,13 +104,26 @@ async def pipeline_items(db: AsyncSession, user_id: int, today: date, include_ar
     return out
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    """A stored moment as UTC with a zone (SQLite hands back naive values), as planner_items.utc."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 async def with_subtasks(db: AsyncSession, user_id: int, items_by_stream: dict[str, list[dict]]) -> dict[str, list[dict]]:
-    """Each lane item dict gains `subtasks` (its checklist length), for the Make it a habit confirmation. Kept out of
-    pipeline_items so the item dicts the older views compare against stay as they were."""
-    counts = {i: n for i, n in ((r.id, len(r.checklist or [])) for r in await _all(db, select(Task).where(Task.user_id == user_id, Task.lane.is_not(None))))}
+    """Each lane item dict gains `subtasks` (its checklist length), for the Make it a habit confirmation, and the capture extras
+    (link, deadline_at, tracked_seconds, timer_started_at) for the Plan cards. Kept out of pipeline_items so the item dicts the
+    older views compare against stay as they were."""
+    rows = {r.id: r for r in await _all(db, select(Task).where(Task.user_id == user_id, Task.lane.is_not(None)))}
     for items in items_by_stream.values():
         for it in items:
-            it["subtasks"] = counts.get(it["line"], 0)
+            r = rows.get(it["line"])
+            it["subtasks"] = len(r.checklist or []) if r else 0
+            it["link"] = r.link if r else None
+            it["deadline_at"] = _utc(r.deadline_at) if r else None
+            it["tracked_seconds"] = (r.tracked_seconds or 0) if r else 0
+            it["timer_started_at"] = _utc(r.timer_started_at) if r else None
     return items_by_stream
 
 

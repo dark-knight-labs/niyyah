@@ -11,7 +11,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
 import { useBlocks } from "@/lib/blocks";
 import { DayMap, GOOD_DAY_PCT, RANGES, Range, dayStreak, lastDays, logged, stats } from "@/lib/progress";
-import { latestRhythm } from "@/lib/rhythm";
+import { latestRhythm, periodDelta } from "@/lib/rhythm";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
 import type { VaultScheduleData } from "@/lib/routine";
@@ -137,7 +137,8 @@ function Progress({ tz, weekStart, schedule }: { tz: string; weekStart: number; 
 
       <LensPicker choices={["Rhythm","3D Orbit","Attention Flow","Backlog Treemap"] as const} value={lens} onChange={setLens} label="Visuals Studio"/>
       {lens !== "Rhythm" ? <VisualStudio lens={lens==="3D Orbit"?"Orbit":lens==="Backlog Treemap"?"Treemap":"Attention Flow"} schedule={schedule} today={today}/> : <>
-      <StripChart map={map} dates={dates} blocks={chartBlocks} selected={selected} onSelect={setPicked} rhythm={summary ? rhythm : undefined} alignment={summary ? alignment : undefined} />
+      <StripChart map={map} dates={dates} blocks={chartBlocks} selected={selected} onSelect={setPicked} rhythm={summary ? rhythm : undefined} alignment={summary ? alignment : undefined}
+        delta={summary ? periodDelta(summary.rhythm, selected).delta : null} />
 
       {modes.length > 0 && (
         <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-micro font-medium text-[var(--muted-foreground)]">

@@ -3004,6 +3004,9 @@
           "checkpoint": {
            "type": "string"
           },
+          "deadline_at": {
+           "type": "string"
+          },
           "description": {
            "type": "string"
           },
@@ -3034,6 +3037,9 @@
           "line": {
            "type": "integer"
           },
+          "link": {
+           "type": "string"
+          },
           "product": {
            "type": "string"
           },
@@ -3051,6 +3057,12 @@
           },
           "text": {
            "type": "string"
+          },
+          "timer_started_at": {
+           "type": "string"
+          },
+          "tracked_seconds": {
+           "type": "integer"
           }
          },
          "required": [
@@ -3714,6 +3726,9 @@
        "day": {
         "type": "string"
        },
+       "deadline_at": {
+        "type": "string"
+       },
        "done": {
         "type": "boolean"
        },
@@ -3733,6 +3748,9 @@
         "type": "integer"
        },
        "lane": {
+        "type": "string"
+       },
+       "link": {
         "type": "string"
        },
        "products": {
@@ -3762,8 +3780,14 @@
        "target_week": {
         "type": "string"
        },
+       "timer_started_at": {
+        "type": "string"
+       },
        "title": {
         "type": "string"
+       },
+       "tracked_seconds": {
+        "type": "integer"
        },
        "weight": {
         "type": "integer"
@@ -3856,6 +3880,9 @@
     "wins": {
      "items": {
       "properties": {
+       "actual_minutes": {
+        "type": "integer"
+       },
        "day": {
         "type": "string"
        },

@@ -58,7 +58,7 @@ const apiQuarter = `${year}-Q${qn}`;
 const row = (page: Page, text: string) => page.locator("[data-task]").filter({ hasText: text });
 const block = (page: Page) => page.locator('[data-block="studio"]');
 const cell = (page: Page, col: "now" | "next" | "someday") => page.locator(`[data-block="studio"] [data-col="${col}"]`);
-const open = async (page: Page) => { await page.goto("/plan"); await expect(page.getByRole("table", { name: "Plan" })).toBeVisible(); };
+const open = async (page: Page) => { await page.goto("/plan"); await expect(page.getByTestId("plan-streams")).toBeVisible(); };
 
 test("compass is one line; Mission & vision opens both texts side by side and the choice is remembered", async ({ page, request }) => {
   const mission = "Serve well in everything I build. A second sentence that only shows when it is open.";
@@ -93,7 +93,7 @@ test("compass is one line; Mission & vision opens both texts side by side and th
 test("quarter tabs: this and next quarter, a goal added to the next one, + opens the quarter after", async ({ page, request }) => {
   const future = uniq("Next quarter goal");
   await open(page);
-  const tabs = page.getByRole("table", { name: "Plan" }).getByRole("group", { name: "Quarter" });
+  const tabs = block(page).getByRole("group", { name: "Quarter of Studio" });
   await expect(tabs.getByRole("button", { name: thisQ, exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(tabs.getByRole("button", { name: `${nextQ} · next` })).toBeVisible();
   await tabs.getByRole("button", { name: `${nextQ} · next` }).click();
@@ -111,7 +111,7 @@ test("quarter tabs: this and next quarter, a goal added to the next one, + opens
   const t = uniq("Nest later");
   await addTasks(request, [t]);
   await page.reload();
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
   await row(page, t).getByRole("button", { name: t, exact: true }).click();
   await page.getByRole("complementary", { name: "Item" }).getByRole("group", { name: "Goal" }).getByRole("button", { name: new RegExp(`${nextQ} · ${future}`) }).click();
   await expect(cell(page, "now").getByText(`↳ ${future} · ${nextQ}`)).toBeVisible();
@@ -121,7 +121,7 @@ test("quarter tabs: this and next quarter, a goal added to the next one, + opens
   await expect(block(page).getByRole("button", { name: `+ ${afterQ} goal` })).toBeVisible();
   // the next quarter keeps its tab after a reload because it has a goal; the empty one does not
   await page.reload();
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
   await expect(tabs.getByRole("button", { name: `${nextQ} · next` })).toBeVisible();
   await expect(tabs.getByRole("button", { name: afterQ, exact: true })).toHaveCount(0);
 });
@@ -185,73 +185,39 @@ test("products: add, tag a goal and a task, rename, delete with a warning", asyn
   expect((await tagged()).map((t) => t.toLowerCase())).not.toContain(renamed.toLowerCase());
 });
 
-test("habits sit under their goal, tick in Now with +1, and a task can become a habit", async ({ page, request }) => {
+test("Plan is goals and Now · Next · Someday only: habits live on /habits, and a task can still become a habit", async ({ page, request }) => {
   const goalText = uniq("Habit goal"), habitName = uniq("Walk"), task = uniq("Become a habit");
   const goalId = await addGoal(request, apiQuarter, goalText);
   const made = await request.post(`${V}/habits`, { headers: headers(), data: { name: habitName, block: "soul", stream: "studio", per_week: 3, goal_ref: goalId } });
   expect(made.ok(), await made.text()).toBeTruthy();
-  const loose = uniq("Loose habit");
-  expect((await request.post(`${V}/habits`, { headers: headers(), data: { name: loose, block: "soul", stream: "studio", per_week: 5 } })).ok()).toBeTruthy();
   await addTasks(request, [task]);   // Now has no cap, so the row is on screen however many tasks earlier tests left
   await open(page);
   const b = block(page);
-  // under the goal: ↻ name · n/wk · wk x/gate and a bar
-  const under = b.locator(`[data-goal="${goalId}"]`).locator("xpath=..").locator("[data-habit]").filter({ hasText: habitName });
-  await expect(under).toContainText("3/wk");
-  await expect(under).toContainText(/wk \d+\/8/);
-  // habits with no goal sit under their own heading
-  await expect(b.locator("[data-habits-loose]")).toContainText("habits · no goal");
-  await expect(b.locator("[data-habits-loose]")).toContainText(loose);
-  // Now: this week's ticks and +1 for today
-  const tick = cell(page, "now").locator("[data-habit-week]").filter({ hasText: habitName });
-  const count = tick.locator("[data-habit-count]");
-  const start = Number((await count.innerText()).split("/")[0]);
-  await tick.getByRole("button", { name: `Tick today: ${habitName}` }).click();
-  await expect(count).toHaveText(`${start + 1}/3`);
-  await expect(tick.getByRole("button", { name: `Undo today: ${habitName}` })).toBeVisible();
-  // goal focus highlights its habits and dims the rest
-  await b.getByRole("button", { name: goalText }).click();
-  await expect(cell(page, "now").locator("[data-habit-week]").filter({ hasText: loose })).toHaveClass(/opacity-30/);
-  await expect(tick).not.toHaveClass(/opacity-30/);
-  await page.getByRole("button", { name: "One goal ×" }).click();
-  // the habit side card from the Plan: cadence, stage/week, goal picker
-  await under.getByRole("button", { name: habitName }).click();
-  const hcard = page.getByRole("complementary", { name: "Habit" });
-  await expect(hcard.getByRole("group", { name: "Cadence" }).getByRole("button", { name: "3/wk" })).toHaveAttribute("aria-pressed", "true");
-  await hcard.getByRole("group", { name: "Cadence" }).getByRole("button", { name: "4/wk" }).click();
-  await expect(tick.locator("[data-habit-count]")).toHaveText(/\/4$/);
-  await expect(hcard).toContainText("installing");
-  await hcard.getByRole("group", { name: "Habit goal" }).getByRole("button", { name: "No goal" }).click();
-  await expect(b.locator("[data-habits-loose]")).toContainText(habitName);
-  await hcard.getByRole("group", { name: "Habit goal" }).getByRole("button", { name: new RegExp(goalText) }).click();
-  await expect(under).toBeVisible();
-  await hcard.getByRole("button", { name: "Close" }).click();
-  // Make it a habit: asks, then the task is gone and the habit card opens
+  await expect(b.locator(`[data-goal="${goalId}"]`)).toBeVisible();
+  await expect(b.locator("[data-habit], [data-habit-week], [data-habits-loose]")).toHaveCount(0);
+  await expect(b.getByText(habitName)).toHaveCount(0);
+  // Make it a habit: asks, then the task is gone from the plan and the habit is on /habits
   await row(page, task).getByRole("button", { name: task, exact: true }).click();
   await page.getByRole("complementary", { name: "Item" }).getByRole("button", { name: "↻ Make it a habit" }).click();
   await page.getByRole("alertdialog", { name: "Make it a habit?" }).getByRole("button", { name: "Make habit" }).click();
   await expect(row(page, task)).toHaveCount(0);
-  const card2 = page.getByRole("complementary", { name: "Habit" });
-  await expect(card2).toContainText(task);
-  await expect(card2.getByRole("group", { name: "Cadence" }).getByRole("button", { name: "3/wk" })).toHaveAttribute("aria-pressed", "true");
-  await card2.getByRole("group", { name: "Cadence" }).getByRole("button", { name: "5/wk" }).click();
-  await expect(b.locator("[data-habit]").filter({ hasText: task })).toContainText("5/wk");
+  await expect(page.getByRole("status").filter({ hasText: "Habit made" })).toBeVisible();
+  const habits = (await (await request.get(`${V}/habits`, { headers: headers() })).json()).habits as { name: string }[];
+  expect(habits.some((h) => h.name === task)).toBe(true);
 });
 
-test("item and habit side cards stay inside their panel and the page, on a phone and on a desktop", async ({ page, request }) => {
+test("the item side card stays inside its panel and the page, on a phone and on a desktop", async ({ page, request }) => {
   const long = uniq("A very long goal that keeps going until the whole line runs far past the edge of a narrow phone panel");
-  const t = uniq("Overflow check"), habitName = uniq("Overflow habit");
-  const goalId = await addGoal(request, apiQuarter, long);
+  const t = uniq("Overflow check");
+  await addGoal(request, apiQuarter, long);
   await addTasks(request, [t]);
-  const made = await request.post(`${V}/habits`, { headers: headers(), data: { name: habitName, block: "soul", stream: "studio", per_week: 3, goal_ref: goalId } });
-  expect(made.ok(), await made.text()).toBeTruthy();
   // inside its own box, inside the viewport, and the page itself does not scroll sideways
-  const fits = async (name: "Item" | "Habit", width: number) => {
-    const m = await page.getByRole("complementary", { name }).evaluate((el) => ({
+  const fits = async (width: number) => {
+    const m = await page.getByRole("complementary", { name: "Item" }).evaluate((el) => ({
       scroll: el.scrollWidth, client: el.clientWidth, right: el.getBoundingClientRect().right, vw: window.innerWidth, page: document.documentElement.scrollWidth,
     }));
-    expect(m.scroll, `${name} card scrollWidth at ${width}px`).toBeLessThanOrEqual(m.client);
-    expect(m.right, `${name} card right edge at ${width}px`).toBeLessThanOrEqual(m.vw + 1);
+    expect(m.scroll, `Item card scrollWidth at ${width}px`).toBeLessThanOrEqual(m.client);
+    expect(m.right, `Item card right edge at ${width}px`).toBeLessThanOrEqual(m.vw + 1);
     expect(m.page, `page scrollWidth at ${width}px`).toBeLessThanOrEqual(m.vw);
   };
   for (const width of (process.env.OVERFLOW_WIDTHS ?? "390,1280").split(",").map(Number)) {
@@ -260,14 +226,7 @@ test("item and habit side cards stay inside their panel and the page, on a phone
     await row(page, t).getByRole("button", { name: t, exact: true }).click();
     const card = page.getByRole("complementary", { name: "Item" });
     await expect(card.getByRole("group", { name: "Goal" }).getByRole("button", { name: new RegExp(long.slice(0, 30)) })).toBeVisible();
-    await fits("Item", width);
+    await fits(width);
     await page.screenshot({ path: `e2e/out/item-card-${width}.png` });
-    // Below lg the Item card is a panel over the list: close it before reaching for the habit underneath.
-    await card.getByRole("button", { name: "Close" }).click();
-    await block(page).locator("[data-habit]").filter({ hasText: habitName }).getByRole("button", { name: habitName }).click();
-    const habit = page.getByRole("complementary", { name: "Habit" });
-    await expect(habit.getByRole("group", { name: "Habit goal" }).getByRole("button", { name: new RegExp(long.slice(0, 30)) })).toBeVisible();
-    await fits("Habit", width);
-    await page.screenshot({ path: `e2e/out/habit-card-${width}.png` });
   }
 });
