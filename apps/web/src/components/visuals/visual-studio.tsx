@@ -97,7 +97,7 @@ function Loaded({
   return (
     <div data-visual-lens={lens}>
       {lens === "Orbit" && <NiyyahOrbit quarter={quarter} data={data} actions={actions} onFilter={onFilter} autoFocus={autoFocus} />}
-      {lens === "Attention Flow" && <AttentionSankey quarter={quarter} data={data} schedule={schedule} />}
+      {lens === "Attention Flow" && <AttentionSankey quarter={quarter} data={data} schedule={schedule} actions={actions} />}
       {lens === "Treemap" && <BacklogTreemap quarter={quarter} data={data} actions={actions} />}
       {actions.feedback}
     </div>

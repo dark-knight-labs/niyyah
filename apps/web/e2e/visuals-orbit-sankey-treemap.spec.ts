@@ -8,6 +8,15 @@ const PASSWORD = process.env.E2E_PASSWORD ?? "e2e-pass-123";
 let session: { access_token: string; refresh_token: string };
 const errors: string[] = [];
 
+/** The Orbit finder (B-166): type in the search pill, then the node is an option of the "Orbit nodes" list. */
+async function nodeOption(scope: Locator, label: string) {
+  await scope.getByLabel("Find a node").fill(label);
+  return scope.getByRole("listbox", { name: "Orbit nodes" }).getByRole("option", { name: label, exact: true });
+}
+async function pickNode(scope: Locator, label: string) {
+  await (await nodeOption(scope, label)).click();
+}
+
 async function shot(lens: Locator, name: string) {
   const directory = process.env.B165_SHOTS?.trim();
   if (!directory) return;
@@ -62,7 +71,7 @@ for (const [skin, theme] of [
     const box = (await canvas.boundingBox())!;
     await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } });
     await expect(dialog.getByLabel("Orbit inspector").getByText("sun", { exact: true })).toBeVisible();
-    await dialog.getByLabel("Orbit nodes").selectOption({ label: "Studio" });
+    await pickNode(dialog, "Studio");
     await expect(dialog.getByRole("heading", { name: "Studio", exact: true })).toBeVisible();
     await expect(canvas).toHaveAttribute("data-animating", "false");
     const count = await canvas.getAttribute("data-frames");
@@ -127,7 +136,9 @@ test("Plan treemap drills to a task, archives and undoes, then returns to Table"
     await expect(page.getByRole("heading", { name: "Niyyah Orbit" })).toBeVisible();
     await picker.getByRole("button", { name: "Treemap" }).click();
     const map = page.locator(".vis-panel");
-    for (const name of ["Studio", "Next", "Treemap archive proof"])
+    // the stream card carries product/lane micro-tiles: open it by its header strip (top left), then drill as before
+    await map.getByRole("button", { name: /^Studio · / }).click({ position: { x: 12, y: 10 } });
+    for (const name of ["Next", "Treemap archive proof"])
       await map.getByRole("button", { name: new RegExp("^" + name + " · ") }).click();
     await expect(map.getByRole("navigation", { name: "Backlog breadcrumb" })).toHaveText(/All.*Studio.*Next/);
     await expect(map.getByRole("heading", { name: "Treemap archive proof" })).toBeVisible();
@@ -158,18 +169,18 @@ test("Cold stream quick commitment appears on Desk and feeds the stream on compl
     await page.goto("/");
     await page.locator("[data-orbit-trigger]").click();
     const panel = page.locator(".vis-dialog");
-    await panel.getByLabel("Orbit nodes").selectOption({ label: "Field notes" });
+    await pickNode(panel, "Field notes");
     await panel.getByLabel("Add 1 task today", { exact: false }).fill(title);
     await panel.getByRole("button", { name: "Add to Today", exact: true }).click();
-    await expect(panel.getByLabel("Orbit nodes").locator("option", { hasText: title })).toHaveCount(1);
+    await expect(await nodeOption(panel, title)).toHaveCount(1);
     const data = await (await request.get(api + "/vault/visuals", { headers })).json();
     const task = data.items.find((i: { title: string }) => i.title === title);
     expect(task).toMatchObject({ stream, scheduled_on: data.today });
     taskId = task.id;
-    await panel.getByLabel("Orbit nodes").selectOption({ label: title });
+    await pickNode(panel, title);
     await panel.getByRole("button", { name: "Mark done" }).click();
-    await expect(panel.getByLabel("Orbit nodes").locator("option", { hasText: title })).toHaveCount(0);
-    await panel.getByLabel("Orbit nodes").selectOption({ label: "Field notes" });
+    await expect(await nodeOption(panel, title)).toHaveCount(0);
+    await pickNode(panel, "Field notes");
     await expect(panel.getByLabel("Orbit inspector")).toContainText("Active stream");
     await expect(panel.getByLabel("Orbit inspector")).toContainText("1 win in 14 days");
   } finally {

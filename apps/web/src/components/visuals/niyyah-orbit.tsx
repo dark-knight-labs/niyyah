@@ -6,7 +6,8 @@ import { buildOrbit } from "@/lib/orbit-3d";
 import { mountOrbit } from "@/lib/orbit-canvas";
 import { vaultApi } from "@/lib/vault-api";
 import type { QuarterData, VisualsData } from "@/lib/vault-types";
-import { ItemActions, type VisualActions } from "./visual-actions";
+import { ItemInspector, QuickAdd } from "./item-inspector";
+import type { VisualActions } from "./visual-actions";
 
 export function NiyyahOrbit({
   data,
@@ -28,12 +29,15 @@ export function NiyyahOrbit({
   const [selected, setSelected] = useState<string | null>(null),
     [cursor, setCursor] = useState<string | null>(null);
   const [query, setQuery] = useState(""),
-    [draft, setDraft] = useState({ stream: "", text: "" });
+    [draft, setDraft] = useState({ stream: "", text: "" }),
+    [finder, setFinder] = useState<"off" | "streams" | "search">("off"),
+    [renaming, setRenaming] = useState<string | null>(null);
   const nodes = useMemo(() => buildOrbit(data, quarter), [data, quarter]);
   const filtered = useMemo(
     () => nodes.filter((n) => n.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
     [nodes, query],
   );
+  const listed = finder === "streams" && !query ? nodes.filter((n) => n.kind === "stream" || n.kind === "general") : filtered;
   const node = nodes.find((n) => n.id === selected),
     stream = node?.stream;
   // The quick-commit draft belongs to one cold stream; another stream starts empty.
@@ -43,6 +47,7 @@ export function NiyyahOrbit({
   const previous = useRef(nodes);
   function inspect(id: string) {
     setSelected(id);
+    setFinder("off");
     setCursor(id);
     controller.current?.focus(id);
     const picked = previous.current.find((n) => n.id === id);
@@ -88,16 +93,18 @@ export function NiyyahOrbit({
       setText("");
     });
   }
+  const tracked = node?.kind === "stream" ? node.mass ?? 0 : 0;
   return (
     <section
-      className="vis-panel"
+      className="vis-panel vis-orbit"
       aria-label="Niyyah Orbit"
       onKeyDown={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return;
-        if (e.key === "Escape" && node) {
+        if (e.key === "Escape" && (node || finder !== "off")) {
           e.preventDefault();
           e.stopPropagation();
-          setSelected(null);
+          if (finder !== "off") setFinder("off");
+          else setSelected(null);
           return;
         }
         if ((e.target as HTMLElement).closest("input,textarea,select")) return;
@@ -119,12 +126,34 @@ export function NiyyahOrbit({
         }
       }}
     >
-      <header className="vis-header">
-        <div>
+      <div className="vis-stage">
+        <canvas
+          aria-description={active?.label}
+          data-selected={!!node}
+          ref={canvas}
+          tabIndex={0}
+          aria-label="Intention constellation. Left and right choose a node. Enter inspects it."
+        />
+        <header className="vis-float vis-float-title">
           <p className="vis-kicker">{quarter.quarter} · Intention constellation</p>
           <h2>Niyyah Orbit</h2>
-        </div>
-        <div className="vis-buttons">
+        </header>
+        <div className="vis-float vis-float-tools" role="toolbar" aria-label="Orbit controls">
+          <input
+            id="orbit-find"
+            ref={search}
+            value={query}
+            aria-label="Find a node"
+            placeholder="Search (/)"
+            onFocus={() => setFinder("search")}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setFinder("search");
+            }}
+          />
+          <button aria-expanded={finder === "streams"} aria-pressed={finder === "streams"} onClick={() => setFinder(finder === "streams" ? "off" : "streams")}>
+            Streams
+          </button>
           <button aria-label="Zoom out" onClick={() => controller.current?.zoom(0.83)}>
             −
           </button>
@@ -135,61 +164,65 @@ export function NiyyahOrbit({
             onClick={() => {
               setSelected(null);
               setCursor(null);
+              setQuery("");
+              setFinder("off");
               controller.current?.focus(null);
             }}
           >
             Reset
           </button>
         </div>
-      </header>
-      <div className="vis-split">
-        <div className="vis-plate">
-          <canvas
-            aria-description={active?.label}
-            data-selected={!!node}
-            ref={canvas}
-            tabIndex={0}
-            aria-label="Intention constellation. Left and right choose a node. Enter inspects it."
-          />
-          <div className="vis-legend">
-            <span>● Stream</span>
-            <span>◆ Domino</span>
-            <span>◌ Cold orbit</span>
-            <span>◍ Blocker halo</span>
-            {nodes.length === 35 && <span>35-node display limit</span>}
-          </div>
-        </div>
-        <aside className="vis-inspector" aria-label="Orbit inspector">
-          <label className="vis-kicker" htmlFor="orbit-find">
-            Find a node
-          </label>
-          <input
-            id="orbit-find"
-            ref={search}
-            value={query}
-            placeholder="Search orbit (/)"
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select aria-label="Orbit nodes" value={active?.id ?? ""} onChange={(e) => inspect(e.target.value)}>
-            {filtered.map((n) => (
-              <option key={n.id} value={n.id}>
+        {finder !== "off" && (
+          <div className="vis-float vis-finder" role="listbox" aria-label="Orbit nodes">
+            {listed.map((n) => (
+              <button key={n.id} role="option" aria-selected={n.id === (node?.id ?? active?.id)} onClick={() => inspect(n.id)}>
+                <i data-kind={n.kind} style={n.stream ? { background: `var(--stream-${n.stream.color}, var(--accent))` } : undefined} aria-hidden="true" />
                 {n.label}
-              </option>
+                {n.live && <small> · live</small>}
+              </button>
             ))}
-          </select>
-          <button className="vis-link" disabled={!active} onClick={() => inspect(active.id)}>
-            Inspect {active?.label ?? "node"} →
-          </button>
-          {!filtered.length && <p>No matching nodes.</p>}
-          <hr />
+            {!listed.length && <p>No matching nodes.</p>}
+          </div>
+        )}
+        <aside className="vis-float vis-float-inspector" aria-label="Orbit inspector">
           <p className="vis-kicker">
             {node?.kind === "stream" ? (node.cold ? "Drifting stream" : "Active stream") : (node?.kind ?? "Quarter objective")}
+            {node?.item?.stream && " · @" + node.item.stream}
           </p>
-          <h3>{(node?.label ?? quarter.objective) || "Set a quarter objective in Plan"}</h3>
+          {node?.item ? (
+            <ItemInspector key={node.item.id} item={node.item} data={data} quarter={quarter} actions={actions} />
+          ) : node?.kind === "stream" && stream && renaming === stream.stream ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = (new FormData(e.currentTarget).get("name") as string).trim();
+                setRenaming(null);
+                if (name && name !== stream.name)
+                  void actions.act(
+                    "Renamed · " + name,
+                    () => vaultApi.updateStream(stream.stream, { name }).then(() => undefined),
+                    () => vaultApi.updateStream(stream.stream, { name: stream.name }).then(() => undefined),
+                  );
+              }}
+            >
+              <input name="name" aria-label="Stream name" defaultValue={stream.name} maxLength={60} autoFocus />
+            </form>
+          ) : (
+            <h3>
+              {node?.kind === "stream" && stream ? (
+                <button className="vis-title" title="Rename" onClick={() => setRenaming(stream.stream)}>
+                  {node.label}
+                </button>
+              ) : (
+                (node?.label ?? quarter.objective) || "Set a quarter objective in Plan"
+              )}
+            </h3>
+          )}
           {!node && (
             <p>
               {nodes.filter((n) => n.kind === "stream").length} streams ·{" "}
               {nodes.filter((n) => n.kind === "stream" && n.cold).length} on the cold orbit
+              {nodes.some((n) => n.live) && " · a timer is running"}
             </p>
           )}
           {node?.kind === "stream" && stream && (
@@ -202,10 +235,11 @@ export function NiyyahOrbit({
               )}
               <p>
                 <b>{node.wins}</b> {node.wins === 1 ? "win" : "wins"} in 14 days
+                {tracked > 0 && <> · {tracked}h tracked</>}
               </p>
               <p>Small domino · {node.domino || "None committed"}</p>
               {!!node.blockers?.length && <p className="vis-stale">Open blockers · {node.blockers.join(", ")}</p>}
-              {node.cold && (
+              {node.cold ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -216,10 +250,11 @@ export function NiyyahOrbit({
                   <input id="orbit-commit" value={text} maxLength={300} onChange={(e) => setText(e.target.value)} required />
                   <button disabled={actions.busy || !text.trim()}>Add to Today</button>
                 </form>
+              ) : (
+                <QuickAdd stream={stream.stream} name={stream.name} actions={actions} />
               )}
             </>
           )}
-          {node?.item && <ItemActions done items={[node.item]} actions={actions} data={data} />}
           {node?.kind === "domino" && !node.item && stream && (
             <div className="vis-buttons">
               <button
@@ -270,6 +305,14 @@ export function NiyyahOrbit({
               </Link>
             ))}
         </aside>
+        <div className="vis-float vis-legend">
+          <span>● Stream</span>
+          <span>◆ Domino</span>
+          <span>◌ Cold orbit</span>
+          <span>◍ Blocker halo</span>
+          <span>◎ Live timer</span>
+          {nodes.length === 35 && <span>35-node display limit</span>}
+        </div>
       </div>
     </section>
   );

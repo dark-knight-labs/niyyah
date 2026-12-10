@@ -28,7 +28,7 @@ async def test_visuals_keeps_all_recent_wins_even_after_archive(db_client):
     assert result.status_code == 200
     data = result.json()
     assert [w for w in data["wins"] if w["stream"] == "proof"] == [
-        {"stream": "proof", "day": today.isoformat(), "tasks": 16, "minutes": 330}]
+        {"stream": "proof", "day": today.isoformat(), "tasks": 16, "minutes": 330, "actual_minutes": 330}]
     assert data["items"] == before["items"]
     assert any(b["title"] == "Waiting on legal" for b in data["blockers"])
 
@@ -73,3 +73,29 @@ async def test_clearing_a_notebook_blocker_releases_its_linked_task(db_client):
     data = (await client.get(f"{V}/visuals")).json()
     assert all(b["title"] != "Waiting on legal" for b in data["blockers"])
     assert next(t for t in data["items"] if t["id"] == task["id"])["blocked_by"] == []
+
+
+@pytest.mark.asyncio
+async def test_visuals_and_pipelines_carry_capture_extras_and_tracked_actuals(db_client):
+    """B-166: tracked time is the actual minutes of a finished task (estimate when none); open items carry the capture extras."""
+    client, today = db_client
+    started = datetime.now(timezone.utc) - timedelta(minutes=5)
+    piped = (await client.get(f"{V}/pipelines")).json()["streams"][0]["stream"]  # a stream with a pipeline
+    async with TestSession() as db:
+        owner = await db.scalar(select(User.id))
+        db.add(Task(user_id=owner, text="tracked win", stream="proof", done=True, done_on=today, est_minutes=20, tracked_seconds=5400))
+        db.add(Task(user_id=owner, text="estimated win", stream="proof", done=True, done_on=today, est_minutes=20))
+        db.add(Task(user_id=owner, text="Timed lane task", stream=piped, lane="now", link="https://example.com/a",
+                    tracked_seconds=600, timer_started_at=started))
+        await db.commit()
+    data = (await client.get(f"{V}/visuals")).json()
+    win = next(w for w in data["wins"] if w["stream"] == "proof" and w["day"] == today.isoformat())
+    assert (win["minutes"], win["actual_minutes"]) == (40, 110)
+    item = next(i for i in data["items"] if i["title"] == "Timed lane task")
+    assert item["link"] == "https://example.com/a" and item["tracked_seconds"] == 600 and item["timer_started_at"]
+    assert all("tracked_seconds" in i for i in data["items"])
+    pipes = (await client.get(f"{V}/pipelines")).json()
+    lane = next(i for s in pipes["streams"] for i in s["items"] if i["text"] == "Timed lane task")
+    assert lane["link"] == "https://example.com/a" and lane["tracked_seconds"] == 600 and lane["timer_started_at"]
+    assert all(i["tracked_seconds"] == 0 and i["timer_started_at"] is None for s in pipes["streams"] for i in s["items"]
+               if i["text"] != "Timed lane task")

@@ -19,7 +19,20 @@ export interface OrbitNode extends Point3 {
   cold?: boolean;
   blockers?: string[];
   domino?: string;
+  /** A Mac timer is running on this task (or on one of the stream's tasks). */
+  live?: boolean;
+  /** Hours tracked on the stream's open tasks plus its finished ones this fortnight: drawn as mass. */
+  mass?: number;
 }
+
+/** Hours of tracked time on open tasks plus finished actual minutes beyond their estimate-only wins. */
+export function streamMass(items: VisualItem[], wins: VisualsData["wins"], stream: string): number {
+  const open = items.filter((t) => t.stream === stream).reduce((n, t) => n + (t.tracked_seconds ?? 0), 0) / 3600;
+  const done = wins.filter((w) => w.stream === stream).reduce((n, w) => n + (w.actual_minutes ?? w.minutes), 0) / 60;
+  return Math.round((open + done) * 10) / 10;
+}
+/** Node radius grows gently with mass (square root, capped), so one heavy stream never swallows the plate. */
+export const massRadius = (base: number, mass = 0) => base + Math.min(6, Math.sqrt(Math.max(0, mass)) * 1.5);
 export const ORBIT_LIMIT = 35;
 export const TILT = (22 * Math.PI) / 180;
 export const angleAt = (index: number, count: number) => (2 * Math.PI * index) / count;
@@ -46,6 +59,7 @@ export function buildOrbit(data: VisualsData, quarter: QuarterData): OrbitNode[]
     const items = data.items.filter((t) => t.stream === stream.stream);
     const objective = data.objectives.find((o) => o.stream === stream.stream);
     const domino = items.find((t) => t.focus_week === data.week);
+    const live = items.some((t) => !!t.timer_started_at);
     const star: OrbitNode = {
       id: JSON.stringify(["stream", stream.stream]),
       kind: "stream",
@@ -55,6 +69,8 @@ export function buildOrbit(data: VisualsData, quarter: QuarterData): OrbitNode[]
       wins: count,
       cold,
       domino: domino?.title ?? objective?.title,
+      live,
+      mass: streamMass(items, data.wins, stream.stream),
       blockers: [
         ...data.blockers.filter((b) => b.stream === stream.stream).map((b) => b.title),
         ...items.filter((t) => !t.done && t.blocked_by.length).map((t) => t.title),
@@ -76,6 +92,7 @@ export function buildOrbit(data: VisualsData, quarter: QuarterData): OrbitNode[]
         done,
         stream,
         item,
+        live: !!item?.timer_started_at,
         parent: star.id,
         x: star.x + r * Math.cos(b),
         z: star.z + r * Math.sin(b),
@@ -103,6 +120,7 @@ export function buildOrbit(data: VisualsData, quarter: QuarterData): OrbitNode[]
           kind: "task",
           label: item.title,
           item,
+          live: !!item.timer_started_at,
           parent: parent.id,
           x: parent.x + 0.25 * Math.cos(a),
           y: parent.y + 0.1 * Math.sin(a),
@@ -154,4 +172,25 @@ export function spring(value: number, velocity: number, target: number, seconds:
 export function frameMode(visible: boolean, width: number, height: number, reduced: boolean, moving: boolean) {
   if (!visible || width <= 0 || height <= 0) return "pause";
   return !reduced && moving ? "animate" : "draw";
+}
+
+/** A point on the curved trail from `a` to `b` (0..1): a quadratic arc bowed sideways by `bow` of the chord. */
+export function trailPoint(a: { x: number; y: number }, b: { x: number; y: number }, t: number, bow = 0.18) {
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  const cx = mx - (b.y - a.y) * bow, cy = my + (b.x - a.x) * bow;
+  const u = 1 - t;
+  return { x: u * u * a.x + 2 * u * t * cx + t * t * b.x, y: u * u * a.y + 2 * u * t * cy + t * t * b.y, cx, cy };
+}
+
+/** Place a label of width `w` near (x, y) for a node of radius r: below, above, right, left, else below; never over a placed one. */
+export function placeLabel(x: number, y: number, r: number, w: number, placed: { x: number; y: number; w: number }[], bounds: number) {
+  const fits = (lx: number, ly: number) => !placed.some((b) => Math.abs(ly - b.y) < 15 && lx < b.x + b.w + 6 && lx + w + 6 > b.x);
+  const clampX = (v: number) => Math.max(4, Math.min(Math.max(4, bounds - w - 4), v));
+  const tries = [
+    { x: clampX(x - w / 2), y: y + r + 18 },
+    { x: clampX(x - w / 2), y: y - r - 10 },
+    { x: clampX(x + r + 8), y: y + 4 },
+    { x: clampX(x - r - 8 - w), y: y + 4 },
+  ];
+  return tries.find((p) => fits(p.x, p.y)) ?? tries[0];
 }

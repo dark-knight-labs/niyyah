@@ -236,7 +236,7 @@ test("global quick capture: c on any page, live pills, manual When never snaps b
 
     // Plan keeps its own n; Ctrl+K opens the capture there.
     await page.goto("/plan");
-    await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+    await expect(page.getByTestId("plan-streams")).toBeVisible();
     await page.locator("body").click({ position: { x: 5, y: 300 } });
     await page.keyboard.press("Control+k");
     await expect(page.getByTestId("global-capture")).toBeVisible();
@@ -434,7 +434,7 @@ test("Plan: archived streams fold into a quiet count and restore in one click", 
   expect((await request.put(`${V}/quarter/stream`, { headers: headers(), data: { stream: "shop", status: "archived" } })).ok()).toBeTruthy();
   try {
     await page.goto("/plan");
-    await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+    await expect(page.getByTestId("plan-streams")).toBeVisible();
     const section = page.getByTestId("archived-streams");
     const toggle = section.getByRole("button", { name: /Archived streams \(\d+\)/ });
     await expect(toggle).toBeVisible();

@@ -6,12 +6,12 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { usePlanner } from "@/hooks/use-planner";
 import { useNow } from "@/hooks/use-now";
-import { AddColumn, AddIntent, CaptureBar } from "@/components/planner/capture-bar";
+import { AddIntent, CaptureBar } from "@/components/planner/capture-bar";
 import { AdvisorPanel } from "@/components/planner/advisor-panel";
 import { CompassBand } from "@/components/planner/compass-band";
 import { Notice, Spinner } from "@/components/planner/page-title";
-import { PlanHeader } from "@/components/planner/plan-header";
-import { PlanTable, Reveal } from "@/components/planner/plan-table";
+import { OneThingBanner } from "@/components/planner/one-thing-banner";
+import { PlanBoard, Reveal } from "@/components/planner/plan-board";
 import { StreamEditor } from "@/components/planner/stream-editor";
 import { WeeklyLog } from "@/components/planner/weekly-log";
 import { useAuth } from "@/hooks/use-auth";
@@ -21,6 +21,7 @@ import { dateInTz } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import { HabitsData, PipelineItemData, QuarterStreamData, StreamChange } from "@/lib/vault-types";
+import { quarterText } from "@/lib/plan-v2";
 
 /** A numbered mono strip that titles a section of the sheet. */
 function Strip({ n, title, aside }: { n: string; title: string; aside?: string }) {
@@ -58,7 +59,8 @@ function ArchivedStreams({ streams, busy, onRestore }: { streams: QuarterStreamD
   );
 }
 
-/** Plan: the Super Objective and the week, then one table of every block's quarter goals against Now, Next and Someday. */
+/** Plan, after The ONE Thing: the Super Objective, the quarter and this week's small domino, then a section per stream with its
+ * quarter goals by product and its Now · Next · Someday. */
 export default function PlanPage() {
   return <Suspense fallback={<Spinner />}><PlanSheet /></Suspense>;
 }
@@ -72,9 +74,9 @@ function PlanSheet() {
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [habits, setHabits] = useState<HabitsData | null>(null);
   const [intent, setIntent] = useState<AddIntent | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [pickDomino, setPickDomino] = useState<{ stream: string; line: number; seq: number } | null>(null);
   const now = useNow(60_000);
 
   // A quick capture from anywhere (c / Cmd+K) lands on this page at once, not at the next poll.
@@ -84,17 +86,13 @@ function PlanSheet() {
     return () => window.removeEventListener(CAPTURED_EVENT, onCaptured);
   }, [reload]);
 
-  useEffect(() => {
-    if (owner) vaultApi.habits().then(setHabits).catch(() => setHabits(null));
-  }, [owner]);
-
-  /** Habit writes answer with the whole habit list, so the board needs no reload. */
+  /** Habit writes (the capture line's Habit kind) answer with the whole habit list; habits live on /habits, not on Plan. */
   async function runHabits(action: () => Promise<HabitsData>): Promise<boolean> {
     setProblem(null);
     setMessage("");
     setBusy(true);
     try {
-      setHabits(await action());
+      await action();
       return true;
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "Could not save");
@@ -127,9 +125,8 @@ function PlanSheet() {
     setBusy(true);
     try {
       const made = await vaultApi.taskToHabit(stream, item);
-      setHabits(made);
       await reload();
-      setMessage("Habit made");
+      setMessage("Habit made · see Habits");
       return made.habit_id;
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "Could not save");
@@ -137,11 +134,6 @@ function PlanSheet() {
     } finally {
       setBusy(false);
     }
-  }
-
-  /** The "+" in a column header: the capture line switches to Task, points at that column and takes focus. */
-  function addTo(column: AddColumn) {
-    setIntent({ column, seq: (intent?.seq ?? 0) + 1 });
   }
 
   function pick(id: string | null) {
@@ -172,8 +164,9 @@ function PlanSheet() {
     <div className="w-full">
       <CompassBand streams={streams} />
       <AdvisorPanel onApplied={reload} />
-      <PlanHeader quarter={quarter} week={pipelines.week} objectives={objectives} streams={streams} schedule={schedule} today={today} busy={busy}
-        onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))} />
+      <OneThingBanner quarter={quarter} pipelines={pipelines} streams={streams} busy={busy}
+        onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))}
+        onPick={(s, line) => { setLens("Table"); setPickDomino({ stream: s, line, seq: (pickDomino?.seq ?? 0) + 1 }); }} />
       <LensPicker choices={["Table","Orbit","Treemap"] as const} value={lens} onChange={setLens} label="Plan lens"/>
       {lens !== "Table" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens("Table");}}/> : <>
       {streams.length > 0 && <WeekMatrixPanel quarter={quarter} objectives={objectives} schedule={schedule} today={today} version={pipelines} />}
@@ -201,13 +194,14 @@ function PlanSheet() {
         </>
       ) : (
         <>
-          <section id="plan-work" aria-label="Plan" className="border border-[var(--border)] bg-[var(--surface)]">
-            <Strip n="01" title="Plan" aside={`${quarter.quarter.slice(5)} · every block against Now, Next and Someday`} />
-            <PlanTable streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today}
+          <section id="plan-work" aria-label="Plan" className="scroll-mt-14 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
+            <Strip n="01" title="Streams" aside={`${quarterText(quarter.quarter)} goals per stream and product · Now, Next, Someday`} />
+            <PlanBoard streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={calendarPrefs(schedule, user?.timezone).tz}
               block={stream} onBlock={pick} editor={editor} onEdit={setEditing} onAddBlock={() => setEditing("new")}
-              busy={busy} run={run} message={message} habits={habits} runHabits={runHabits} makeHabit={makeHabit} onAdd={addTo} reveal={reveal} />
+              busy={busy} run={run} message={message} makeHabit={makeHabit} reveal={reveal} pick={pickDomino}
+              onAdd={(column) => setIntent({ column, seq: (intent?.seq ?? 0) + 1 })} />
           </section>
-          <section id="plan-weekly-log" aria-label="Weekly log" className="mt-6 border border-[var(--border)] bg-[var(--surface)]">
+          <section id="plan-weekly-log" aria-label="Weekly log" className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
             <Strip n="02" title="Weekly log" aside="finished per stream, and each day's tasks under their stream" />
             <WeeklyLog reloadKey={pipelines} streams={streams} today={today} />
           </section>

@@ -30,7 +30,7 @@ const headers = () => ({ Authorization: `Bearer ${tokens!.access_token}` });
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const headerBox = (page: Page) => page.locator("header").first().boundingBox();
 
-test("Habits page: reachable from the nav and by g h; the board works; Plan no longer has the board but keeps habits under goals", async ({ page, request }) => {
+test("Habits page: reachable from the nav and by g h; the board works; Plan no longer shows habits", async ({ page, request }) => {
   const name = uniq("Board habit");
   const made = await request.post(`${V}/habits`, { headers: headers(), data: { name, block: "soul", stream: "studio", per_week: 3 } });
   expect(made.ok(), await made.text()).toBeTruthy();
@@ -38,9 +38,9 @@ test("Habits page: reachable from the nav and by g h; the board works; Plan no l
   try {
 
   await page.goto("/plan");
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
   await expect(page.locator("#plan-habits")).toHaveCount(0);
-  await expect(page.locator("[data-habit]").filter({ hasText: name })).toBeVisible();   // still under goals in the block column
+  await expect(page.locator("[data-habit]").filter({ hasText: name })).toHaveCount(0);   // B-166: Plan is goals and Now · Next · Someday only
   const main = page.getByRole("navigation", { name: "Main" }).first();
   await expect(main.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Stash"]);
 
@@ -54,13 +54,9 @@ test("Habits page: reachable from the nav and by g h; the board works; Plan no l
   await expect(board).toContainText(/Cadence|Tripwire|Gate|Move/i);
 
   await page.goto("/plan");
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
   await page.keyboard.press("g");
   await page.keyboard.press("h");
-  await expect(page).toHaveURL(/\/habits$/);
-  // the Plan's habit lines link to the page
-  await page.goto("/plan");
-  await page.locator('[aria-label="Habits this week"]').first().getByRole("link", { name: /Habits/ }).click();
   await expect(page).toHaveURL(/\/habits$/);
   } finally {
     await request.delete(`${V}/habits/${madeId}`, { headers: headers() });
@@ -129,7 +125,7 @@ test("Stash evening votes cover every counted block including bare and stale vot
 
 test("account menu holds the skin select; it sets data-skin, remembers it, and nothing is fixed in the corner", async ({ page }) => {
   await page.goto("/plan?skin=paper");
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
   await page.getByRole("button", { name: /^Account/ }).click();
   const skin = page.getByRole("menu").getByLabel("Skin");
   await skin.selectOption("admin");
@@ -163,7 +159,7 @@ test("Plan: Label and Block menus filter; they sit in the bar on md+ and in one 
   expect((await request.post(`${V}/pipeline/studio/items`, { headers: headers(), data: { texts: [text], lane: "now" } })).ok()).toBeTruthy();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/plan");
-  await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+  await expect(page.getByTestId("plan-streams")).toBeVisible();
   const slot = page.locator("#page-slot");
   const label = slot.getByLabel("Label", { exact: true });
   const block = slot.getByLabel("Block", { exact: true });
@@ -197,7 +193,7 @@ for (const width of [768, 1024]) {
   test(`Plan Label and Block selects show their value in full at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/plan");
-    await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+    await expect(page.getByTestId("plan-streams")).toBeVisible();
     for (const name of ["Label", "Block"]) {
       const sel = page.locator(`select[aria-label="${name}"]`);
       await expect(sel).toBeVisible();
@@ -220,7 +216,7 @@ for (const width of [390, 768, 1024, 1280, 1440, 1920]) {
       await page.goto(path);
       if (path === "/") await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
       else if (path === "/calendar") await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
-      else if (path === "/plan") await expect(page.getByRole("table", { name: "Plan" })).toBeVisible();
+      else if (path === "/plan") await expect(page.getByTestId("plan-streams")).toBeVisible();
       else if (path === "/stash") await expect(page.getByTestId("stash-page")).toBeVisible();
       else await expect(page.getByTestId("habits-today-strip")).toBeVisible();
       await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible();
