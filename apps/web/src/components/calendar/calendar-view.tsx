@@ -29,7 +29,7 @@ import {
   stepZoom,
 } from "@/lib/calendar-layout";
 import { calendarPrefs } from "@/lib/calendar-prefs";
-import { restoreBody } from "@/lib/desk";
+import { planCalendarDayMove, restoreBody } from "@/lib/desk";
 import { isTimed, itemRef } from "@/lib/items";
 import { formatMinutes, VaultScheduleData } from "@/lib/routine";
 import { StreamMeta } from "@/lib/streams";
@@ -315,34 +315,27 @@ export function CalendarView({
   const moveTaskDay = useCallback(
     async (item: ItemData, fromDay: string, toDay: string) => {
       if (item.kind !== "task" || !fromDay || !toDay || fromDay === toDay) return;
-      const ok = await items.move(item, fromDay, toDay);
+      const plan = planCalendarDayMove(item, fromDay, toDay);
+      const timed = isTimed(item) ? { start_min: item.start_min, end_min: item.end_min } : {};
+      const ok = plan.strategy === "patch"
+        ? await items.patch(item, { day: toDay, ...timed })
+        : await items.move(item, fromDay, toDay);
       if (ok) {
         onChanged();
-        undo.show(`Moved: ${item.title}`, async () => {
-          await items.move({ ...item, day: toDay, scheduled_on: toDay }, toDay, fromDay);
-          week.reload();
-          onChanged();
-        });
+        if (plan.canUndo) {
+          undo.show(`Moved: ${item.title}`, async () => {
+            if (plan.strategy === "patch") {
+              await items.patch({ ...item, day: toDay, scheduled_on: toDay }, { day: fromDay, ...timed });
+            } else {
+              await items.move({ ...item, day: toDay, scheduled_on: toDay }, toDay, fromDay);
+            }
+            week.reload();
+            onChanged();
+          });
+        }
       }
     },
     [items, week, onChanged, undo],
-  );
-
-  const googleEventDeleted = useCallback(
-    (item: ItemData) => {
-      if (item.kind !== "event" || !item.day || !isTimed(item)) return;
-      const day = item.day;
-      const start = formatMinutes(item.start_min as number);
-      const end = formatMinutes(Math.min(1439, item.end_min as number));
-      const title = item.title;
-      const location = item.location ?? null;
-      undo.show(`Deleted Google event: ${title}`, async () => {
-        await vaultApi.addEvent(day, { title, start, end, location });
-        week.reload();
-        onEventsChanged();
-      });
-    },
-    [undo, week, onEventsChanged],
   );
 
   const moveDayGridItem = useCallback(
@@ -542,7 +535,6 @@ export function CalendarView({
         onArchive={archiveTask}
         onDuplicate={duplicateTask}
         onMoveDay={moveTaskDay}
-        onGoogleDeleted={googleEventDeleted}
       />
 
       <UndoToast undo={undo} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkIds, countdown, isEvening, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { chunkIds, countdown, isEvening, movePatch, nextPrayer, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -156,5 +156,37 @@ describe("desk: batch chunkIds", () => {
     const chunks = chunkIds(over);
     expect(chunks.map((c) => c.length)).toEqual([200, 200, 5]);
     expect(chunks.flat()).toEqual(over);
+  });
+});
+
+describe("desk: planCalendarDayMove preserves separate due_on/start_on", () => {
+  it("uses PATCH (never PUT /vault/tasks/move) when moving a scheduled task that has a separate due_on or start_on", () => {
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-08", start_on: null }, "2026-12-07", "2026-12-08")).toEqual({
+      strategy: "patch",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-08", start_on: null }, "2026-12-07", "2026-12-09")).toEqual({
+      strategy: "patch",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: null, start_on: "2026-12-06" }, "2026-12-07", "2026-12-09")).toEqual({
+      strategy: "patch",
+      canUndo: true,
+    });
+  });
+
+  it("keeps PUT /vault/tasks/move when no separate date would be clobbered, and disables Undo if a due-copy collides onto scheduled_on", () => {
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: null, start_on: null }, "2026-12-07", "2026-12-08")).toEqual({
+      strategy: "move",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-07", start_on: null }, "2026-12-07", "2026-12-08")).toEqual({
+      strategy: "move",
+      canUndo: true,
+    });
+    expect(planCalendarDayMove({ scheduled_on: "2026-12-07", due_on: "2026-12-08", start_on: null }, "2026-12-08", "2026-12-07")).toEqual({
+      strategy: "move",
+      canUndo: false,
+    });
   });
 });

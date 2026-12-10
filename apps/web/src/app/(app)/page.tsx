@@ -8,7 +8,7 @@ import { useBlocks } from "@/lib/blocks";
 import { isAuthenticated } from "@/lib/auth";
 import { vaultApi } from "@/lib/vault-api";
 import type { PipelinesData, QuarterData, VaultDayData, VaultEventsData, VaultGoalsData, VaultObjectivesData } from "@/lib/vault-types";
-import { dateInTz, hasLocation, nowMinutes, resolveDay, VaultScheduleData } from "@/lib/routine";
+import { buildPublicPreviewSchedule, dateInTz, hasLocation, nowMinutes, resolveDay, VaultScheduleData } from "@/lib/routine";
 import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
 import { resolveTz } from "@/lib/timezone";
@@ -17,6 +17,7 @@ import { DayPreview } from "@/components/routine/day-preview";
 import { FocusDesk } from "@/components/desk/focus-desk";
 
 const REFRESH_MS = 60_000;
+const EMPTY_KNOWN: ReadonlySet<string> = new Set();
 
 /**
  * Focus (/): the ultra-clean daily execution home page for signed-in owners (Prayer Ring + This Week left rail,
@@ -86,6 +87,19 @@ export default function FocusPage() {
   const nowMs = now.getTime();
   const tz = resolveTz(schedule?.meta.tz, user?.timezone);
   const dayKey = useMemo(() => (schedule ? dateInTz(new Date(nowMs), tz) : null), [schedule, nowMs, tz]);
+  const previewDayKey = useMemo(() => dateInTz(new Date(nowMs), tz), [nowMs, tz]);
+  const previewSchedule = useMemo(
+    () => (signedOut && !schedule ? buildPublicPreviewSchedule(tz, new Date(`${previewDayKey}T12:00:00Z`)) : null),
+    [signedOut, schedule, tz, previewDayKey],
+  );
+  const previewDay = useMemo(() => {
+    if (!previewSchedule) return null;
+    try {
+      return resolveDay(previewSchedule, new Date(nowMs), EMPTY_KNOWN);
+    } catch {
+      return null;
+    }
+  }, [previewSchedule, nowMs]);
   const resolved = useMemo(() => {
     if (!schedule || needsLocation) return null;
     try {
@@ -157,19 +171,34 @@ export default function FocusPage() {
         </p>
       )}
       {signedOut && !schedule && (
-        <div data-testid="signed-out-welcome" className="mx-auto mt-10 max-w-md border border-[var(--border)] bg-[var(--surface)] p-7 text-center">
-          <p className="eyebrow">Niyyah</p>
-          <h1 className="heading-elegant mt-2 text-2xl">Calm planning anchored to prayer and intention.</h1>
-          <p className="mt-2.5 text-small text-[var(--muted-foreground)]">
-            Sign in to open your 24-hour prayer clock, Focus desk, and calendar.
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-            <Link href="/login" className="mono inline-flex min-h-9 items-center border border-[var(--foreground)] bg-[var(--foreground)] px-4 text-[var(--background)] hover:opacity-90">
-              Sign in
-            </Link>
-            <Link href="/register" className="mono inline-flex min-h-9 items-center border border-[var(--control-border)] px-4 text-[var(--foreground)] hover:bg-[var(--muted)]">
-              Create account
-            </Link>
+        <div className="mx-auto mt-4 grid max-w-4xl items-start gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+          {previewSchedule && previewDay && (
+            <div data-testid="signed-out-clock" className="mx-auto w-full max-w-md border border-[var(--border)] bg-[var(--surface)] p-4">
+              <p className="eyebrow mb-2 text-center">Sample 24-hour rhythm — sign in to personalize</p>
+              <DayPreview
+                schedule={previewSchedule}
+                known={EMPTY_KNOWN}
+                today={previewDayKey}
+                todayDay={previewDay}
+                nowMin={nowMinutes(now, tz)}
+                canEdit={false}
+              />
+            </div>
+          )}
+          <div data-testid="signed-out-welcome" className="mx-auto w-full max-w-md border border-[var(--border)] bg-[var(--surface)] p-7 text-center lg:mt-8">
+            <p className="eyebrow">Niyyah</p>
+            <h1 className="heading-elegant mt-2 text-2xl">Calm planning anchored to prayer and intention.</h1>
+            <p className="mt-2.5 text-small text-[var(--muted-foreground)]">
+              Sign in to personalize your 24-hour prayer clock, Focus desk, and calendar.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <Link href="/login" className="mono inline-flex min-h-9 items-center border border-[var(--foreground)] bg-[var(--foreground)] px-4 text-[var(--background)] hover:opacity-90">
+                Sign in
+              </Link>
+              <Link href="/register" className="mono inline-flex min-h-9 items-center border border-[var(--control-border)] px-4 text-[var(--foreground)] hover:bg-[var(--muted)]">
+                Create account
+              </Link>
+            </div>
           </div>
         </div>
       )}

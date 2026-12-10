@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computePopoverPos, isIsoDate, safeFormatDay } from "@/components/calendar/grid-popovers";
+import { buildPublicPreviewSchedule, resolveDay } from "@/lib/routine";
 import {
   COLLAPSED_STRIP_PX,
   computeOverlapColumns,
@@ -240,5 +241,18 @@ describe("calendar-layout: safeFormatDay & popover viewport clamping", () => {
     expect(topPos.left + 336).toBeLessThanOrEqual(narrowVp.width - 8);
     expect(topPos.top).toBeGreaterThanOrEqual(8);
     expect(topPos.top + 380).toBeLessThanOrEqual(narrowVp.height - 8);
+  });
+
+  it("builds a warning-free public 24-hour preview schedule across diverse timezones and seasons", () => {
+    const emptyKnown = new Set<string>();
+    for (const tz of ["UTC", "Asia/Dhaka", "America/New_York", "Europe/London", "Asia/Tokyo"]) {
+      for (const iso of ["2026-06-21T12:00:00Z", "2026-12-21T12:00:00Z", "2026-12-10T12:00:00Z", "2026-12-12T12:00:00Z"]) {
+        const d = new Date(iso);
+        const sched = buildPublicPreviewSchedule(tz, d);
+        const resolved = resolveDay(sched, d, emptyKnown);
+        expect(resolved.warnings, `${tz} @ ${iso}`).toEqual([]);
+        expect(resolved.blocks.length).toBeGreaterThanOrEqual(4);
+      }
+    }
   });
 });

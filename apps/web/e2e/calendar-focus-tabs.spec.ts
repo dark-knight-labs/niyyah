@@ -637,21 +637,18 @@ test("review r1 regressions: resize below 32px, clearing Create Date, short view
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
     await expect(page.locator(`[data-item^="t:${madeMove.id}:"]`)).toBeVisible({ timeout: 10_000 });
 
-    // 4) Writable Google event delete registers Undo toast that re-creates via POST /vault/day/.../events
-    let googleRecreated = 0;
+    // 4) Writable Google event delete shows an honest irreversible confirmation prompt (no fake Undo!)
+    let googleDeleted = 0;
     await page.route(/\/vault\/items\?from=/, async (r) => {
       const res = await r.fetch();
       const body = await res.json();
       for (const i of body.items) if (i.title === "Daily standup") i.event_id = "gev-undo-1";
       await r.fulfill({ response: res, json: body });
     });
-    await page.route(/\/vault\/events\/gev-undo-1$/, (r) =>
-      r.request().method() === "DELETE" ? r.fulfill({ json: { ok: true } }) : r.continue(),
-    );
-    await page.route(/\/vault\/day\/[^/]+\/events$/, (r) => {
-      if (r.request().method() === "POST") {
-        googleRecreated += 1;
-        return r.fulfill({ status: 201, json: { id: "gev-undo-2", title: "Daily standup", calendar: "Primary", color: null, all_day: false, location: null, start_min: 930, end_min: 945 } });
+    await page.route(/\/vault\/events\/gev-undo-1$/, (r) => {
+      if (r.request().method() === "DELETE") {
+        googleDeleted += 1;
+        return r.fulfill({ json: { ok: true } });
       }
       return r.continue();
     });
@@ -662,10 +659,10 @@ test("review r1 regressions: resize below 32px, clearing Create Date, short view
     await standup.click();
     const details = page.getByRole("region", { name: "Item details" });
     await details.getByRole("button", { name: "Delete Google event" }).click();
+    await expect(details.getByTestId("google-delete-confirm")).toContainText("cannot be undone");
     await details.getByRole("button", { name: "Confirm delete" }).click();
-    await expect(page.getByTestId("undo-toast")).toContainText("Deleted Google event: Daily standup");
-    await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
-    await expect.poll(() => googleRecreated).toBe(1);
+    await expect.poll(() => googleDeleted).toBe(1);
+    await expect(page.getByTestId("undo-toast")).toHaveCount(0);
     await page.unrouteAll({ behavior: "ignoreErrors" });
 
     // 5) Stash cross-day log isolation: editing day A and stepping to day B clears draft (cannot overwrite B!) + log error alert
@@ -691,11 +688,14 @@ test("review r1 regressions: resize below 32px, clearing Create Date, short view
       if (errors[i].includes("status of 500")) errors.splice(i, 1);
     }
 
-    // 6) Signed-out / shows clean welcome card on 401 (never "API may be unreachable")
+    // 6) Signed-out / shows BOTH signed-out-welcome AND live 24-hour clock preview (RoutineRing) on 401 (never "API may be unreachable")
     const signedOutCtx = await browser.newContext({ baseURL: process.env.E2E_WEB_URL ?? "http://localhost:3017", viewport: { width: 1280, height: 800 } });
     const signedOutPage = await signedOutCtx.newPage();
     await signedOutPage.goto("/");
     await expect(signedOutPage.getByTestId("signed-out-welcome")).toBeVisible({ timeout: 30_000 });
+    await expect(signedOutPage.getByTestId("signed-out-clock")).toBeVisible();
+    await expect(signedOutPage.getByTestId("signed-out-clock")).toContainText("Sample 24-hour rhythm");
+    await expect(signedOutPage.getByRole("group", { name: "24-hour routine ring" })).toBeVisible();
     await expect(signedOutPage.getByTestId("signed-out-welcome").getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     await expect(signedOutPage.getByText(/API may be unreachable/i)).toHaveCount(0);
     await signedOutCtx.close();
@@ -713,6 +713,151 @@ test("review r1 regressions: resize below 32px, clearing Create Date, short view
         }
       }
     }
+  }
+});
+
+test("review r2 regressions: due_on-safe Day-move Undo, 1024x430 short-viewport popovers, multi-pointer ownership, Stash vote-vs-week race", async ({ page, request }) => {
+  const sepTitle = uniq("DueSafe Move");
+  const mpTitle = uniq("MultiPointer Resize");
+  const madeSep = await addItem(request, { day: isoIn(0), text: sepTitle, start_min: 600, end_min: 660 });
+  const madeMp = await addItem(request, { day: isoIn(0), text: mpTitle, start_min: 660, end_min: 720 });
+  try {
+    // 1) Scheduled-today + separate due_on-tomorrow: Inspector Day move & Undo use PATCH (never PUT /vault/tasks/move), preserving due_on!
+    let moveEndpointCalls = 0;
+    const patchDays: string[] = [];
+    await page.route(/\/vault\/tasks\/move$/, (r) => {
+      moveEndpointCalls += 1;
+      return r.continue();
+    });
+    await page.route(new RegExp(`/vault/items/${madeSep.id}$`), async (r) => {
+      if (r.request().method() === "PATCH") {
+        const body = r.request().postDataJSON() as { day?: string };
+        if (body.day) patchDays.push(body.day);
+      }
+      return r.continue();
+    });
+    await page.route(/\/vault\/items\?from=/, async (r) => {
+      const res = await r.fetch();
+      const body = await res.json();
+      for (const i of body.items ?? []) {
+        if (i.kind === "task" && i.id === madeSep.id) i.due_on = isoIn(1);
+      }
+      await r.fulfill({ response: res, json: body });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/calendar");
+    await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Day", exact: true }).click();
+    const sepCard = page.locator(`[data-item="t:${madeSep.id}:${isoIn(0)}"]`);
+    await expect(sepCard).toBeVisible({ timeout: 10_000 });
+    await sepCard.scrollIntoViewIfNeeded();
+    await sepCard.click();
+    const insp = page.getByTestId("item-inspector-popover");
+    await expect(insp).toBeVisible();
+    await insp.getByLabel("Day").fill(isoIn(1));
+    await expect(page.getByTestId("undo-toast")).toContainText(`Moved: ${sepTitle}`);
+    await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
+    await expect.poll(() => patchDays).toEqual([isoIn(1), isoIn(0)]);
+    expect(moveEndpointCalls).toBe(0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+
+    // Confirm server persisted scheduled_on back on today after reload!
+    await page.reload();
+    await expect(page.locator(`[data-item="t:${madeSep.id}:${isoIn(0)}"]`)).toBeVisible({ timeout: 15_000 });
+
+    // 2) Short desktop viewport (1024x430): Create popover growing with validation error AND first desktop Inspector open both clamp inside [8, 422]!
+    await page.setViewportSize({ width: 1024, height: 430 });
+    await page.reload();
+    await expect(page.locator('[data-cal-view="day-grid"]')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId("cal-create-btn").click();
+    const createPop = page.getByTestId("topbar-create-popover");
+    await expect(createPop).toBeVisible();
+    await createPop.getByRole("textbox", { name: "Event title" }).fill("Error Growth");
+    await createPop.getByLabel("Start time").fill("15:00");
+    await createPop.getByLabel("End time").fill("14:00");
+    await createPop.getByRole("button", { name: "Save" }).click();
+    await expect(createPop.getByRole("alert")).toContainText("End time must be after start time");
+    await expect.poll(async () => {
+      const b = await createPop.boundingBox();
+      return b ? b.y >= 8 && b.y + b.height <= 424 && b.x >= 8 && b.x + b.width <= 1018 : false;
+    }).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(createPop).toHaveCount(0);
+
+    // First desktop Inspector open at 1024x430 measures true desktop height (not mobile bottom-sheet height) and clamps inside [8, 422]!
+    const mpCard = page.locator(`[data-item="t:${madeMp.id}:${isoIn(0)}"]`);
+    await mpCard.scrollIntoViewIfNeeded();
+    await mpCard.click();
+    const firstInsp = page.getByTestId("item-inspector-popover");
+    await expect(firstInsp).toBeVisible();
+    await expect.poll(async () => {
+      const b = await firstInsp.boundingBox();
+      return b ? b.width <= 372 && b.y >= 8 && b.y + b.height <= 424 && b.x >= 8 && b.x + b.width <= 1018 : false;
+    }).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(firstInsp).toHaveCount(0);
+
+    // 3) Multi-pointer ownership: a second pointer's pointerdown/pointercancel/lostpointercapture must NOT abort active pointer 1's resize!
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mpCard.scrollIntoViewIfNeeded();
+    const resizePatched = page.waitForResponse((r) => r.url().includes(`/vault/items/${madeMp.id}`) && r.request().method() === "PATCH" && r.status() === 200);
+    await mpCard.evaluate((el) => {
+      const handle = el.querySelector("[data-resize-handle]") as HTMLElement;
+      const r = handle.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0, buttons: 1, pointerType: "touch", clientX: cx, clientY: cy }));
+      handle.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, buttons: 1, pointerType: "touch", clientX: cx, clientY: cy + 24 }));
+      // Second touch pointer attempts to start & cancels -> active pointer 1 must survive!
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 99, button: 0, buttons: 1, pointerType: "touch", clientX: cx, clientY: cy }));
+      handle.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 99, pointerType: "touch" }));
+      handle.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 99, pointerType: "touch" }));
+      handle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, button: 0, buttons: 0, pointerType: "touch", clientX: cx, clientY: cy + 24 }));
+    });
+    const mpRes = await (await resizePatched).json();
+    expect(mpRes.end_min).toBe(750);
+
+    // 4) Stash vote-vs-delayed-/vault/week race: an in-flight GET /vault/week started before a vote save must NEVER overwrite the saved stars!
+    const yestIso = isoIn(-1);
+    let releaseWeek!: () => void;
+    const weekHeld = new Promise<void>((res) => { releaseWeek = res; });
+    let weekIntercepted = false;
+    await page.route(/\/vault\/week$/, async (r) => {
+      if (!weekIntercepted) {
+        weekIntercepted = true;
+        const real = await r.fetch();
+        const json = await real.json();
+        // Force stale 0 stars in the delayed week response so any overwrite would be caught immediately
+        for (const d of json.days ?? []) {
+          if (d.date === yestIso) { d.blocks = {}; d.total = 0; }
+        }
+        await weekHeld;
+        await r.fulfill({ response: real, json });
+        return;
+      }
+      await r.continue();
+    });
+
+    await page.goto("/stash?tab=reflection");
+    await expect(page.getByTestId("stash-votes")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect.poll(() => weekIntercepted).toBe(true);
+    // Cast a 3-star vote on yesterday WHILE the stale /vault/week GET is still in flight!
+    const firstBlock3Star = page.getByTestId("stash-votes").getByRole("button", { name: /3 stars$/ }).first();
+    const voted = page.waitForResponse((r) => r.url().includes(`/vault/day/${yestIso}/vote`) && r.request().method() === "PUT" && r.status() === 200);
+    await firstBlock3Star.click();
+    await voted;
+    await expect(firstBlock3Star).toHaveAttribute("aria-pressed", "true");
+    // Now release the stale in-flight /vault/week response -> saved 3 stars MUST stay pressed!
+    releaseWeek();
+    await page.waitForTimeout(250);
+    await expect(firstBlock3Star).toHaveAttribute("aria-pressed", "true");
+    // Reset that test vote back to 0 cleanly
+    await firstBlock3Star.click();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally {
+    await deleteById(request, [madeSep.id, madeMp.id]);
   }
 });
 

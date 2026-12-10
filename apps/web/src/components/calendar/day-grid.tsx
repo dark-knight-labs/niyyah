@@ -69,7 +69,7 @@ export function DayGrid({
   colours: string[];
   h: ItemHandlers;
   /** Pre-projected day bands (including previous night's sleep) from `dayBands(schedule, iso, known)`. */
-  bands?: { block: string; from: number; to: number; sleep?: boolean }[];
+  bands?: { block: string; from: number; to: number; sleep?: boolean; name?: string }[];
   streams?: StreamMeta[];
   zoomPx?: number;
   collapseSleep?: boolean;
@@ -85,6 +85,8 @@ export function DayGrid({
   const colRef = useRef<HTMLDivElement>(null);
   const [draw, setDraw] = useState<DrawState | null>(null);
   const [resize, setResize] = useState<ResizeState | null>(null);
+  const drawRef = useRef<DrawState | null>(null);
+  const resizeRef = useRef<ResizeState | null>(null);
   const dragRef = useRef<{ item: ItemData; duration: number; grabMin: number } | null>(null);
 
   const timed = useMemo(() => timedItems(cd.items), [cd.items]);
@@ -168,27 +170,44 @@ export function DayGrid({
   };
 
   function startDraw(e: React.PointerEvent<HTMLDivElement>) {
+    if (drawRef.current || resizeRef.current) return;
     if (e.target !== e.currentTarget || e.button !== 0 || !onCreateSlot) return;
     const min = minuteFromClientY(e.clientY);
     if (axis.isCollapsedMinute(min)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const at = snapMinutes(min);
-    setDraw({ pointerId: e.pointerId, from: at, to: at });
+    const next = { pointerId: e.pointerId, from: at, to: at };
+    drawRef.current = next;
+    setDraw(next);
   }
 
   function moveDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw || e.pointerId !== draw.pointerId) return;
+    const cur = drawRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
     if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      drawRef.current = null;
       setDraw(null);
       return;
     }
-    setDraw({ ...draw, to: snapMinutes(minuteFromClientY(e.clientY)) });
+    const next = { ...cur, to: snapMinutes(minuteFromClientY(e.clientY)) };
+    drawRef.current = next;
+    setDraw(next);
+  }
+
+  function cancelDraw(e: React.PointerEvent<HTMLDivElement>) {
+    const cur = drawRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    drawRef.current = null;
+    setDraw(null);
   }
 
   function endDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw || e.pointerId !== draw.pointerId || !onCreateSlot) return;
+    const cur = drawRef.current;
+    if (!cur || e.pointerId !== cur.pointerId || !onCreateSlot) return;
+    drawRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    const { start, end } = normalizeSlotRange(draw.from, draw.to, DEFAULT_SNAP_MIN, 60);
+    const { start, end } = normalizeSlotRange(cur.from, cur.to, DEFAULT_SNAP_MIN, 60);
     setDraw(null);
     const rect = colRef.current?.getBoundingClientRect();
     const topPx = rect ? rect.top + axis.minuteToPx(start) : e.clientY;
@@ -201,35 +220,54 @@ export function DayGrid({
   }
 
   function startResize(e: React.PointerEvent<HTMLDivElement>, item: ItemData) {
+    if (drawRef.current || resizeRef.current) return;
     if (e.button !== 0 || !onResizeItem) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setResize({
+    const next: ResizeState = {
       pointerId: e.pointerId,
       item,
       ref: itemRef(item),
       startMin: item.start_min as number,
       endMin: item.end_min as number,
-    });
+    };
+    resizeRef.current = next;
+    setResize(next);
   }
 
   function moveResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize || e.pointerId !== resize.pointerId) return;
+    const cur = resizeRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
     e.stopPropagation();
     if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      resizeRef.current = null;
       setResize(null);
       return;
     }
     const raw = snapMinutes(minuteFromClientY(e.clientY));
-    const nextEnd = Math.max(resize.startMin + DEFAULT_SNAP_MIN, Math.min(1440, raw));
-    if (nextEnd !== resize.endMin) setResize({ ...resize, endMin: nextEnd });
+    const nextEnd = Math.max(cur.startMin + DEFAULT_SNAP_MIN, Math.min(1440, raw));
+    if (nextEnd !== cur.endMin) {
+      const next = { ...cur, endMin: nextEnd };
+      resizeRef.current = next;
+      setResize(next);
+    }
+  }
+
+  function cancelResize(e: React.PointerEvent<HTMLDivElement>) {
+    const cur = resizeRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    resizeRef.current = null;
+    setResize(null);
   }
 
   function endResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize || e.pointerId !== resize.pointerId || !onResizeItem) return;
+    const cur = resizeRef.current;
+    if (!cur || e.pointerId !== cur.pointerId || !onResizeItem) return;
     e.stopPropagation();
+    resizeRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    const cur = resize;
     setResize(null);
     if (cur.endMin !== (cur.item.end_min as number)) {
       onResizeItem(cur.item, cur.endMin);
@@ -303,8 +341,8 @@ export function DayGrid({
             onPointerDown={startDraw}
             onPointerMove={moveDraw}
             onPointerUp={endDraw}
-            onPointerCancel={() => setDraw(null)}
-            onLostPointerCapture={() => setDraw(null)}
+            onPointerCancel={cancelDraw}
+            onLostPointerCapture={cancelDraw}
             onDragOver={(e) => { if (dragRef.current) e.preventDefault(); }}
             onDrop={(e) => {
               e.preventDefault();
@@ -316,9 +354,11 @@ export function DayGrid({
               onMoveItem(d.item, start, Math.min(1440, start + d.duration));
             }}
           >
-            {/* Routine block bands */}
+            {/* Routine block bands (non-sleep blocks from resolved day; sleep bands from previous-night-projected `bands`) */}
             {cd.day &&
               pieces(cd.day.blocks).map(({ index, block, from, to }) => {
+                const isSleep = block.block === "sleep" || blocks.label(block.block).toLowerCase() === "sleep";
+                if (bands && isSleep) return null;
                 const top = axis.minuteToPx(from);
                 const height = Math.max(0, axis.minuteToPx(to) - top);
                 if (height <= 0) return null;
@@ -339,6 +379,34 @@ export function DayGrid({
                         <b className="font-semibold text-[var(--foreground)]">{blocks.label(block.block)}</b>
                         {block.what && <span className="ml-1.5 text-[var(--muted-foreground)]">{block.what}</span>}
                       </div>
+                    )}
+                  </div>
+                );
+              })}
+            {bands
+              ?.filter((b) => b.sleep)
+              .map((b, i) => {
+                const top = axis.minuteToPx(b.from);
+                const height = Math.max(0, axis.minuteToPx(b.to) - top);
+                if (height <= 0) return null;
+                return (
+                  <div
+                    key={`sleep-${b.from}-${b.to}-${i}`}
+                    aria-hidden="true"
+                    data-band={b.block}
+                    data-band-from={b.from}
+                    data-band-to={b.to}
+                    data-sleep=""
+                    className="pointer-events-none absolute inset-x-0 z-[1] overflow-hidden border-t border-[var(--surface)] bg-[var(--muted)] py-0.5 pl-3 pr-2 text-xs leading-tight opacity-75"
+                    style={{
+                      top,
+                      height,
+                      backgroundImage: "repeating-linear-gradient(135deg, transparent 0 5px, var(--border) 5px 6px)",
+                    }}
+                    title={b.name ?? "Sleep"}
+                  >
+                    {height >= 20 && (
+                      <span className="font-semibold text-[var(--muted-foreground)]">{b.name ?? "Sleep"}</span>
                     )}
                   </div>
                 );
@@ -469,8 +537,8 @@ export function DayGrid({
                       onPointerDown={(e) => startResize(e, i)}
                       onPointerMove={moveResize}
                       onPointerUp={endResize}
-                      onPointerCancel={() => setResize(null)}
-                      onLostPointerCapture={() => setResize(null)}
+                      onPointerCancel={cancelResize}
+                      onLostPointerCapture={cancelResize}
                       onClick={(e) => e.stopPropagation()}
                       className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize opacity-0 transition-opacity group-hover:opacity-100"
                     >

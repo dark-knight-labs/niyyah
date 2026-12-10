@@ -66,9 +66,9 @@ function StashContent() {
 
   // Reflection day stepper (0 = today, up to 6 days back)
   const [back, setBack] = useState(0);
-  const [pastDay, setPastDay] = useState<VaultDayData | null>(null);
-  const [logEntries, setLogEntries] = useState<VaultLogEntry[] | null>(null);
-  const [logError, setLogError] = useState<string | null>(null);
+  const [pastDay, setPastDay] = useState<{ day: string; data: VaultDayData | null } | null>(null);
+  const [logState, setLogState] = useState<{ day: string; entries: VaultLogEntry[]; error: string | null } | null>(null);
+  const [logLoading, setLogLoading] = useState(false);
   const [newLog, setNewLog] = useState("");
   const [busyVote, setBusyVote] = useState(false);
   const [busyLog, setBusyLog] = useState(false);
@@ -82,7 +82,12 @@ function StashContent() {
   const week = useMemo(() => weekLabel(dayKey, weekStart), [dayKey, weekStart]);
   const viewDay = useMemo(() => shiftDay(dayKey, back), [dayKey, back]);
   const isToday = back === 0;
-  const activeDayData = isToday ? todayData : pastDay;
+  const activeDayData = isToday
+    ? (todayData?.date === dayKey ? todayData : null)
+    : (pastDay?.day === viewDay ? pastDay.data : null);
+  const logFresh = !logLoading && logState?.day === viewDay;
+  const visibleLogEntries = logState?.day === viewDay ? logState.entries : null;
+  const visibleLogError = logState?.day === viewDay ? logState.error : null;
 
   const knownBlocks = useMemo(() => new Set(blocks.list.map((b) => b.key)), [blocks.list]);
   const resolvedToday = useMemo(() => {
@@ -101,10 +106,14 @@ function StashContent() {
   const seq = useRef(0);
   const logSeq = useRef(0);
   const voteSeq = useRef(0);
+  const weekReqRef = useRef(0);
+  const todayReqRef = useRef(0);
   const viewDayRef = useRef(viewDay);
+  const dayKeyRef = useRef(dayKey);
   useEffect(() => {
     viewDayRef.current = viewDay;
-  }, [viewDay]);
+    dayKeyRef.current = dayKey;
+  }, [viewDay, dayKey]);
 
   const loadItems = useCallback(async () => {
     if (!owner) return;
@@ -121,16 +130,21 @@ function StashContent() {
     if (!owner) return;
     const dayToLoad = targetDay ?? viewDay;
     const mine = ++logSeq.current;
+    setLogLoading(true);
     try {
       const list = await vaultApi.log(dayToLoad);
       if (mine === logSeq.current && dayToLoad === viewDayRef.current) {
-        setLogEntries(list);
-        setLogError(null);
+        setLogState({ day: dayToLoad, entries: list, error: null });
+        setLogLoading(false);
       }
     } catch (err) {
       if (mine === logSeq.current && dayToLoad === viewDayRef.current) {
-        setLogEntries([]);
-        setLogError(err instanceof Error && err.message ? err.message : "Could not load daily log");
+        setLogState({
+          day: dayToLoad,
+          entries: [],
+          error: err instanceof Error && err.message ? err.message : "Could not load daily log",
+        });
+        setLogLoading(false);
       }
     }
   }, [owner, viewDay]);
@@ -140,8 +154,7 @@ function StashContent() {
     setBack(clamped);
     setEditLog(null);
     setEditLogText("");
-    setLogEntries(null);
-    setLogError(null);
+    setLogState(null);
     setPastDay(null);
   }, []);
 
@@ -176,16 +189,35 @@ function StashContent() {
   }, []);
 
   useEffect(() => { void loadItems(); }, [loadItems]);
-  useEffect(() => { void loadLog(); }, [loadLog]);
+  // Refresh log (and clear any stale day's edit state, including across midnight rollovers) whenever viewDay changes.
+  useEffect(() => {
+    setEditLog(null);
+    setEditLogText("");
+    void loadLog(viewDay);
+  }, [loadLog, viewDay]);
+
+  // Refresh todayData across midnight rollovers without overwriting a newer vote save.
+  useEffect(() => {
+    if (!owner) return;
+    const mine = ++todayReqRef.current;
+    vaultApi.today().then((td) => {
+      if (mine === todayReqRef.current && td.date === dayKeyRef.current) setTodayData(td);
+    }).catch(() => {});
+  }, [owner, dayKey]);
 
   useEffect(() => {
     if (back === 0 || !owner) return;
     const targetDay = viewDay;
-    let stale = false;
+    const mine = ++weekReqRef.current;
     vaultApi.week().then((w) => {
-      if (!stale && targetDay === viewDayRef.current) setPastDay(w.days.find((d) => d.date === targetDay) ?? null);
-    }).catch(() => { if (!stale && targetDay === viewDayRef.current) setPastDay(null); });
-    return () => { stale = true; };
+      if (mine === weekReqRef.current && targetDay === viewDayRef.current) {
+        setPastDay({ day: targetDay, data: w.days.find((d) => d.date === targetDay) ?? null });
+      }
+    }).catch(() => {
+      if (mine === weekReqRef.current && targetDay === viewDayRef.current) {
+        setPastDay({ day: targetDay, data: null });
+      }
+    });
   }, [back, viewDay, owner]);
 
   // Ctrl/Cmd+Z undo inside Stash
@@ -255,27 +287,52 @@ function StashContent() {
       setError(null);
       seq.current++;
       setItems((cur) => cur.filter((i) => !drop.has(i.id!)));
+      const archivedIds: number[] = [];
       try {
         for (const slice of chunkIds(ids)) {
           await vaultApi.batchItems("archive", slice);
+          archivedIds.push(...slice);
         }
-        setArchiveTotal((n) => (n !== null ? n + ids.length : n));
-        undo.show(ids.length === 1 ? `Archived: ${usable[0].title}` : `Archived: ${ids.length} items`, async () => {
-          try {
-            for (const slice of chunkIds(ids)) {
-              await vaultApi.batchItems("restore", slice);
+        setArchiveTotal((n) => (n !== null ? n + archivedIds.length : n));
+        undo.show(
+          archivedIds.length === 1 ? `Archived: ${usable[0].title}` : `Archived: ${archivedIds.length} items`,
+          async () => {
+            try {
+              for (const slice of chunkIds(archivedIds)) {
+                await vaultApi.batchItems("restore", slice);
+              }
+              setArchiveTotal((n) => (n !== null ? Math.max(0, n - archivedIds.length) : n));
+            } finally {
+              await loadItems();
             }
-            setArchiveTotal((n) => (n !== null ? Math.max(0, n - ids.length) : n));
-          } finally {
-            await loadItems();
-          }
-        });
+          },
+        );
         void loadItems();
         return true;
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not archive");
+        const msg = err instanceof Error && err.message ? err.message : "Could not archive";
+        if (archivedIds.length > 0) {
+          setArchiveTotal((n) => (n !== null ? n + archivedIds.length : n));
+          const doneIds = [...archivedIds];
+          undo.show(
+            doneIds.length === 1 ? `Archived 1 of ${ids.length} items` : `Archived ${doneIds.length} of ${ids.length} items`,
+            async () => {
+              try {
+                for (const slice of chunkIds(doneIds)) {
+                  await vaultApi.batchItems("restore", slice);
+                }
+                setArchiveTotal((n) => (n !== null ? Math.max(0, n - doneIds.length) : n));
+              } finally {
+                await loadItems();
+              }
+            },
+          );
+          setError(`Archived ${doneIds.length} of ${ids.length} items; remaining failed: ${msg}`);
+        } else {
+          setError(msg);
+        }
         void loadItems();
-        return false;
+        return archivedIds.length > 0;
       }
     },
     [undo, loadItems],
@@ -285,14 +342,19 @@ function StashContent() {
     const targetDay = viewDay;
     const wasToday = isToday;
     const mine = ++voteSeq.current;
+    // Invalidate any in-flight GET /vault/week or /vault/today so stale reads can never clobber newly saved stars.
+    weekReqRef.current++;
+    if (wasToday) todayReqRef.current++;
     setBusyVote(true);
     setError(null);
     try {
       const saved = (await vaultApi.setVote(targetDay, block, stars)).day;
+      weekReqRef.current++;
       if (wasToday) {
-        if (!saved || saved.date === dayKey) setTodayData(saved);
+        todayReqRef.current++;
+        if (!saved || saved.date === dayKeyRef.current) setTodayData(saved);
       } else if (targetDay === viewDayRef.current && mine === voteSeq.current) {
-        setPastDay(saved);
+        setPastDay({ day: targetDay, data: saved });
       }
     } catch (err) {
       if (targetDay === viewDayRef.current) setError(err instanceof Error ? err.message : "Could not save vote");
@@ -323,9 +385,11 @@ function StashContent() {
 
   async function saveLogEdit(entry: VaultLogEntry) {
     const active = editLog;
+    const loadedDay = logState?.day;
     const targetDay = viewDay;
     const clean = editLogText.trim();
     setEditLog(null);
+    if (!logFresh || busyLog || loadedDay !== targetDay) return;
     if (!active || active.day !== targetDay || active.index !== entry.index || active.hash !== entry.hash) return;
     if (!clean || clean === entry.text) return;
     setBusyLog(true);
@@ -341,7 +405,9 @@ function StashContent() {
   }
 
   async function deleteLogEntry(entry: VaultLogEntry) {
+    const loadedDay = logState?.day;
     const targetDay = viewDay;
+    if (!logFresh || busyLog || loadedDay !== targetDay) return;
     setBusyLog(true);
     setError(null);
     try {
@@ -647,7 +713,7 @@ function StashContent() {
               <div className="flex h-10 items-center justify-between border-b border-[var(--border)] px-4">
                 <h2 className="mono text-[var(--foreground)]">Daily log</h2>
                 <span className="font-mono text-micro tabular-nums text-[var(--muted-foreground)]">
-                  {logEntries ? `${logEntries.length} ${logEntries.length === 1 ? "entry" : "entries"}` : ""}
+                  {visibleLogEntries ? `${visibleLogEntries.length} ${visibleLogEntries.length === 1 ? "entry" : "entries"}` : ""}
                 </span>
               </div>
 
@@ -674,20 +740,20 @@ function StashContent() {
                   </form>
                 )}
 
-                {logError && (
+                {visibleLogError && (
                   <p role="alert" data-testid="stash-log-error" className="mb-3 border-l-2 border-[var(--destructive)] pl-2.5 text-xs text-[var(--destructive)]">
-                    {logError}
+                    {visibleLogError}
                   </p>
                 )}
 
-                {logEntries === null ? (
+                {visibleLogEntries === null ? (
                   <p role="status" className="text-small text-[var(--muted-foreground)]">Loading log…</p>
-                ) : logEntries.length === 0 ? (
-                  !logError && <p className="py-4 text-small text-[var(--muted-foreground)]">Nothing logged for {isToday ? "today" : viewDay} yet.</p>
+                ) : visibleLogEntries.length === 0 ? (
+                  !visibleLogError && <p className="py-4 text-small text-[var(--muted-foreground)]">Nothing logged for {isToday ? "today" : viewDay} yet.</p>
                 ) : (
                   <ul className="grid">
-                    {logEntries.map((entry) => {
-                      const isEditing = editLog?.day === viewDay && editLog.index === entry.index && editLog.hash === entry.hash;
+                    {visibleLogEntries.map((entry) => {
+                      const isEditing = logFresh && editLog?.day === viewDay && editLog.index === entry.index && editLog.hash === entry.hash;
                       return (
                       <li key={`${viewDay}-${entry.index}-${entry.hash}`} className="group flex items-start gap-2 border-b border-[var(--border)] py-2 text-small last:border-b-0">
                         {isEditing ? (
@@ -703,7 +769,7 @@ function StashContent() {
                               aria-label="Edit log entry"
                               className="min-w-0 flex-1 border-b border-[var(--control-border)] bg-transparent py-0.5 text-small outline-none"
                             />
-                            <button type="button" aria-label="Save log entry" onClick={() => void saveLogEdit(entry)} className="grid h-7 w-7 place-items-center text-[var(--accent)] hover:bg-[var(--muted)]">
+                            <button type="button" disabled={!logFresh || busyLog} aria-label="Save log entry" onClick={() => void saveLogEdit(entry)} className="grid h-7 w-7 place-items-center text-[var(--accent)] hover:bg-[var(--muted)] disabled:opacity-40">
                               <Check size={14} aria-hidden="true" />
                             </button>
                             <button type="button" aria-label="Cancel edit" onClick={() => setEditLog(null)} className="grid h-7 w-7 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]">
@@ -716,17 +782,19 @@ function StashContent() {
                             <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100">
                               <button
                                 type="button"
+                                disabled={!logFresh || busyLog}
                                 aria-label="Edit log entry"
-                                onClick={() => { setEditLog({ day: viewDay, index: entry.index, hash: entry.hash }); setEditLogText(entry.text); }}
-                                className="grid h-7 w-7 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                                onClick={() => { if (!logFresh) return; setEditLog({ day: viewDay, index: entry.index, hash: entry.hash }); setEditLogText(entry.text); }}
+                                className="grid h-7 w-7 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-40"
                               >
                                 <Pencil size={13} aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
+                                disabled={!logFresh || busyLog}
                                 aria-label="Remove log entry"
                                 onClick={() => void deleteLogEntry(entry)}
-                                className="grid h-7 w-7 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--destructive)]"
+                                className="grid h-7 w-7 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--destructive)] disabled:opacity-40"
                               >
                                 <Trash2 size={13} aria-hidden="true" />
                               </button>

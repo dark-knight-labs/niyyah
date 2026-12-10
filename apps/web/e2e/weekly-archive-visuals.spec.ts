@@ -217,7 +217,10 @@ test("evening sweep: harvest the wins, triage the rest, then a clean slate with 
 });
 
 test("capacity vessel: an over-full day shows the overflow; relief marks the lightest rows and w retracts the vessel", async ({ page, request }) => {
+  // Isolate today's open load from earlier specs so weekend schedules (Fri/Sat: 90m free after 09:00) still retract cleanly once light is moved.
+  const before = (await todays(request)).filter((i) => i.status === "open");
   const heavy = uniq("Vessel heavy"), light = uniq("Vessel light");
+  if (before.length) await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "archive", ids: before.map((i) => i.id) } });
   await addItem(request, { day: isoIn(0), text: heavy, weight: 3, est_minutes: 60 });
   await addItem(request, { day: isoIn(0), text: light, weight: 0, est_minutes: 1440 });
   try {
@@ -242,6 +245,9 @@ test("capacity vessel: an over-full day shows the overflow; relief marks the lig
     await expect(v).not.toHaveAttribute("data-state", "over");   // relief freed enough: the overflow retracts
     await expect(v.getByTestId("vessel-overflow")).toHaveCount(0);
   } finally {
+    const ids = before.map((i) => i.id);
+    if (ids.length) await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "restore", ids } });
+    for (const i of before) await request.patch(`${V}/items/${i.id}`, { headers: headers(), data: { day: isoIn(0) } });
     await removeByTitle(request, [heavy, light]);
   }
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LensPicker, VisualStudio } from "@/components/visuals/visual-studio";
 import { CAPTURED_EVENT } from "@/hooks/use-desk-focus";
 import { HabitWeeks } from "@/components/progress/habit-weeks";
@@ -62,8 +62,18 @@ function Progress({ tz, weekStart, schedule }: { tz: string; weekStart: number; 
       setError(err instanceof Error && err.message ? `Could not load progress: ${err.message}` : "Could not load progress. The API may be unreachable.");
     }
     setLoading(false);
-  }, [today]); // eslint-disable-line react-hooks/exhaustive-deps -- reload when the day turns
-  useEffect(() => { void load(); window.addEventListener(CAPTURED_EVENT,load); return ()=>window.removeEventListener(CAPTURED_EVENT,load); }, [load]);
+  }, []);
+  const prevDayRef = useRef<{ tz: string; today: string } | null>(null);
+  useEffect(() => {
+    const prev = prevDayRef.current;
+    prevDayRef.current = { tz, today };
+    // Fetch on initial mount or when the day rolls over within the same zone (not during initial fallback-UTC -> user-tz hydration).
+    if (!prev || (prev.tz === tz && prev.today !== today)) void load();
+  }, [tz, today, load]);
+  useEffect(() => {
+    window.addEventListener(CAPTURED_EVENT, load);
+    return () => window.removeEventListener(CAPTURED_EVENT, load);
+  }, [load]);
 
   const year = useMemo(() => lastDays(today, YEAR), [today]);
   const dates = useMemo(() => year.slice(-range), [year, range]);

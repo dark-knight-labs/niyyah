@@ -131,6 +131,35 @@ export function chunkIds<T>(list: readonly T[], size = MAX_BATCH_IDS): T[][] {
   return out;
 }
 
+export interface DayMovePlan {
+  /** "patch" updates scheduled_on only via PATCH /vault/items/{id} so separate due_on/start_on stay intact; "move" calls PUT /vault/tasks/move. */
+  strategy: "patch" | "move";
+  /** False when a due/start-only copy moves onto scheduled_on, where PUT /vault/tasks/move merges both dates and cannot losslessly undo. */
+  canUndo: boolean;
+}
+
+/**
+ * Choose how to move a task from `fromDay` to `toDay` on the calendar without clobbering separate `due_on`/`start_on` dates on move or Undo.
+ */
+export function planCalendarDayMove(
+  item: Pick<ItemData, "scheduled_on" | "due_on" | "start_on">,
+  fromDay: string,
+  toDay: string,
+): DayMovePlan {
+  const hasSeparateDate =
+    (item.due_on != null && item.due_on !== fromDay) ||
+    (item.start_on != null && item.start_on !== fromDay);
+  if (item.scheduled_on === fromDay && hasSeparateDate) {
+    return { strategy: "patch", canUndo: true };
+  }
+  const collidesOnTarget =
+    item.scheduled_on === toDay && (item.due_on === fromDay || item.start_on === fromDay);
+  if (collidesOnTarget) {
+    return { strategy: "move", canUndo: false };
+  }
+  return { strategy: "move", canUndo: true };
+}
+
 /** The next prayer after now (tomorrow's Fajr after Isha), with minutes to go. */
 export function nextPrayer(day: ResolvedDay, nowMin: number): { name: string; at: number; inMin: number } | null {
   const list = Object.entries(day.prayers).map(([name, at]) => ({ name, at })).sort((a, b) => a.at - b.at);

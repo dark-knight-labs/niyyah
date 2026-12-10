@@ -37,8 +37,6 @@ interface Props {
   onArchive?: (item: ItemData) => Promise<void> | void;
   /** Duplicate an own item. */
   onDuplicate?: (item: ItemData) => Promise<void> | void;
-  /** Called after a writable Google Calendar event is deleted (for parent Undo support). */
-  onGoogleDeleted?: (item: ItemData) => void;
   /** One column (a narrow side panel or popover) instead of two side by side from md up. */
   stacked?: boolean;
 }
@@ -141,7 +139,7 @@ function LinkField({ value, onSave }: { value: string | null | undefined; onSave
  * The details card of any item, own task or calendar event: status, weight, stream, tags, sub-tasks and notes for both.
  * An own item also has its title, day, time, link, capture metadata, Duplicate, Archive and Delete; a calendar item's title and time stay its calendar's.
  */
-export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onChanged, onMoved, onMoveDay, onArchive, onDuplicate, onGoogleDeleted, stacked = false }: Props) {
+export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onChanged, onMoved, onMoveDay, onArchive, onDuplicate, stacked = false }: Props) {
   const [newTag, setNewTag] = useState("");
   const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
   const [duplicating, setDuplicating] = useState(false);
@@ -177,7 +175,6 @@ export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onC
       onClose();
       items.refetch();
       onChanged?.();
-      onGoogleDeleted?.(item);
     } catch (err) {
       setGone(err instanceof Error ? err.message : "Could not delete the event.");
       setRemoving(null);
@@ -334,11 +331,20 @@ export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onC
           )}
           {own && item.id !== null && item.lane && <Link href={`/map?board=life&node=task:${item.id}`} className={`${action} text-[var(--accent)]`}>Show on map</Link>}
           {item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noopener noreferrer" className={`${action} text-[var(--accent)]`}>Join {meetingName(item.meeting_url)}</a>}
-          {!own && item.event_id && (
-            <button type="button" disabled={removing === "busy"} onClick={() => void removeGoogle()} onBlur={() => removing === "ask" && setRemoving(null)}
-              className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>{removing === "ask" ? "Confirm delete" : "Delete Google event"}</button>
+          {!own && item.event_id && removing !== "ask" && (
+            <button type="button" disabled={removing === "busy"} onClick={() => void removeGoogle()}
+              className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>Delete Google event</button>
           )}
         </div>
+        {!own && item.event_id && removing === "ask" && (
+          <div role="alert" data-testid="google-delete-confirm" className="grid gap-1.5 border border-[var(--destructive)] bg-[var(--background)] p-2 text-xs">
+            <p className="font-medium text-[var(--destructive)]">Delete from Google Calendar? This cannot be undone.</p>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" onClick={() => void removeGoogle()} className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>Confirm delete</button>
+              <button type="button" onClick={() => setRemoving(null)} className={action}>Cancel</button>
+            </div>
+          </div>
+        )}
         {!own && <p className="text-xs text-[var(--muted-foreground)]">The {item.calendar ?? "outside"} calendar stays read-only. Status, weight, stream, tags, sub-tasks and notes are kept in Niyyah against this event.</p>}
         {gone && <p role="alert" className="text-xs text-[var(--destructive)]">{gone}</p>}
         {items.problem && <p role="alert" className="text-xs text-[var(--destructive)]">{items.problem}</p>}

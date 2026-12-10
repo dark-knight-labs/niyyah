@@ -427,18 +427,33 @@ export function FocusDesk(p: FocusDeskProps) {
             }}
             onPullWeekly={(item) => void move(item, "today")}
             onPullNow={(task: PipelineItemData) => {
-              const existing = weekItems.find((i) => i.id === task.line) ?? items?.find((i) => i.id === task.line);
-              const prevDay = existing?.scheduled_on ?? task.label_date ?? null;
-              const prevTimed = existing && !existing.all_day && existing.start_min !== null && existing.end_min !== null
-                ? { start_min: existing.start_min, end_min: existing.end_min }
-                : {};
-              const revertPatch: ItemPatch = prevDay ? { lane: "now", day: prevDay, ...prevTimed } : { lane: "now" };
-              void act(
-                (l) => l,
-                async () => { await vaultApi.patchItem(task.line, { day: dayKey }); p.onPlanChanged(); },
-                `Today: ${task.text}`,
-                async () => { await vaultApi.patchItem(task.line, revertPatch); },
-              );
+              void (async () => {
+                // Resolve the item's true scheduled_on (never fabricate day from label_date, which may come from due_on/start_on).
+                let source = weekItems.find((i) => i.id === task.line) ?? items?.find((i) => i.id === task.line) ?? null;
+                if (!source && task.label_date) {
+                  try {
+                    const res = await vaultApi.items(task.label_date, task.label_date);
+                    source = res.items.find((i) => i.kind === "task" && i.id === task.line) ?? null;
+                  } catch {
+                    source = null;
+                  }
+                }
+                let revertPatch: ItemPatch | null = null;
+                if (source?.scheduled_on) {
+                  const prevTimed = !source.all_day && source.start_min !== null && source.end_min !== null
+                    ? { start_min: source.start_min, end_min: source.end_min }
+                    : {};
+                  revertPatch = { lane: "now", day: source.scheduled_on, ...prevTimed };
+                } else if (!task.label_date || (source && !source.due_on && !source.start_on)) {
+                  revertPatch = { lane: "now" };
+                }
+                await act(
+                  (l) => l,
+                  async () => { await vaultApi.patchItem(task.line, { day: dayKey }); p.onPlanChanged(); },
+                  revertPatch ? `Today: ${task.text}` : undefined,
+                  revertPatch ? async () => { await vaultApi.patchItem(task.line, revertPatch); } : undefined,
+                );
+              })();
             }}
             onChanged={() => { void load(); p.onPlanChanged(); }}
             onTick={p.onTickGoal}

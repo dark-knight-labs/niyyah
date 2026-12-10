@@ -17,6 +17,7 @@ import {
   snapMinutes,
   ZOOM_LEVELS,
 } from "@/lib/calendar-layout";
+import { planCalendarDayMove } from "@/lib/desk";
 import { isTimed, itemRef, subtaskStat } from "@/lib/items";
 import { formatMinutes } from "@/lib/routine";
 import { StreamMeta } from "@/lib/streams";
@@ -214,6 +215,8 @@ export function WeekCalendar({
   const { picked, setPicked } = week;
   const [draw, setDraw] = useState<Draw | null>(null);
   const [resize, setResize] = useState<Resize | null>(null);
+  const drawRef = useRef<Draw | null>(null);
+  const resizeRef = useRef<Resize | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -458,16 +461,29 @@ export function WeekCalendar({
     const from = taskPin(prevDay, task);
     const toPin = taskPin(day, task);
     const was = isPinned(from);
+    const plan = planCalendarDayMove(task, prevDay, day);
     changeTask(
       (async () => {
-        const ok = await items.move(task, prevDay, day);
-        if (ok && !d.allDay) await items.patch({ ...task, day }, { start_min: null, end_min: null });
+        const ok = plan.strategy === "patch"
+          ? await items.patch(task, { day, ...(d.allDay ? {} : { start_min: null, end_min: null }) })
+          : await (async () => {
+              const moved = await items.move(task, prevDay, day);
+              if (moved && !d.allDay) await items.patch({ ...task, day }, { start_min: null, end_min: null });
+              return moved;
+            })();
         if (ok && was) await vaultApi.setPin(from, false).then(() => vaultApi.setPin(toPin, true)).then(week.setPins).catch(() => {});
-        if (ok) {
+        if (ok && plan.canUndo) {
           onMovedWithUndo?.(`Moved: ${task.title}`, async () => {
-            await items.move({ ...task, day, scheduled_on: day }, day, prevDay);
-            if (!d.allDay && prevStart !== null && prevEnd !== null) {
-              await items.patch({ ...task, day: prevDay }, { day: prevDay, start_min: prevStart, end_min: prevEnd });
+            if (plan.strategy === "patch") {
+              await items.patch(
+                { ...task, day, scheduled_on: day },
+                { day: prevDay, ...(!d.allDay && prevStart !== null && prevEnd !== null ? { start_min: prevStart, end_min: prevEnd } : {}) },
+              );
+            } else {
+              await items.move({ ...task, day, scheduled_on: day }, day, prevDay);
+              if (!d.allDay && prevStart !== null && prevEnd !== null) {
+                await items.patch({ ...task, day: prevDay }, { day: prevDay, start_min: prevStart, end_min: prevEnd });
+              }
             }
             if (was) await vaultApi.setPin(toPin, false).then(() => vaultApi.setPin(from, true)).then(week.setPins).catch(() => {});
             onChanged();
@@ -480,29 +496,46 @@ export function WeekCalendar({
 
   /** Press on an empty slot and drag vertically to draw a new event; a plain click opens a 60m create popover. */
   function startDraw(e: React.PointerEvent<HTMLDivElement>, day: string) {
+    if (drawRef.current || resizeRef.current) return;
     if (e.target !== e.currentTarget || e.button !== 0) return;
     const raw = minuteAt(e.currentTarget, e.clientY);
     if (axis.isCollapsedMinute(raw)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const at = snapMinutes(raw);
     setPicked(null);
-    setDraw({ pointerId: e.pointerId, day, from: at, to: at });
+    const next: Draw = { pointerId: e.pointerId, day, from: at, to: at };
+    drawRef.current = next;
+    setDraw(next);
   }
 
   function moveDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw || e.pointerId !== draw.pointerId) return;
+    const cur = drawRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
     if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      drawRef.current = null;
       setDraw(null);
       return;
     }
-    setDraw({ ...draw, to: snapMinutes(minuteAt(e.currentTarget, e.clientY)) });
+    const next = { ...cur, to: snapMinutes(minuteAt(e.currentTarget, e.clientY)) };
+    drawRef.current = next;
+    setDraw(next);
+  }
+
+  function cancelDraw(e: React.PointerEvent<HTMLDivElement>) {
+    const cur = drawRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    drawRef.current = null;
+    setDraw(null);
   }
 
   function endDraw(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draw || e.pointerId !== draw.pointerId) return;
+    const cur = drawRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
+    drawRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    const { start, end } = normalizeSlotRange(draw.from, draw.to, DEFAULT_SNAP_MIN, 60);
-    const day = draw.day;
+    const { start, end } = normalizeSlotRange(cur.from, cur.to, DEFAULT_SNAP_MIN, 60);
+    const day = cur.day;
     setDraw(null);
     const col = colRefs.current[day];
     const rect = col?.getBoundingClientRect();
@@ -513,38 +546,57 @@ export function WeekCalendar({
   }
 
   function startResize(e: React.PointerEvent<HTMLDivElement>, item: ItemData, day: string) {
+    if (drawRef.current || resizeRef.current) return;
     if (e.button !== 0 || !canDrag(item)) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setResize({
+    const next: Resize = {
       pointerId: e.pointerId,
       item,
       key: itemRef(item),
       day,
       startMin: item.start_min as number,
       endMin: item.end_min as number,
-    });
+    };
+    resizeRef.current = next;
+    setResize(next);
   }
 
   function moveResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize || e.pointerId !== resize.pointerId) return;
+    const cur = resizeRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
     e.stopPropagation();
     if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      resizeRef.current = null;
       setResize(null);
       return;
     }
-    const col = colRefs.current[resize.day];
+    const col = colRefs.current[cur.day];
     if (!col) return;
     const raw = snapMinutes(minuteAt(col, e.clientY));
-    const nextEnd = Math.max(resize.startMin + DEFAULT_SNAP_MIN, Math.min(1440, raw));
-    if (nextEnd !== resize.endMin) setResize({ ...resize, endMin: nextEnd });
+    const nextEnd = Math.max(cur.startMin + DEFAULT_SNAP_MIN, Math.min(1440, raw));
+    if (nextEnd !== cur.endMin) {
+      const next = { ...cur, endMin: nextEnd };
+      resizeRef.current = next;
+      setResize(next);
+    }
+  }
+
+  function cancelResize(e: React.PointerEvent<HTMLDivElement>) {
+    const cur = resizeRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    resizeRef.current = null;
+    setResize(null);
   }
 
   function endResize(e: React.PointerEvent<HTMLDivElement>) {
-    if (!resize || e.pointerId !== resize.pointerId) return;
+    const cur = resizeRef.current;
+    if (!cur || e.pointerId !== cur.pointerId) return;
     e.stopPropagation();
+    resizeRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    const cur = resize;
     setResize(null);
     const oldEnd = cur.item.end_min as number;
     if (cur.endMin === oldEnd) return;
@@ -888,8 +940,8 @@ export function WeekCalendar({
                   onPointerDown={(e) => startDraw(e, day)}
                   onPointerMove={moveDraw}
                   onPointerUp={endDraw}
-                  onPointerCancel={() => setDraw(null)}
-                  onLostPointerCapture={() => setDraw(null)}
+                  onPointerCancel={cancelDraw}
+                  onLostPointerCapture={cancelDraw}
                   onDragOver={(e) => { if (accepts(false)) e.preventDefault(); }}
                   onDrop={(e) => dropTimed(e, day)}
                 >
@@ -1019,8 +1071,8 @@ export function WeekCalendar({
                             onPointerDown={(ev) => startResize(ev, e, day)}
                             onPointerMove={moveResize}
                             onPointerUp={endResize}
-                            onPointerCancel={() => setResize(null)}
-                            onLostPointerCapture={() => setResize(null)}
+                            onPointerCancel={cancelResize}
+                            onLostPointerCapture={cancelResize}
                             onClick={(ev) => ev.stopPropagation()}
                             className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize opacity-0 transition-opacity group-hover/ev:opacity-100"
                           >

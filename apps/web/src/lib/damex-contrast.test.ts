@@ -123,6 +123,7 @@ describe("B-166 calendar/focus/habits/stash token contract", () => {
   const files = [
     "calendar-layout.ts",
     "capture-meta.ts",
+    "routine.ts",
     "../hooks/use-live-timer.ts",
     "../app/(app)/layout.tsx",
     "../app/(app)/page.tsx",

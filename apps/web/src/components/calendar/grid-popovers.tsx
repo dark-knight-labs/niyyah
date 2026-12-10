@@ -141,15 +141,19 @@ export function CreateEventPopover({
   const [pos, setPos] = useState<{ top: number; left: number }>(() => computePopoverPos(anchor, POPOVER_W, POPOVER_H, mode === "top-bar"));
 
   useLayoutEffect(() => {
+    const el = box.current;
     const place = () => {
-      const h = box.current?.offsetHeight ?? POPOVER_H;
-      const w = box.current?.offsetWidth ?? POPOVER_W;
+      const h = el?.offsetHeight ?? POPOVER_H;
+      const w = el?.offsetWidth ?? POPOVER_W;
       setPos(computePopoverPos(anchor, w, h, mode === "top-bar"));
     };
     place();
+    const ro = typeof ResizeObserver !== "undefined" && el ? new ResizeObserver(place) : null;
+    if (ro && el) ro.observe(el);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
+      ro?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };

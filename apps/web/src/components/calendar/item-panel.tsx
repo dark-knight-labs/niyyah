@@ -26,7 +26,6 @@ export function ItemPanel({
   onArchive,
   onDuplicate,
   onMoveDay,
-  onGoogleDeleted,
 }: {
   week: Week;
   streams: StreamMeta[];
@@ -36,7 +35,6 @@ export function ItemPanel({
   onArchive?: (item: ItemData) => Promise<void> | void;
   onDuplicate?: (item: ItemData) => Promise<void> | void;
   onMoveDay?: (item: ItemData, fromDay: string, toDay: string) => Promise<void> | void;
-  onGoogleDeleted?: (item: ItemData) => void;
 }) {
   const sel = week.selected;
   const selKey = sel ? itemRef(sel) : null;
@@ -44,25 +42,39 @@ export function ItemPanel({
   const [desktop, setDesktop] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 98, left: 16 });
 
+  // Resolve desktop vs mobile breakpoint before measuring desktop popover height so first open never reuses mobile sheet dimensions.
   useLayoutEffect(() => {
     if (!sel) return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setDesktop(mq.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      mq.removeEventListener?.("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [sel]);
+
+  useLayoutEffect(() => {
+    if (!sel || !desktop) return;
+    const el = ref.current;
     const place = () => {
-      const wide = window.matchMedia("(min-width: 1024px)").matches;
-      setDesktop(wide);
-      if (wide) {
-        const maxH = Math.min(PANEL_H, Math.max(120, window.innerHeight - 16));
-        const h = Math.min(maxH, ref.current?.offsetHeight || maxH);
-        setPos(computePopoverPos(anchor ?? null, PANEL_W, h, false));
-      }
+      const maxH = Math.min(PANEL_H, Math.max(120, window.innerHeight - 16));
+      const h = Math.min(maxH, el?.offsetHeight || maxH);
+      setPos(computePopoverPos(anchor ?? null, PANEL_W, h, false));
     };
     place();
+    const ro = typeof ResizeObserver !== "undefined" && el ? new ResizeObserver(place) : null;
+    if (ro && el) ro.observe(el);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
+      ro?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [sel, anchor]);
+  }, [sel, anchor, desktop]);
 
   // Move keyboard focus into the inspector when opened (e.g. via Enter on a grid card).
   useEffect(() => {
@@ -117,7 +129,6 @@ export function ItemPanel({
         onArchive={onArchive}
         onDuplicate={onDuplicate}
         onMoveDay={onMoveDay}
-        onGoogleDeleted={onGoogleDeleted}
         onPin={() => week.togglePin(pinOf(sel))}
         onClose={() => week.setPicked(null)}
         onMoved={(to) => week.setPicked(week.days.includes(to) ? itemRef({ ...sel, day: to }) : null)}
