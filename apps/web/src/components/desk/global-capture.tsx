@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { QuickCaptureBar } from "@/components/desk/quick-capture-bar";
 import { useAuth } from "@/hooks/use-auth";
 import type { CaptureStream } from "@/lib/quick-capture";
@@ -24,25 +24,36 @@ function useCaptureContext(open: boolean): { streams: CaptureStream[]; today: st
   return { streams, today: tz ? dateInTz(new Date(), tz) : null };
 }
 
+const INPUT_ID = "global-capture-input";
+
 /**
  * The quick capture from anywhere (c, n, Cmd/Ctrl+K; see the app layout): one line, live pills, Enter saves to Today unless the line
  * says otherwise, the dialog stays open for the next line. Esc on an empty line closes it.
  */
 export function GlobalCapture({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { streams, today } = useCaptureContext(open);
+  const content = useRef<HTMLDivElement>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[color-mix(in_srgb,var(--background)_55%,transparent)]" />
         <Dialog.Content data-shortcut-help="" data-testid="global-capture" aria-describedby={undefined}
-          onEscapeKeyDown={(e) => { if ((document.activeElement as HTMLInputElement | null)?.value) e.preventDefault(); }}
+          ref={content}
+          // Esc with text in the line clears the line (QuickCaptureBar) and keeps the dialog; anywhere else (a picker, the close button) it closes.
+          onEscapeKeyDown={(e) => {
+            const el = document.activeElement;
+            if (el instanceof HTMLInputElement && el.id === INPUT_ID && el.value.length > 0) e.preventDefault();
+          }}
+          // First open: the line is not there until today is known, so focus waits on the dialog itself (never the × button,
+          // where a Space or Enter typed at once would close it); the input takes focus as it mounts (autoFocus).
+          onOpenAutoFocus={(e) => { e.preventDefault(); (document.getElementById(INPUT_ID) ?? content.current)?.focus(); }}
           className="fixed left-1/2 top-[18vh] z-50 w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 border border-[var(--control-border)] bg-[var(--surface)] px-4 pb-4 pt-3 text-[var(--foreground)] shadow-xl outline-none">
           <div className="mb-1 flex items-center justify-between">
             <Dialog.Title className="mono text-[var(--muted-foreground)]">Quick capture</Dialog.Title>
             <Dialog.Close aria-label="Close" className="mono px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</Dialog.Close>
           </div>
           {today
-            ? <QuickCaptureBar streams={streams} today={today} inputId="global-capture-input" autoFocus onCancel={() => onOpenChange(false)} />
+            ? <QuickCaptureBar streams={streams} today={today} inputId={INPUT_ID} autoFocus onCancel={() => onOpenChange(false)} />
             : <p role="status" className="py-3 text-small text-[var(--muted-foreground)]">Loading…</p>}
         </Dialog.Content>
       </Dialog.Portal>

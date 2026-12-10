@@ -300,13 +300,12 @@ async def _create_planning(db: AsyncSession, user_id: int, lane: str, fields: di
 
 async def _set_lane(db: AsyncSession, user_id: int, task: Task, lane: str | None, fields: dict, today: date, *, week_start: int) -> None:
     """`lane` on an edit. A lane (now / next / backlog) takes the item off the calendar into that lane of its stream's pipeline: its
-    scheduled, due and start dates and its time are cleared (This week / Next / Someday). `null` takes a pipeline item back out of the
-    pipeline onto the `day` sent with it (the undo of the move). Open items only; this week's small domino stays a pipeline item."""
+    scheduled, due and start dates and its time are cleared (This week / Next / Someday). A lane sent with a `day` keeps it in the lane
+    and schedules it on that day (with `start_min`/`end_min` if sent): how an Undo puts back a dated pipeline item. `null` takes a
+    pipeline item back out of the pipeline onto the `day` sent with it. Open items only; this week's small domino stays a pipeline item."""
     if lane is not None:
         if lane not in ("now", "next", "backlog"):
             raise ValueError(f"cannot move to lane '{lane}'")
-        if fields.get("day") is not None:
-            raise ValueError("send `lane` or `day`, not both")
         if task.done or task.status != "open":
             raise ValueError("only an open item can move to a lane")
         stream = fields["stream"] if "stream" in fields else task.stream
@@ -326,6 +325,8 @@ async def _set_lane(db: AsyncSession, user_id: int, task: Task, lane: str | None
             task.lane_position = await planner_work.next_position(db, user_id, stream)
             task.added_on = task.added_on or today
         fields.pop("stream", None)
+        if fields.get("day") is not None:  # kept on a day: the caller's `day` (and time) code below schedules it
+            return
         task.scheduled_on = task.due_on = task.start_on = None
         task.start_min = task.end_min = None
         return

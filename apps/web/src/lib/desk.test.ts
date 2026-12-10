@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countdown, isEvening, movePatch, nextPrayer, restoreBody, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, isEvening, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -45,6 +45,15 @@ describe("desk: undo bodies", () => {
   it("restores an undated pipeline item into its lane, and a finished one as finished", () => {
     expect(restoreBody(task({ title: "Later", stream: "ops", lane: "backlog", day: null, scheduled_on: null }))).toEqual({ text: "Later", stream: "ops", lane: "backlog" });
     expect(restoreBody(task({ title: "Done", status: "done", done: true }))).toMatchObject({ status: "done", day: today });
+    expect(restoreFollowUp(task({ title: "Later", stream: "ops", lane: "backlog", day: null, scheduled_on: null }))).toBeNull();
+    expect(restoreFollowUp(task({ title: "Plain" }))).toBeNull();
+  });
+
+  it("restores a deleted dated pipeline item in its lane, then back onto its day and time, with its link and deadline", () => {
+    const item = task({ title: "Pulled", stream: "ops", lane: "now", all_day: false, start_min: 540, end_min: 600,
+      link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120 });
+    expect(restoreBody(item)).toEqual({ text: "Pulled", stream: "ops", lane: "now", link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120 });
+    expect(restoreFollowUp(item)).toEqual({ lane: "now", day: today, start_min: 540, end_min: 600 });
   });
 });
 
@@ -60,7 +69,7 @@ describe("desk: triage moves and their undo", () => {
     expect(movePatch(task({ stream: "ops" }), "week", today)).toEqual({ patch: { lane: "now" }, undo: { lane: null, day: today } });
     expect(movePatch(task({ stream: "ops" }), "someday", today)).toEqual({ patch: { lane: "backlog" }, undo: { lane: null, day: today } });
     const dated = task({ stream: "ops", lane: "now" });
-    expect(movePatch(dated, "week", today)).toEqual({ patch: { lane: "now" }, undo: { day: today } });
+    expect(movePatch(dated, "week", today)).toEqual({ patch: { lane: "now" }, undo: { lane: "now", day: today } });
   });
 
   it("a pulled pipeline item goes back to its lane on undo", () => {
@@ -70,7 +79,29 @@ describe("desk: triage moves and their undo", () => {
 
   it("skip marks a plain task skipped (undo reopens) and sends a pipeline item to Someday", () => {
     expect(movePatch(task(), "skip", today)).toEqual({ patch: { status: "skipped" }, undo: { status: "open" } });
-    expect(movePatch(task({ stream: "ops", lane: "now" }), "skip", today)).toEqual({ patch: { lane: "backlog" }, undo: { day: today } });
+    expect(movePatch(task({ stream: "ops", lane: "now" }), "skip", today)).toEqual({ patch: { lane: "backlog" }, undo: { lane: "now", day: today } });
+  });
+
+  it("a timed task moved to a lane comes back with its time", () => {
+    const timed = task({ stream: "ops", all_day: false, start_min: 540, end_min: 600 });
+    expect(movePatch(timed, "week", today)).toEqual({ patch: { lane: "now" }, undo: { lane: null, day: today, start_min: 540, end_min: 600 } });
+    expect(movePatch(timed, "someday", today)?.undo).toEqual({ lane: null, day: today, start_min: 540, end_min: 600 });
+    const old = task({ day: "2026-12-05", scheduled_on: "2026-12-05", all_day: false, start_min: 600, end_min: 660 });
+    expect(movePatch(old, "today", today)?.undo).toEqual({ day: "2026-12-05", start_min: 600, end_min: 660 });
+  });
+
+  it("a dated timed pipeline item sent to Someday or skipped comes back to its lane, day and time", () => {
+    const item = task({ stream: "ops", lane: "now", all_day: false, start_min: 540, end_min: 600 });
+    const want = { lane: "now", day: today, start_min: 540, end_min: 600 };
+    expect(movePatch(item, "someday", today)).toEqual({ patch: { lane: "backlog" }, undo: want });
+    expect(movePatch(item, "skip", today)).toEqual({ patch: { lane: "backlog" }, undo: want });
+  });
+
+  it("finished rows take no triage move", () => {
+    for (const m of ["today", "tomorrow", "week", "someday", "skip"] as const) {
+      expect(movePatch(task({ status: "done", done: true, stream: "ops", day: "2026-12-05", scheduled_on: "2026-12-05" }), m, today)).toBeNull();
+      expect(movePatch(task({ status: "skipped", stream: "ops" }), m, today)).toBeNull();
+    }
   });
 });
 

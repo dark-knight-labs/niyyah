@@ -385,6 +385,10 @@ export interface ItemData {
   meeting_url?: string | null;
   /** Set on an own item that is a pipeline row (it is on the Map's Life board as task:<id>). */
   lane?: Lane | null;
+  /** Capture extras of an own item (docs/capture-api.md). */
+  link?: string | null;
+  deadline_at?: string | null;
+  tracked_seconds?: number;
 }
 
 /** A calendar event's annotation, as PUT /vault/items/overlay returns it. */

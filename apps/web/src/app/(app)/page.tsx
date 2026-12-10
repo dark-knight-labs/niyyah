@@ -21,6 +21,7 @@ import { CalendarView } from "@/components/calendar/calendar-view";
 import { FocusDesk } from "@/components/desk/focus-desk";
 import { PageSlot } from "@/components/page-slot";
 import { useHotkeys } from "@/hooks/use-hotkeys";
+import { CAPTURED_EVENT } from "@/hooks/use-desk-focus";
 import { usePref } from "@/hooks/use-pref";
 import { DESK_MODE_KEY, DESK_MODES, type DeskMode } from "@/lib/desk";
 import { toMeta } from "@/lib/streams";
@@ -141,6 +142,15 @@ export default function OverviewPage() {
     vaultApi.googleStatus().then(setGoogle).catch(() => setGoogle(null));
   }, [canEdit, dayKey, loadToday]);
   const loadPrivate = useCallback(() => { loadPlanner(); loadCalendar(); }, [loadPlanner, loadCalendar]);
+
+  // A quick capture (c / Cmd+K) while the calendar is shown: the week grid, today's events and the plan show it at once.
+  // (The Focus desk listens itself and reloads its list and the plan.)
+  useEffect(() => {
+    if (mode !== "calendar") return;
+    const onCaptured = () => { loadPlanner(); loadToday(); setCalendarKey((k) => k + 1); };
+    window.addEventListener(CAPTURED_EVENT, onCaptured);
+    return () => window.removeEventListener(CAPTURED_EVENT, onCaptured);
+  }, [mode, loadPlanner, loadToday]);
 
   // Drop the ?calendar= param so a reload does not repeat the note.
   useEffect(() => {

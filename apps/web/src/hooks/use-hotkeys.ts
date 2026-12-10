@@ -27,6 +27,7 @@ export function useHotkeys(keys: Hotkeys) {
     const reset = () => { first = null; clearTimeout(timer); };
 
     function onKey(e: KeyboardEvent) {
+      if (e.isComposing || e.keyCode === 229) return;   // an IME is composing: its keys are text, never a shortcut
       const map = latest.current;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const run = (combo: string) => {

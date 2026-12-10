@@ -784,10 +784,13 @@ async def post_item(data: ItemCreateIn, request: Request, response: Response, us
 @router.patch("/items/{item_id}", response_model=ItemResponse)
 async def patch_item(item_id: int, data: ItemPatchIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Change an own item: only the fields sent. A time needs a scheduled day (send `day` with it for a task that has none).
-    `done_on` moves a finished item to another day of the weekly log (`day` moves an open one)."""
+    `done_on` moves a finished item to another day of the weekly log (`day` moves an open one).
+
+    `day` may be any past day back to 2000 (an Undo puts an overdue item back on the day it came from, however old) and up to a
+    year ahead; a new task still has to start inside the edit window (POST checks that)."""
     cal = await _calendar(db, user)
-    if data.day is not None:
-        _check_task_day(data.day, cal.today)
+    if data.day is not None and not date(2000, 1, 1) <= data.day <= cal.today + timedelta(days=366):
+        raise HTTPException(status_code=422, detail="That day is out of range for a task")
     if data.done_on is not None and not date(2000, 1, 1) <= data.done_on <= cal.today + timedelta(days=366):
         raise HTTPException(status_code=422, detail="That day is out of range for the weekly log")  # the log's own years, not the 7-day task window
     task = await _item_run(db, lambda: planner_items.update_item(db, user.id, item_id, _item_fields(data), cal.today, week_start=cal.week_start))

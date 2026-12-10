@@ -34,8 +34,13 @@ export interface ParsedCapture {
   end: number | null;
   /** `~30m`: the time it should take, in minutes. */
   estimate: number | null;
+  /** The time a typed horizon left out, kept so a manual day (When: Today) can put it back. */
+  droppedTime: { start: number; end: number } | null;
   warnings: string[];
 }
+
+const NO_DAY = "A horizon has no day: the date was left out";
+const NO_TIME = "A horizon has no time: the time was left out";
 
 const WEEKDAYS: [RegExp, number][] = [
   [/^sun(day)?$/, 0], [/^mon(day)?$/, 1], [/^tue(s(day)?)?$/, 2], [/^wed(nesday)?$/, 3], [/^thu(r(s(day)?)?)?$/, 4], [/^fri(day)?$/, 5], [/^sat(urday)?$/, 6],
@@ -87,7 +92,7 @@ export function matchStream(name: string, streams: readonly CaptureStream[]): { 
 
 /** Read a capture line. `today` is the user's ISO today; `streams` the live streams `@name` may name. */
 export function parseCapture(text: string, ctx: { today: string; streams: readonly CaptureStream[] }): ParsedCapture {
-  const out: ParsedCapture = { title: "", day: null, lane: null, stream: null, tags: [], weight: null, focus: false, start: null, end: null, estimate: null, warnings: [] };
+  const out: ParsedCapture = { title: "", day: null, lane: null, stream: null, tags: [], weight: null, focus: false, start: null, end: null, estimate: null, droppedTime: null, warnings: [] };
   const tokens = text.trim().split(/\s+/).filter(Boolean);
   const used = new Array<boolean>(tokens.length).fill(false);
   let single: number | null = null;
@@ -153,8 +158,8 @@ export function parseCapture(text: string, ctx: { today: string; streams: readon
   }
 
   if (single !== null) { out.start = single; out.end = Math.min(1440, single + (out.estimate ?? 30)); }
-  if (out.lane && out.day) { out.warnings.push("A horizon has no day: the date was left out"); out.day = null; }
-  if (out.lane && out.start !== null) { out.warnings.push("A horizon has no time: the time was left out"); out.start = out.end = null; }
+  if (out.lane && out.day) { out.warnings.push(NO_DAY); out.day = null; }
+  if (out.lane && out.start !== null && out.end !== null) { out.warnings.push(NO_TIME); out.droppedTime = { start: out.start, end: out.end }; out.start = out.end = null; }
   out.title = tokens.filter((_, i) => !used[i]).join(" ");
   return out;
 }
@@ -193,13 +198,20 @@ export function resolveCapture(p: ParsedCapture, manual: ManualOverrides, defaul
   const day = lane ? null : manual.when && "day" in manual.when ? manual.when.day : p.day ?? defaultDay;
   const stream = manual.stream !== undefined ? manual.stream : p.stream;
   const weight = manual.weight ?? p.weight ?? 0;
-  const timed = !lane && p.start !== null && p.end !== null;
+  // A manual day beat a typed horizon: the time the horizon left out comes back and its warnings go.
+  const unhorizoned = !lane && p.lane !== null;
+  const time = unhorizoned ? p.droppedTime : p.start !== null && p.end !== null ? { start: p.start, end: p.end } : null;
+  let warnings = unhorizoned ? p.warnings.filter((w) => w !== NO_DAY && w !== NO_TIME) : p.warnings;
+  if (lane && !p.lane && time) warnings = [...warnings, NO_TIME];   // a manual horizon leaves a typed time out, and says so
+  const timed = !lane && time !== null;
+  // !focus pins the item as the day's focus: not when the weight was picked lower by hand, nor for an undated horizon (no day to pin).
+  const focus = p.focus && (manual.weight === undefined || manual.weight === 3) && !lane;
   let error: string | null = null;
   if (!p.title.trim()) error = "Type what to do";
   else if (lane && !stream) error = `${HORIZON_LABEL[lane]} needs a stream: type @stream or pick one`;
   return {
-    title: p.title.trim(), day, lane, stream, tags: p.tags, weight, focus: p.focus, start: timed ? p.start : null, end: timed ? p.end : null,
-    estimate: p.estimate, error, warnings: p.warnings,
+    title: p.title.trim(), day, lane, stream, tags: p.tags, weight, focus, start: timed ? time.start : null, end: timed ? time.end : null,
+    estimate: p.estimate, error, warnings,
   };
 }
 

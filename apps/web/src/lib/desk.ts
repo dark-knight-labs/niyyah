@@ -34,7 +34,18 @@ export function sortToday(list: readonly ItemData[], focusId: number | null): It
     .map(({ item }) => item);
 }
 
-/** The POST body that brings a deleted item back as it was: text, stream, tags, notes, sub-tasks, weight, status, its day and time or its lane. */
+type OpenLane = "now" | "next" | "backlog";
+const openLane = (lane: ItemData["lane"]): OpenLane | null => (lane === "now" || lane === "next" || lane === "backlog" ? lane : null);
+
+/** The item's own time, when it has one (a timed item on its scheduled day). */
+function timeOf(item: ItemData): { start_min: number; end_min: number } | null {
+  return item.start_min !== null && item.end_min !== null && !item.all_day ? { start_min: item.start_min, end_min: item.end_min } : null;
+}
+
+/**
+ * The POST body that brings a deleted item back as it was: text, stream, tags, notes, sub-tasks, weight, status, link and deadline,
+ * its day and time or its lane. A dated pipeline item comes back in its lane first; restoreFollowUp puts its day and time back.
+ */
 export function restoreBody(item: ItemData): ItemCreate {
   const base: ItemCreate = {
     text: item.title,
@@ -44,37 +55,54 @@ export function restoreBody(item: ItemData): ItemCreate {
     ...(item.description ? { description: item.description } : {}),
     ...(item.checklist.length ? { checklist: item.checklist.map((l) => ({ text: l.text, done: l.done })) } : {}),
     ...(item.status === "done" || (item.status === "skipped" && !item.lane) ? { status: item.status } : {}),
+    ...(item.link ? { link: item.link } : {}),
+    ...(item.deadline_at ? { deadline_at: item.deadline_at } : {}),
+    ...(item.tracked_seconds ? { tracked_seconds: item.tracked_seconds } : {}),
   };
+  const lane = openLane(item.lane);
   const day = item.scheduled_on ?? item.day;
-  if (!day && item.lane && item.lane !== "done") return { ...base, lane: item.lane };
-  const timed = item.start_min !== null && item.end_min !== null && !item.all_day;
-  return { ...base, day: day ?? undefined, ...(timed ? { start_min: item.start_min!, end_min: item.end_min! } : {}) };
+  if (lane && item.stream) return { ...base, lane };
+  return { ...base, day: day ?? undefined, ...(timeOf(item) ?? {}) };
+}
+
+/** The second write of a restore: a dated pipeline item, re-made in its lane, goes back onto its day and time. Null when none is needed. */
+export function restoreFollowUp(item: ItemData): ItemPatch | null {
+  const lane = openLane(item.lane);
+  const day = item.scheduled_on ?? item.day;
+  return lane && item.stream && day ? { lane, day, ...(timeOf(item) ?? {}) } : null;
 }
 
 export type Move = "today" | "tomorrow" | "week" | "someday" | "skip";
 
 export const MOVE_LABEL: Record<Move, string> = { today: "Today", tomorrow: "Tomorrow", week: "This week", someday: "Someday", skip: "Skip" };
 
-/** The PATCH a triage move sends, and the PATCH that undoes it (from the item as it was). Null when the move does not apply. */
+/**
+ * The PATCH a triage move sends, and the PATCH that undoes it (from the item as it was). Null when the move does not apply (an item
+ * that is not open, or a move to where it already is). The undo puts back the day, the time and the lane in one write.
+ */
 export function movePatch(item: ItemData, move: Move, today: string): { patch: ItemPatch; undo: ItemPatch } | null {
+  if (item.status !== "open") return null;
   const from = item.scheduled_on ?? item.day;
-  const back: ItemPatch = item.lane && !from ? { lane: item.lane as "now" | "next" | "backlog" } : item.lane ? { day: from! } : { lane: null, day: from! };
+  const lane = openLane(item.lane);
+  const time = timeOf(item) ?? {};
+  // Out of a lane (week / someday / a pipeline item's skip): back to the lane it had, its day and its time.
+  const back: ItemPatch = lane && !from ? { lane } : lane ? { lane, day: from!, ...time } : { lane: null, day: from!, ...time };
   switch (move) {
     case "today":
     case "tomorrow": {
       const day = move === "today" ? today : addDays(today, 1);
       if (from === day) return null;
-      return { patch: { day }, undo: item.lane && !from ? back : { day: from! } };
+      return { patch: { day }, undo: lane && !from ? back : { day: from!, ...time } };
     }
     case "week":
     case "someday": {
-      const lane = move === "week" ? "now" : "backlog";
-      if (item.lane === lane && !from) return null;
-      return { patch: { lane }, undo: back };
+      const to = move === "week" ? "now" : "backlog";
+      if (lane === to && !from) return null;
+      return { patch: { lane: to }, undo: back };
     }
     case "skip":
       // A pipeline item cannot be skipped: it goes to Someday instead.
-      return item.lane ? { patch: { lane: "backlog" }, undo: back } : { patch: { status: "skipped" }, undo: { status: item.status } };
+      return lane ? { patch: { lane: "backlog" }, undo: back } : { patch: { status: "skipped" }, undo: { status: item.status } };
   }
 }
 

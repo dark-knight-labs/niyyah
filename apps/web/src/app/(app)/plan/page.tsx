@@ -12,6 +12,7 @@ import { PlanTable, Reveal } from "@/components/planner/plan-table";
 import { StreamEditor } from "@/components/planner/stream-editor";
 import { WeeklyLog } from "@/components/planner/weekly-log";
 import { useAuth } from "@/hooks/use-auth";
+import { CAPTURED_EVENT } from "@/hooks/use-desk-focus";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
@@ -68,6 +69,13 @@ export default function PlanPage() {
   const [intent, setIntent] = useState<AddIntent | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const now = useNow(60_000);
+
+  // A quick capture from anywhere (c / Cmd+K) lands on this page at once, not at the next poll.
+  useEffect(() => {
+    const onCaptured = () => void reload();
+    window.addEventListener(CAPTURED_EVENT, onCaptured);
+    return () => window.removeEventListener(CAPTURED_EVENT, onCaptured);
+  }, [reload]);
 
   useEffect(() => {
     if (owner) vaultApi.habits().then(setHabits).catch(() => setHabits(null));

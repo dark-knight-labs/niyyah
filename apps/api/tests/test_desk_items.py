@@ -93,7 +93,6 @@ async def test_lane_needs_a_known_stream_an_open_item_and_no_day(db_client):
     assert ok.status_code == 200 and (ok.json()["lane"], ok.json()["stream"]) == ("next", "studio")
 
     both = await _post(client, today, "Both", stream="studio")
-    assert (await client.patch(f"{V}/items/{both['id']}", json={"lane": "now", "day": today.isoformat()})).status_code == 422
     finished = await _post(client, today, "Finished", stream="studio")
     await client.patch(f"{V}/items/{finished['id']}", json={"status": "done"})
     assert (await client.patch(f"{V}/items/{finished['id']}", json={"lane": "now"})).status_code == 422
@@ -118,3 +117,41 @@ async def test_goals_config_is_untouched(db_client):
     client, _ = db_client
     res = await client.get(f"{V}/goals")
     assert res.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_patch_day_may_go_back_years_for_an_undo_but_not_past_a_year_ahead(db_client):
+    client, today = db_client
+    item = await _post(client, today, "Old rollover")
+    old = today - timedelta(days=20)
+    res = await client.patch(f"{V}/items/{item['id']}", json={"day": old.isoformat()})
+    assert res.status_code == 200, res.text
+    assert res.json()["scheduled_on"] == old.isoformat()
+    assert (await client.patch(f"{V}/items/{item['id']}", json={"day": (today + timedelta(days=400)).isoformat()})).status_code == 422
+    assert (await client.patch(f"{V}/items/{item['id']}", json={"day": "1999-12-31"})).status_code == 422
+    # a new task still starts inside the edit window
+    assert (await client.post(f"{V}/items", json={"day": old.isoformat(), "text": "too old"})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_lane_with_a_day_restores_a_dated_timed_pipeline_item(db_client):
+    client, today = db_client
+    item = await _post(client, today, "Dated pipeline", stream="studio", start_min=540, end_min=600)
+    assert (await client.patch(f"{V}/items/{item['id']}", json={"lane": "now"})).status_code == 200            # now a pipeline item
+    back = await client.patch(f"{V}/items/{item['id']}", json={"lane": "now", "day": today.isoformat(), "start_min": 540, "end_min": 600})
+    assert back.status_code == 200, back.text
+    assert (back.json()["lane"], back.json()["scheduled_on"], back.json()["start_min"], back.json()["end_min"]) == ("now", today.isoformat(), 540, 600)
+    # Someday, then the Undo: lane and day and time all come back in one write
+    assert (await client.patch(f"{V}/items/{item['id']}", json={"lane": "backlog"})).json()["scheduled_on"] is None
+    undo = await client.patch(f"{V}/items/{item['id']}", json={"lane": "now", "day": today.isoformat(), "start_min": 540, "end_min": 600})
+    assert (undo.json()["lane"], undo.json()["scheduled_on"], undo.json()["start_min"]) == ("now", today.isoformat(), 540)
+
+
+@pytest.mark.asyncio
+async def test_a_timed_plain_task_comes_back_with_its_time(db_client):
+    client, today = db_client
+    item = await _post(client, today, "Timed plain", stream="studio", start_min=600, end_min=660)
+    await client.patch(f"{V}/items/{item['id']}", json={"lane": "backlog"})
+    back = await client.patch(f"{V}/items/{item['id']}", json={"lane": None, "day": today.isoformat(), "start_min": 600, "end_min": 660})
+    assert back.status_code == 200, back.text
+    assert (back.json()["lane"], back.json()["start_min"], back.json()["end_min"], back.json()["all_day"]) == (None, 600, 660, False)

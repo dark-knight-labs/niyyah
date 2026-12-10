@@ -188,6 +188,32 @@ describe("quick capture: manual overrides", () => {
     }
   });
 
+  it("a manual day over a typed horizon keeps the typed time and drops the horizon warnings", () => {
+    const r = resolveCapture(parse("Call 09:00-10:00 someday"), { when: { day: today } }, today);
+    expect(r).toMatchObject({ day: today, lane: null, start: 540, end: 600, warnings: [] });
+    expect(pills(r, { today, streams }).map((p) => p.kind)).not.toContain("warn");
+    const auto = resolveCapture(parse("Call 09:00-10:00 someday"), {}, today);
+    expect(auto).toMatchObject({ lane: "backlog", start: null });
+    expect(auto.warnings.join()).toMatch(/horizon has no time/);
+    const manualLane = resolveCapture(parse("Call @studio 09:00-10:00"), { when: { lane: "next" } }, today);
+    expect(manualLane).toMatchObject({ lane: "next", start: null });
+    expect(manualLane.warnings.join()).toMatch(/horizon has no time/);
+  });
+
+  it("a weight picked by hand below 3 clears !focus; an undated horizon never shows Focus", () => {
+    for (const weight of [0, 1, 2]) {
+      const r = resolveCapture(parse("Deep work !focus"), { weight }, today);
+      expect(r.focus).toBe(false);
+      expect(pills(r, { today, streams }).map((p) => p.label)).not.toContain("Focus");
+    }
+    expect(resolveCapture(parse("Deep work !focus"), { weight: 3 }, today).focus).toBe(true);
+    expect(resolveCapture(parse("Deep work !focus"), {}, today).focus).toBe(true);
+    const week = ready("Deep work @studio this week !focus");
+    expect(week.focus).toBe(false);
+    expect(pills(week, { today, streams }).map((p) => p.label)).not.toContain("Focus");
+    expect(resolveCapture(parse("Deep work !focus"), { when: { lane: "now" }, stream: "studio" }, today).focus).toBe(false);
+  });
+
   it("a manual day beats a typed horizon; a manual null stream clears the typed one", () => {
     const r = resolveCapture(parse("Plan @burak someday"), { when: { day: "2026-12-12" }, stream: null }, today);
     expect(r).toMatchObject({ day: "2026-12-12", lane: null, stream: null, error: null });

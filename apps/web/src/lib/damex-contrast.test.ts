@@ -45,7 +45,7 @@ const darkRaw = tokens(body(DARK_SEL));
 const dark = tokens(body(LIGHT_SEL).replace(/(--[\w-]+):\s*#[0-9a-fA-F]{6};/g, ""), darkRaw);
 
 const TEXT = ["--ink", "--foreground", "--muted-foreground", "--accent", "--ok", "--error", "--destructive", "--warn"];
-const FILLS = ["--paper", "--background", "--surface", "--surface-2", "--muted", "--accent-soft", "--accent-light", "--ok-soft", "--error-soft"];
+const FILLS = ["--paper", "--background", "--surface", "--surface-2", "--muted", "--accent-soft", "--accent-light", "--ok-soft", "--error-soft", "--warn-light"];
 
 const SPEC = {
   light: { "--paper": "#FCFAFC", "--surface": "#F5F3EE", "--surface-2": "#E6E3DC", "--ink": "#0A0A0A", "--muted-foreground": "#5C5C62", "--rule": "#CFCCC2", "--line-strong": "#8A8680", "--accent": "#7D3A66", "--accent-ink": "#FCFAFC", "--accent-soft": "#F3E6EE", "--ok": "#28643D", "--ok-soft": "#E2EDE4", "--error": "#B53629", "--error-soft": "#FBECE8" },

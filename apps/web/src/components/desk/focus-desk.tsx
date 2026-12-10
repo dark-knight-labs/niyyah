@@ -12,7 +12,7 @@ import { RoutineRing } from "@/components/routine/routine-ring";
 import { TopBar } from "@/components/routine/top-bar";
 import { CAPTURED_EVENT, useDeskFocus } from "@/hooks/use-desk-focus";
 import { useBlocks } from "@/lib/blocks";
-import { countdown, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, restoreBody, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import { type CaptureStream, dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-capture";
 import { formatMinutes, type ResolvedDay, type VaultScheduleData } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
@@ -108,18 +108,25 @@ export function FocusDesk(p: FocusDeskProps) {
   const doneCount = split.today.filter((i) => i.done).length;
   const selected = rows.find((r) => r.id === sel) ?? null;
 
-  /** Apply a change on screen at once, write it, then reload; on a refusal show why (the reload puts the row back). */
+  /**
+   * Apply a change on screen at once, write it, then reload; on a refusal show why (the reload puts the row back). True when it saved.
+   * The optimistic list wins over any read already in flight (the 60 s poll, an earlier change's reload): bumping `seq` drops their result.
+   */
   const act = useCallback(async (optimistic: (list: ItemData[]) => ItemData[], write: () => Promise<unknown>, undoLabel?: string, revert?: () => Promise<unknown>) => {
     setError(null);
+    seq.current++;
     setItems((cur) => (cur ? optimistic(cur) : cur));
+    let ok = false;
     try {
       await write();
-      if (undoLabel && revert) undo.show(undoLabel, async () => { await revert(); await load(); p.onPlanChanged(); });
+      ok = true;
+      if (undoLabel && revert) undo.show(undoLabel, async () => { try { await revert(); } finally { await load(); p.onPlanChanged(); } });
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "Could not save");
     } finally {
       void load();
     }
+    return ok;
   }, [load, undo, p]);
 
   const toggleDone = useCallback((item: ItemData) => {
@@ -132,7 +139,7 @@ export function FocusDesk(p: FocusDeskProps) {
   }, [act]);
 
   const move = useCallback((item: ItemData, m: Move) => {
-    const plan = movePatch(item, m, dayKey);
+    const plan = movePatch(item, m, dayKey);   // null for a finished row: nothing to triage
     if (!plan) return;
     if (m === "week" || m === "someday") {
       if (!item.stream) { setError(`${MOVE_LABEL[m]} needs a stream: give “${item.title}” a stream first (it stays on today).`); return; }
@@ -142,13 +149,16 @@ export function FocusDesk(p: FocusDeskProps) {
       `${MOVE_LABEL[m]}: ${item.title}`, () => vaultApi.patchItem(item.id!, plan.undo));
   }, [act, dayKey, p]);
 
-  const remove = useCallback((item: ItemData) => {
+  const remove = useCallback(async (item: ItemData) => {
     const wasFocus = focusId === item.id;
     if (wasFocus) setFocusId(null);
-    void act((l) => l.filter((i) => i.id !== item.id), () => vaultApi.removeItem(item.id!), `Deleted: ${item.title}`, async () => {
+    const ok = await act((l) => l.filter((i) => i.id !== item.id), () => vaultApi.removeItem(item.id!), `Deleted: ${item.title}`, async () => {
       const made = await vaultApi.addItem(restoreBody(item));
+      const again = restoreFollowUp(item);   // a dated pipeline item: re-made in its lane, then back on its day and time
+      if (again && made.id !== null) await vaultApi.patchItem(made.id, again);
       if (wasFocus && made.id !== null) setFocusId(made.id);
     });
+    if (!ok && wasFocus) setFocusId(item.id);
   }, [act, focusId, setFocusId]);
 
   const rename = useCallback((item: ItemData, text: string) => {
@@ -160,18 +170,45 @@ export function FocusDesk(p: FocusDeskProps) {
   }, [act]);
 
   const toggleFocus = useCallback((item: ItemData) => {
-    if (focusId === item.id) { setFocusId(null); setZen(false); } else setFocusId(item.id);
+    if (focusId === item.id) { setFocusId(null); setZen(false); } else if (item.status === "open") setFocusId(item.id);   // a finished row is never the focus
   }, [focusId, setFocusId]);
 
   const rollover = useCallback((targets: ItemData[], m: Move) => {
-    const plans = targets.map((item) => ({ item, plan: movePatch(item, m, dayKey) })).filter((x) => x.plan && (m === "today" || m === "skip" || x.item.stream));
+    const plans = targets.flatMap((item) => {
+      const plan = movePatch(item, m, dayKey);
+      return plan && (m === "today" || m === "skip" || item.stream) ? [{ item, plan }] : [];
+    });
     if (!plans.length) { setError(`${MOVE_LABEL[m]} needs a stream on each item.`); return; }
+    const left = targets.length - plans.length;   // streamless items a lane move cannot take: they stay, and the notice says so
     const ids = new Set(plans.map((x) => x.item.id));
-    void act((l) => l.filter((i) => !ids.has(i.id) || m === "today"),
-      async () => { await Promise.all(plans.map((x) => vaultApi.patchItem(x.item.id!, x.plan!.patch))); p.onPlanChanged(); },
-      plans.length === 1 ? `${MOVE_LABEL[m]}: ${plans[0].item.title}` : `${MOVE_LABEL[m]}: ${plans.length} items`,
-      () => Promise.all(plans.map((x) => vaultApi.patchItem(x.item.id!, x.plan!.undo))));
-  }, [act, dayKey, p]);
+    setError(null);
+    seq.current++;
+    // Today: the rows leave the rollover for today's list at once; the other moves take them off the desk.
+    setItems((cur) => cur && (m === "today"
+      ? cur.map((i) => (ids.has(i.id) ? { ...i, day: dayKey, scheduled_on: dayKey } : i))
+      : cur.filter((i) => !ids.has(i.id))));
+    void (async () => {
+      const results = await Promise.allSettled(plans.map((x) => vaultApi.patchItem(x.item.id!, x.plan.patch)));
+      const done = plans.filter((_, n) => results[n].status === "fulfilled");
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      const notes = [
+        ...(failed ? [`${results.length - done.length} could not move: ${failed.reason instanceof Error && failed.reason.message ? failed.reason.message : "could not save"}`] : []),
+        ...(left ? [`${left} without a stream stayed (${MOVE_LABEL[m]} needs a stream)`] : []),
+      ];
+      if (notes.length) setError(`${notes.join(". ")}.`);
+      if (done.length) {
+        undo.show(done.length === 1 ? `${MOVE_LABEL[m]}: ${done[0].item.title}` : `${MOVE_LABEL[m]}: ${done.length} items`, async () => {
+          try {
+            const back = await Promise.allSettled(done.map((x) => vaultApi.patchItem(x.item.id!, x.plan.undo)));
+            const bad = back.find((r): r is PromiseRejectedResult => r.status === "rejected");
+            if (bad) throw bad.reason;
+          } finally { await load(); p.onPlanChanged(); }
+        });
+        p.onPlanChanged();
+      }
+      void load();
+    })();
+  }, [dayKey, load, undo, p]);
 
   // Keys: bubble phase, after the layout's chords (g s, g h ...) have claimed their second key; see lib/shortcuts.ts.
   const latest = useRef({ rows, selected, drawer, toggleDone, move, remove, toggleFocus, onCalendar: p.onCalendar, zen, undo });
@@ -195,6 +232,7 @@ export function FocusDesk(p: FocusDeskProps) {
         root.current?.querySelector(`[data-desk-row="${next.id}"]`)?.scrollIntoView({ block: "nearest" });
       };
       const it = L.selected;
+      const open = it?.status === "open";
       const handled = (() => {
         switch (e.key) {
           case "j": case "ArrowDown": step(1); return true;
@@ -203,14 +241,15 @@ export function FocusDesk(p: FocusDeskProps) {
           case " ": if (it && !onButton) { L.toggleDone(it); return true; } return false;
           case "e": if (it) { setEditing(it.id); return true; } return false;
           case "Enter": if (it && !onButton) { setEditing(it.id); return true; } return false;
-          case "f": if (it) { L.toggleFocus(it); return true; } return false;
-          case "t": if (it) { L.move(it, "today"); return true; } return false;
-          case "1": if (it) { L.move(it, "tomorrow"); return true; } return false;
-          case "s": if (it) { L.move(it, "someday"); return true; } return false;
-          case "w": if (it) { L.move(it, "week"); return true; } setDrawer((d) => (d === "week" ? null : "week")); return true;
+          // Triage keys act on open rows only: a finished row is never the focus and never moves (a lane would refuse it).
+          case "f": if (it) { if (open) L.toggleFocus(it); return true; } return false;
+          case "t": if (it) { if (open) L.move(it, "today"); return true; } return false;
+          case "1": if (it) { if (open) L.move(it, "tomorrow"); return true; } return false;
+          case "s": if (it) { if (open) L.move(it, "someday"); return true; } return false;
+          case "w": if (it) { if (open) L.move(it, "week"); return true; } setDrawer((d) => (d === "week" ? null : "week")); return true;
           case "l": setDrawer((d) => (d === "log" ? null : "log")); return true;
           case "v": setDrawer((d) => (d === "votes" ? null : "votes")); return true;
-          case "Backspace": case "Delete": if (it) { L.remove(it); return true; } return false;
+          case "Backspace": case "Delete": if (it) { void L.remove(it); return true; } return false;
           case "d": L.onCalendar(); return true;
           case "n": document.getElementById("desk-capture")?.focus(); return true;
           case "Escape":
@@ -231,7 +270,9 @@ export function FocusDesk(p: FocusDeskProps) {
   const blocks = useBlocks();
   const voteBlocks = blocks.list.filter((b) => b.counts_for_stars && !b.archived);
   const uncast = isEvening(p.day, p.nowMin) && voteBlocks.length > 0 && Object.keys(p.today?.blocks ?? {}).length === 0;
-  const dim = zen && focusItem ? "opacity-25 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100" : "transition-opacity duration-300";
+  const dim = zen && focusItem
+    ? "opacity-25 transition-opacity duration-300 motion-reduce:transition-none hover:opacity-100 focus-within:opacity-100"
+    : "transition-opacity duration-300 motion-reduce:transition-none";
   const longDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(new Date(`${dayKey}T00:00:00Z`));
 
   return (
@@ -253,19 +294,20 @@ export function FocusDesk(p: FocusDeskProps) {
           <div className="mt-2"><TopBar look="row" dateLabel={p.dateLabel} city={p.schedule.meta.city} editDay={dayKey} today={p.today} onSaved={p.onToday} /></div>
         </aside>
 
-        <main className="order-1 min-w-0 lg:order-2" aria-label="Focus desk">
+        <section className="order-1 min-w-0 lg:order-2" aria-label="Focus desk">
           {/* 1. The capture line, always ready. */}
           <div className={dim} data-zen-dim="">
             <p className="eyebrow mb-1">{dayLabel(dayKey, dayKey)} · {openCount} open{doneCount ? ` · ${doneCount} done` : ""}</p>
             <h1 className="heading-elegant mb-4 text-display">{longDate}</h1>
-            <QuickCaptureBar streams={streams} today={dayKey} inputId="desk-capture" onSaved={() => void load()} />
+            {/* A save fires CAPTURED_EVENT, which reloads the desk (see the effect above): no onSaved, so one read per capture. */}
+            <QuickCaptureBar streams={streams} today={dayKey} inputId="desk-capture" />
           </div>
 
           {(error || loadError) && <p role="alert" className="mt-3 border-l-2 border-[var(--destructive)] pl-3 text-small text-[var(--destructive)]">{error ?? loadError}</p>}
 
           {/* 3. The one elevated focus item. */}
           {focusItem && (
-            <section aria-label="Focus" data-testid="focus-card" data-desk-row={focusItem.id} data-check-row="" onClick={() => setSel(focusItem.id)}
+            <section id={`desk-row-${focusItem.id}`} aria-label="Focus" data-testid="focus-card" data-desk-row={focusItem.id} data-check-row="" onClick={() => setSel(focusItem.id)}
               className={`mt-8 border border-[var(--control-border)] bg-[var(--surface)] px-5 py-4 shadow-[inset_3px_0_0_var(--accent)] ${sel === focusItem.id ? "outline outline-2 outline-offset-2 outline-[var(--focus,var(--accent))]" : ""}`}>
               <div className="flex items-center justify-between gap-3">
                 <span className="eyebrow">Focus</span>
@@ -326,7 +368,7 @@ export function FocusDesk(p: FocusDeskProps) {
                   <Row key={item.id} item={item} selected={sel === item.id} editing={editing === item.id} focused={focusId === item.id} today={dayKey}
                     stream={item.stream ? streamInfo.get(item.stream) : undefined}
                     onSelect={() => setSel(item.id)} onToggle={() => toggleDone(item)} onEdit={() => setEditing(item.id)} onRename={rename} onCancelEdit={() => setEditing(null)}
-                    onFocus={() => toggleFocus(item)} onMove={(m) => move(item, m)} onDelete={() => remove(item)} />
+                    onFocus={() => toggleFocus(item)} onMove={(m) => move(item, m)} onDelete={() => void remove(item)} />
                 ))}
               </ul>
             </section>
@@ -351,7 +393,7 @@ export function FocusDesk(p: FocusDeskProps) {
               </section>
             )}
           </div>
-        </main>
+        </section>
       </div>
       <UndoToast undo={undo} />
     </div>
