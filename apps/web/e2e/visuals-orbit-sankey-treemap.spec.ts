@@ -122,7 +122,7 @@ for (const width of [1440, 390])
     }
   });
 
-test("Plan treemap drills to a task, archives and undoes, then returns to Table", async ({ page, request }) => {
+test("Plan treemap drills to a task, archives and undoes, then returns to Cards", async ({ page, request }) => {
   const headers = { Authorization: "Bearer " + session.access_token };
   const r = await request.post(api + "/vault/items", {
     headers,
@@ -149,8 +149,8 @@ test("Plan treemap drills to a task, archives and undoes, then returns to Table"
     await page.keyboard.press("Control+z");
     await expect(map.getByLabel("Explore backlog").locator("option", { hasText: "Treemap archive proof" })).toHaveCount(1);
     await map.getByRole("button", { name: "All", exact: true }).click();
-    await picker.getByRole("button", { name: "Table", exact: true }).click();
-    await expect(page.locator("#plan-work")).toBeVisible();
+    await picker.getByRole("button", { name: "Cards", exact: true }).click();
+    await expect(page.getByTestId("plan-streams")).toBeVisible();
   } finally {
     await request.delete(api + "/vault/items/" + id, { headers });
   }
