@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { Archive, Copy, Star, X } from "lucide-react";
+import { Archive, Clock, Copy, ExternalLink, Star, Timer, X } from "lucide-react";
 import { useState } from "react";
 import { Checklist } from "@/components/planner/checklist";
 import { Pick } from "@/components/planner/pick";
 import { NotesField, TitleField, label } from "@/components/planner/work-card";
 import { meetingName } from "@/components/routine/calendar-parts";
 import type { Items } from "@/hooks/use-items";
+import { useLiveTimer } from "@/hooks/use-live-timer";
+import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
 import { isTimed, subtaskStat } from "@/lib/items";
 import { formatDuration } from "@/lib/ring";
 import { vaultApi } from "@/lib/vault-api";
@@ -75,9 +77,65 @@ function TimeRange({ start, end, onSave }: { start: number; end: number; onSave:
   );
 }
 
+/** Editable validated http(s) link field for own tasks. Empty clears link; invalid shows inline alert and refuses save. */
+function LinkField({ value, onSave }: { value: string | null | undefined; onSave: (link: string | null) => void }) {
+  const initial = value ?? "";
+  const [text, setText] = useState(initial);
+  const [err, setErr] = useState<string | null>(null);
+  const validSaved = safeHttpUrl(value);
+
+  const commit = () => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      setErr(null);
+      if (initial) onSave(null);
+      return;
+    }
+    const clean = safeHttpUrl(trimmed);
+    if (!clean) {
+      setErr("Link must start with http:// or https://.");
+      return;
+    }
+    setErr(null);
+    if (clean !== initial) onSave(clean);
+  };
+
+  return (
+    <div className="grid gap-1">
+      <div className="flex items-center gap-1.5">
+        <input
+          type="url"
+          value={text}
+          maxLength={2048}
+          placeholder="https://…"
+          aria-label="Link"
+          onChange={(e) => { setText(e.target.value); if (err) setErr(null); }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}
+          onBlur={commit}
+          className="min-h-7 min-w-0 flex-1 border border-[var(--control-border)] bg-[var(--background)] px-2 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--accent)] focus:outline-none"
+        />
+        {validSaved && (
+          <a
+            href={validSaved}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="inspector-link"
+            title={validSaved}
+            className="mono inline-flex min-h-7 shrink-0 items-center gap-1 border border-[var(--control-border)] px-2 text-xs text-[var(--accent)] hover:bg-[var(--muted)]"
+          >
+            <ExternalLink size={11} aria-hidden="true" />
+            <span className="max-w-[7rem] truncate normal-case">{linkHost(validSaved)}</span>
+          </a>
+        )}
+      </div>
+      {err && <p role="alert" className="text-xs text-[var(--destructive)]">{err}</p>}
+    </div>
+  );
+}
+
 /**
  * The details card of any item, own task or calendar event: status, weight, stream, tags, sub-tasks and notes for both.
- * An own item also has its title, day, time, Duplicate, Archive and Delete; a calendar item's title and time stay its calendar's.
+ * An own item also has its title, day, time, link, capture metadata, Duplicate, Archive and Delete; a calendar item's title and time stay its calendar's.
  */
 export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChanged, onMoved, onArchive, onDuplicate, onDelete, stacked = false }: Props) {
   const [newTag, setNewTag] = useState("");
@@ -90,6 +148,15 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
   const timed = isTimed(item);
   const tags = item.products;
   const subs = subtaskStat(item.checklist);
+  const { nowMs: timerNowMs, liveTick } = useLiveTimer(own && Boolean(item.timer_started_at));
+  const deadline = own ? formatDeadline(item.deadline_at, timerNowMs) : null;
+  const tracked = own ? liveTrackedSeconds(item.tracked_seconds, item.timer_started_at, timerNowMs) : { seconds: 0, running: false };
+  const trackedText = tracked.running
+    ? formatTrackedDuration(tracked.seconds, liveTick)
+    : tracked.seconds > 0
+      ? formatTrackedDuration(tracked.seconds, false)
+      : "";
+  const deadlineOverdue = Boolean(deadline?.overdue && item.status === "open");
   const after = (ok: boolean) => { if (ok) onChanged?.(); };
   const save = (fields: ItemFields) => (own ? items.patch(item, fields) : items.annotate(item, fields)).then(after);
   const lines = (list: { id?: string; text: string; done?: boolean }[]): ChecklistLine[] => list.map((l) => ({ id: l.id, text: l.text, done: !!l.done }));
@@ -170,6 +237,56 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
             <p data-locked="">{timed ? `${formatMinutes(item.start_min as number)}–${formatMinutes(item.end_min as number)}` : "All day"} <span className="text-[var(--muted-foreground)]">· from the {item.calendar ?? "outside"} calendar</span></p>
           )}
         </div>
+        {own && (
+          <div>
+            <span className={label}>Link</span>
+            <LinkField key={`${ref}-link-${item.link ?? ""}`} value={item.link} onSave={(link) => void items.patch(item, { link }).then(after)} />
+          </div>
+        )}
+        {own && (deadline || trackedText) && (
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--muted-foreground)]" data-testid="inspector-capture-meta">
+            {deadline && (
+              <span
+                data-testid="inspector-deadline"
+                data-overdue={deadlineOverdue ? "true" : undefined}
+                title={`Deadline: ${deadline.title}`}
+                className={`inline-flex items-center gap-1 border px-2 py-0.5 tabular-nums ${
+                  deadlineOverdue
+                    ? "border-[var(--destructive)] font-semibold text-[var(--destructive)]"
+                    : "border-[var(--control-border)] text-[var(--foreground)]"
+                }`}
+              >
+                <Clock size={11} aria-hidden="true" />
+                {deadline.label}
+              </span>
+            )}
+            {trackedText && (
+              <span
+                data-testid="inspector-tracked"
+                data-live-timer={tracked.running ? "true" : undefined}
+                title={tracked.running ? "Live timer running" : "Tracked time"}
+                className={
+                  tracked.running
+                    ? "inline-flex items-center gap-1.5 border border-[var(--accent)] bg-[var(--accent-light)] px-2 py-0.5 font-semibold tabular-nums text-[var(--accent)]"
+                    : "inline-flex items-center gap-1 border border-[var(--control-border)] px-2 py-0.5 tabular-nums text-[var(--foreground)]"
+                }
+              >
+                {tracked.running ? (
+                  <>
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+                    <span>LIVE</span>
+                    <span>{trackedText}</span>
+                  </>
+                ) : (
+                  <>
+                    <Timer size={11} aria-hidden="true" />
+                    <span>{trackedText}</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+        )}
         <div>
           <span className={label}>Weight</span>
           <Segments value={item.weight} label="Weight 0 to 3" onChange={(weight) => void save({ weight })}

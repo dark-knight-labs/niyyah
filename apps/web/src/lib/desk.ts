@@ -64,6 +64,7 @@ export function restoreBody(item: ItemData): ItemCreate {
     ...(item.link ? { link: item.link } : {}),
     ...(item.deadline_at ? { deadline_at: item.deadline_at } : {}),
     ...(item.tracked_seconds ? { tracked_seconds: item.tracked_seconds } : {}),
+    ...(item.timer_started_at ? { timer_started_at: item.timer_started_at } : {}),
   };
   const lane = openLane(item.lane);
   const day = item.scheduled_on ?? item.day;

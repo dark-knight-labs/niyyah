@@ -278,6 +278,34 @@ test("/: ultra-clean Focus tab with This Week moved forward on left rail and zer
     await expect(page.getByRole("navigation", { name: "Drawers" })).toHaveCount(0);
     await expect(page.locator("[data-rollover-row]")).toHaveCount(0);
 
+    // Full DayPreview clock view moved from Calendar's left bar with ALL features intact:
+    // ‹ › day preview stepper, Today reset chip, RoutineRing + Fullscreen clock, NowCard, ModePicker + Stars!
+    const ringPreview = page.locator("[data-ring-preview]");
+    await expect(ringPreview).toBeVisible();
+    await expect(ringPreview).toHaveAttribute("data-date", isoIn(0));
+    await expect(page.locator("[data-ring-today]")).toHaveCount(0);
+    await expect(page.getByRole("progressbar", { name: "Stars today" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Day mode:/ })).toBeVisible();
+
+    // Step forward 1 day via › stepper: switches to preview mode + reveals Today reset chip
+    await page.getByRole("button", { name: "Next day schedule" }).click();
+    await expect(ringPreview).toHaveAttribute("data-date", isoIn(1));
+    await expect(page.locator("[data-now-preview]")).toBeVisible();
+    await expect(page.locator("[data-ring-today]")).toBeVisible();
+
+    // Reset back to Today
+    await page.locator("[data-ring-today]").click();
+    await expect(ringPreview).toHaveAttribute("data-date", isoIn(0));
+    await expect(page.locator("[data-ring-today]")).toHaveCount(0);
+
+    // Fullscreen clock button opens full-viewport clock dialog with side labels & closes cleanly on Escape
+    await page.getByTestId("clock-fullscreen-btn").click();
+    const fsClock = page.getByTestId("fullscreen-clock");
+    await expect(fsClock).toBeVisible();
+    await expect(fsClock.getByRole("group", { name: "24-hour routine ring" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(fsClock).toHaveCount(0);
+
     // Quiet 1-line overdue link points to /stash
     await expect(page.getByTestId("overdue-hint")).toContainText("overdue from earlier");
     await expect(page.getByTestId("overdue-hint").getByRole("link", { name: /Stash/ })).toHaveAttribute("href", "/stash?tab=overdue");
@@ -301,6 +329,139 @@ test("/: ultra-clean Focus tab with This Week moved forward on left rail and zer
   } finally {
     await deleteById(request, [madeOverdue.id]);
     await deleteByPrefix(request, [weeklyTitle]);
+  }
+});
+
+test("Mac Capture extras: link, deadline_at, tracked_seconds & live timer_started_at on Focus and Calendar popover (with XSS rejection)", async ({ page, request }) => {
+  const liveTitle = uniq("Mac Live Capture");
+  const bankedTitle = uniq("Mac Banked Overdue");
+  const badLinkTitle = uniq("Mac Unsafe Link");
+  const now = Date.now();
+  const startedIso = new Date(now - 5_000).toISOString();
+  const futureDeadline = new Date(now + 2 * 3600_000).toISOString();
+  const pastDeadline = new Date(now - 2 * 3600_000).toISOString();
+
+  // Backend strictly rejects javascript: URLs too (422)
+  const badRes = await request.post(`${V}/items`, {
+    headers: headers(),
+    data: { day: isoIn(0), text: "Reject me", link: "javascript:alert(1)" },
+  });
+  expect(badRes.status()).toBe(422);
+
+  const liveItem = await addItem(request, {
+    day: isoIn(0),
+    text: liveTitle,
+    stream: "studio",
+    link: "https://github.com/niyyah/mac-capture/pull/42",
+    deadline_at: futureDeadline,
+    tracked_seconds: 2520, // 42m banked
+    timer_started_at: startedIso,
+  });
+  const bankedItem = await addItem(request, {
+    day: isoIn(0),
+    text: bankedTitle,
+    stream: "studio",
+    deadline_at: pastDeadline,
+    tracked_seconds: 4500, // 1h 15m banked, no running timer
+  });
+  const badLinkItem = await addItem(request, {
+    day: isoIn(0),
+    text: badLinkTitle,
+  });
+
+  try {
+    // Defense-in-depth: even if a non-http(s) link ever reached the UI payload, Focus Desk must refuse to render it as an anchor.
+    await page.route("**/api/v1/vault/items?*", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (Array.isArray(json.items)) {
+        for (const it of json.items) {
+          if (it.id === badLinkItem.id) it.link = "javascript:alert(1)";
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
+
+    const liveRow = page.locator(`li[data-desk-row="${liveItem.id}"]`);
+    await expect(liveRow).toBeVisible();
+    const link = liveRow.getByTestId("item-link");
+    await expect(link).toHaveAttribute("href", "https://github.com/niyyah/mac-capture/pull/42");
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(link).toContainText("github.com");
+
+    const deadline = liveRow.getByTestId("item-deadline");
+    await expect(deadline).toContainText(/^Due /);
+    await expect(deadline).not.toHaveAttribute("data-overdue", "true");
+
+    const tracked = liveRow.getByTestId("item-tracked");
+    await expect(tracked).toHaveAttribute("data-live-timer", "true");
+    await expect(tracked).toContainText("LIVE");
+    const t0 = await tracked.innerText();
+    await expect.poll(async () => tracked.innerText(), { timeout: 3_500 }).not.toBe(t0);
+
+    // Banked-only task with past deadline shows 1h 15m (not LIVE) and overdue highlight
+    const bankedRow = page.locator(`li[data-desk-row="${bankedItem.id}"]`);
+    await expect(bankedRow.getByTestId("item-tracked")).toContainText("1h 15m");
+    await expect(bankedRow.getByTestId("item-tracked")).not.toHaveAttribute("data-live-timer", "true");
+    await expect(bankedRow.getByTestId("item-deadline")).toHaveAttribute("data-overdue", "true");
+
+    // Injected javascript: link must NEVER render an anchor
+    const badRow = page.locator(`li[data-desk-row="${badLinkItem.id}"]`);
+    await expect(badRow).toBeVisible();
+    await expect(badRow.getByTestId("item-link")).toHaveCount(0);
+    await expect(badRow.locator("a")).toHaveCount(0);
+
+    // Triage move + Undo preserves link, deadline_at, tracked_seconds, and timer_started_at!
+    await liveRow.getByRole("button", { name: `Tomorrow: ${liveTitle}` }).click();
+    await expect(page.getByTestId("undo-toast")).toContainText(`Tomorrow: ${liveTitle}`);
+    await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
+    await expect(page.locator(`li[data-desk-row="${liveItem.id}"]`)).toBeVisible();
+
+    await page.unroute("**/api/v1/vault/items?*");
+    const check = await request.get(`${V}/items?from=${isoIn(0)}&to=${isoIn(0)}`, { headers: headers() });
+    expect(check.ok()).toBeTruthy();
+    const afterUndo = ((await check.json()).items as Record<string, unknown>[]).find((i) => i.id === liveItem.id);
+    expect(afterUndo?.link).toBe("https://github.com/niyyah/mac-capture/pull/42");
+    expect(afterUndo?.deadline_at).toBeTruthy();
+    expect(afterUndo?.tracked_seconds).toBe(2520);
+    expect(afterUndo?.timer_started_at).toBeTruthy();
+
+    // On /calendar, clicking the Mac-captured task opens the Inspector Popover with link editing + deadline & live tracked time
+    await page.goto("/calendar");
+    await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Day", exact: true }).click();
+    await expect(page.locator('[data-cal-view="day-grid"]')).toBeVisible();
+    const calItem = page.getByRole("button", { name: new RegExp(`Details: ${liveTitle}`) });
+    await expect(calItem).toBeVisible({ timeout: 10_000 });
+    await calItem.click();
+
+    const details = page.getByRole("region", { name: "Item details" });
+    await expect(details).toBeVisible();
+    await expect(details.getByTestId("inspector-link")).toHaveAttribute("href", "https://github.com/niyyah/mac-capture/pull/42");
+    await expect(details.getByTestId("inspector-deadline")).toContainText(/^Due /);
+    await expect(details.getByTestId("inspector-tracked")).toHaveAttribute("data-live-timer", "true");
+    await expect(details.getByTestId("inspector-tracked")).toContainText("LIVE");
+
+    // Reject javascript: in inspector Link field cleanly with alert, then accept valid https:// edit
+    const linkInput = details.getByRole("textbox", { name: "Link" });
+    await linkInput.fill("javascript:alert(1)");
+    await linkInput.press("Enter");
+    await expect(details.getByRole("alert")).toContainText("http:// or https://");
+
+    const updatedUrl = "https://linear.app/niyyah/issue/B-166";
+    const patched = page.waitForResponse((r) => r.url().includes(`/vault/items/${liveItem.id}`) && r.request().method() === "PATCH" && r.status() === 200);
+    await linkInput.fill(updatedUrl);
+    await linkInput.press("Enter");
+    await patched;
+    await expect(details.getByTestId("inspector-link")).toHaveAttribute("href", updatedUrl);
+    await expect(details.getByTestId("inspector-link")).toContainText("linear.app");
+  } finally {
+    await deleteById(request, [liveItem.id, bankedItem.id, badLinkItem.id]);
   }
 });
 

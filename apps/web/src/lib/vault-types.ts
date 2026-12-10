@@ -389,6 +389,7 @@ export interface ItemData {
   link?: string | null;
   deadline_at?: string | null;
   tracked_seconds?: number;
+  timer_started_at?: string | null;
   /** Archive, weekly bucket and estimate of an own item. */
   archived_at?: string | null;
   /** "2026-W50": in that week's bucket (no day needed, stream optional). */
@@ -466,6 +467,7 @@ export interface ItemExtras {
   link?: string | null;
   deadline_at?: string | null;
   tracked_seconds?: number;
+  timer_started_at?: string | null;
 }
 
 export interface ItemCreate extends ItemFields, ItemExtras {

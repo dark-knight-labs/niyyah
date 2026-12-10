@@ -64,10 +64,10 @@ describe("desk: undo bodies", () => {
     expect(restoreFollowUp(task({ title: "Plain" }))).toBeNull();
   });
 
-  it("restores a deleted dated pipeline item in its lane, then back onto its day and time, with its link and deadline", () => {
+  it("restores a deleted dated pipeline item in its lane, then back onto its day and time, with its link, deadline, tracked time and live timer", () => {
     const item = task({ title: "Pulled", stream: "ops", lane: "now", all_day: false, start_min: 540, end_min: 600,
-      link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120 });
-    expect(restoreBody(item)).toEqual({ text: "Pulled", stream: "ops", lane: "now", link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120 });
+      link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120, timer_started_at: "2026-12-10T10:00:00Z" });
+    expect(restoreBody(item)).toEqual({ text: "Pulled", stream: "ops", lane: "now", link: "https://example.com/x", deadline_at: "2026-12-12T17:00:00Z", tracked_seconds: 120, timer_started_at: "2026-12-10T10:00:00Z" });
     expect(restoreFollowUp(item)).toEqual({ lane: "now", day: today, start_min: 540, end_min: 600 });
   });
 });

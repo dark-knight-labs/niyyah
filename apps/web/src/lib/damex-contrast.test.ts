@@ -122,6 +122,8 @@ describe("B-165 studio token contract", () => {
 describe("B-166 calendar/focus/habits/stash token contract", () => {
   const files = [
     "calendar-layout.ts",
+    "capture-meta.ts",
+    "../hooks/use-live-timer.ts",
     "../app/(app)/layout.tsx",
     "../app/(app)/page.tsx",
     "../app/(app)/calendar/page.tsx",
@@ -132,6 +134,9 @@ describe("B-166 calendar/focus/habits/stash token contract", () => {
     "../components/calendar/day-grid.tsx",
     "../components/calendar/grid-popovers.tsx",
     "../components/calendar/item-panel.tsx",
+    "../components/routine/fullscreen-clock.tsx",
+    "../components/routine/routine-ring.tsx",
+    "../components/routine/day-preview.tsx",
     "../components/routine/week-calendar.tsx",
     "../components/routine/calendar-parts.tsx",
     "../components/routine/item-card.tsx",

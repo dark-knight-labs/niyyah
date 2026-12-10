@@ -286,7 +286,9 @@ export function CalendarView({
   const duplicateTask = useCallback(
     async (item: ItemData) => {
       if (item.kind !== "task") return;
-      const body = restoreBody(item);
+      const { timer_started_at: _omitTimer, tracked_seconds: _omitTracked, ...body } = restoreBody(item);
+      void _omitTimer;
+      void _omitTracked;
       const ok = await items.create({ ...body, day: item.day ?? focus });
       if (ok) {
         onChanged();
