@@ -179,7 +179,9 @@ export function BacklogTreemap({
           )}
           {leaf && (
             <>
-              <p className="vis-stale">{staleBadge(leaf.items[0], data.today)}</p>
+              {staleBadge(leaf.items[0], data.today) && (
+                <p className="vis-stale">{staleBadge(leaf.items[0], data.today)}</p>
+              )}
               <ItemActions items={leaf.items} actions={actions} data={data} />
             </>
           )}

@@ -6,7 +6,7 @@ export function staleBadge(item: VisualItem, today: string): string | null {
   // Legacy captures may have only a scheduled date. Identify overdue work explicitly.
   const since = item.added_on ?? item.day;
   const days = since ? Math.floor((Date.parse(today) - Date.parse(since)) / 86_400_000) : 0;
-  return days > STALE_DAYS ? `${item.added_on ? "stale" : "overdue"} ${days}d` : null;
+  return days >= STALE_DAYS ? `${item.added_on ? "stale" : "overdue"} ${days}d` : null;
 }
 export interface Tile {
   key: string;
@@ -91,6 +91,7 @@ export function squarify(tiles: Tile[], width: number, height: number): (Rect & 
     h = height,
     i = 0;
   while (i < sorted.length) {
+    if (w <= 0 || h <= 0) break; // extreme weights can exhaust the plate before the slivers
     const first = i,
       vertical = w >= h,
       side = vertical ? h : w;
@@ -105,10 +106,11 @@ export function squarify(tiles: Tile[], width: number, height: number): (Rect & 
       best = aspect;
       i++;
     }
-    const thickness = sum / side;
+    const thickness = Math.min(vertical ? w : h, sum / side);
+    if (!Number.isFinite(thickness) || thickness <= 0) break;
     let offset = 0;
     for (const t of sorted.slice(first, i)) {
-      const along = (t.value * unit) / thickness;
+      const along = Math.max(0, Math.min(side - offset, (t.value * unit) / thickness));
       result.push({
         tile: t,
         x: vertical ? x : x + offset,
@@ -120,10 +122,10 @@ export function squarify(tiles: Tile[], width: number, height: number): (Rect & 
     }
     if (vertical) {
       x += thickness;
-      w -= thickness;
+      w = Math.max(0, w - thickness);
     } else {
       y += thickness;
-      h -= thickness;
+      h = Math.max(0, h - thickness);
     }
   }
   return result;

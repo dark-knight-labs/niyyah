@@ -17,9 +17,8 @@ export function AttentionSankey({
   schedule: VaultScheduleData | null;
 }) {
   const flow = useMemo(() => attentionFlow(data, quarter, schedule), [data, quarter, schedule]);
-  const [picked, setPicked] = useState(""),
-    [hover, setHover] = useState("");
-  const active = hover || picked;
+  const [chosen, setPicked] = useState(""),
+    [hovered, setHover] = useState("");
   const left = flow.left.filter((n) => n.minutes),
     right = flow.right.filter((n) => n.minutes);
   const height = Math.max(300, Math.max(left.length, right.length) * 54);
@@ -51,6 +50,10 @@ export function AttentionSankey({
       d: `M 12 ${y} C 155 ${y} 165 ${z} 308 ${z} v ${h} C 165 ${z + h} 155 ${y + h} 12 ${y + h} Z`,
     };
   });
+  // A reload can drop the picked node or ribbon: treat a key that no longer exists as nothing picked.
+  const live = new Set([...flow.left, ...flow.right].map((n) => n.key).concat(paths.map((r) => r.key)));
+  const picked = live.has(chosen) ? chosen : "",
+    active = (live.has(hovered) ? hovered : "") || picked;
   const connected = paths.filter((r) => [r.from, r.to, r.key].includes(active));
   const relevant = (key: string) =>
     !active || active === key || connected.some((r) => r.from === key || r.to === key || r.key === key);
@@ -60,18 +63,23 @@ export function AttentionSankey({
   const label = (key: string) => all.find((n) => n.key === key)?.label ?? "";
   const minutes = detail?.minutes ?? ribbon?.minutes ?? flow.total;
   const show = active ? flow.right.filter((n) => relevant(n.key)) : flow.right;
-  const events = (key: string) => ({
-    role: "button",
-    tabIndex: 0,
+  const toggle = (key: string) => setPicked(picked === key ? "" : key); // a second click on the pick shows all again
+  const hovering = (key: string) => ({
     onMouseEnter: () => setHover(key),
     onMouseLeave: () => setHover(""),
     onFocus: () => setHover(key),
     onBlur: () => setHover(""),
-    onClick: () => setPicked(key),
+    onClick: () => toggle(key),
+  });
+  // SVG shapes are not buttons natively: give them the role, focus and keys a <button> already has.
+  const events = (key: string) => ({
+    ...hovering(key),
+    role: "button",
+    tabIndex: 0,
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        setPicked(key);
+        toggle(key);
       }
     },
   });
@@ -98,7 +106,7 @@ export function AttentionSankey({
                 {nodes.map((n) => (
                   <button
                     key={n.key}
-                    {...events(n.key)}
+                    {...hovering(n.key)}
                     aria-pressed={picked === n.key}
                     style={{ top: (side ? dst : src).get(n.key)!.y - 5 }}
                     title={n.label}

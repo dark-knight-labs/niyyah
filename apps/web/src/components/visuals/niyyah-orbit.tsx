@@ -13,11 +13,14 @@ export function NiyyahOrbit({
   quarter,
   actions,
   onFilter,
+  autoFocus = false,
 }: {
   data: VisualsData;
   quarter: QuarterData;
   actions: VisualActions;
   onFilter?: (id: string) => void;
+  /** Take keyboard focus on mount (the Desk dialog), so / and arrows work at once. */
+  autoFocus?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null),
     controller = useRef<ReturnType<typeof mountOrbit> | null>(null);
@@ -25,7 +28,7 @@ export function NiyyahOrbit({
   const [selected, setSelected] = useState<string | null>(null),
     [cursor, setCursor] = useState<string | null>(null);
   const [query, setQuery] = useState(""),
-    [text, setText] = useState("");
+    [draft, setDraft] = useState({ stream: "", text: "" });
   const nodes = useMemo(() => buildOrbit(data, quarter), [data, quarter]);
   const filtered = useMemo(
     () => nodes.filter((n) => n.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
@@ -33,6 +36,9 @@ export function NiyyahOrbit({
   );
   const node = nodes.find((n) => n.id === selected),
     stream = node?.stream;
+  // The quick-commit draft belongs to one cold stream; another stream starts empty.
+  const text = stream && draft.stream === stream.stream ? draft.text : "";
+  const setText = (value: string) => setDraft({ stream: stream?.stream ?? "", text: value });
   const active = filtered.find((n) => n.id === cursor) ?? filtered[0];
   const previous = useRef(nodes);
   function inspect(id: string) {
@@ -47,12 +53,13 @@ export function NiyyahOrbit({
       clear = () => setSelected(null);
     el.addEventListener("orbit-clear", clear);
     controller.current = mountOrbit(el, inspect);
+    if (autoFocus) el.focus({ preventScroll: true });
     return () => {
       el.removeEventListener("orbit-clear", clear);
       controller.current?.destroy();
       controller.current = null;
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- one controller per canvas; autoFocus applies on mount only
   useEffect(() => {
     const won = data.wins.filter((w) => w.day === data.today);
     const last = previous.current.find(
@@ -87,7 +94,7 @@ export function NiyyahOrbit({
       aria-label="Niyyah Orbit"
       onKeyDown={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return;
-        if (e.key === "Escape" && selected) {
+        if (e.key === "Escape" && node) {
           e.preventDefault();
           e.stopPropagation();
           setSelected(null);
@@ -217,11 +224,14 @@ export function NiyyahOrbit({
             <div className="vis-buttons">
               <button
                 disabled={actions.busy}
-                onClick={() =>
-                  void actions.run(async () => {
-                    await vaultApi.setObjective(stream.stream, { done: !node.done });
-                  })
-                }
+                onClick={() => {
+                  const done = !node.done;
+                  void actions.act(
+                    (done ? "Completed · " : "Reopened · ") + node.label,
+                    () => vaultApi.setObjective(stream.stream, { done }).then(() => undefined),
+                    () => vaultApi.setObjective(stream.stream, { done: !done }).then(() => undefined),
+                  );
+                }}
               >
                 {node.done ? "Reopen" : "Mark done"}
               </button>

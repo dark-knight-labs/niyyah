@@ -59,6 +59,30 @@ export function useVisualActions(data: VisualsData, reload: () => Promise<void>)
       }
     }
   }
+  /** An Undo callback that waits its turn: a revert never overlaps another write from this lens. */
+  function guarded(back: () => Promise<void>) {
+    return async () => {
+      if (lock.current) throw new Error("another change is still saving");
+      lock.current = true;
+      setBusy(true);
+      try {
+        await back();
+      } finally {
+        try {
+          await refresh();
+        } finally {
+          lock.current = false;
+          setBusy(false);
+        }
+      }
+    };
+  }
+  /** One write with an Undo toast when it can be put back. */
+  async function act(label: string, write: () => Promise<void>, revert?: () => Promise<void>) {
+    const ok = await run(write);
+    if (ok && revert) undo.show(label, guarded(revert));
+    return ok;
+  }
   function change(items: VisualItem[], action: Action) {
     return run(async () => {
       const plans = items.flatMap((item) => {
@@ -87,30 +111,30 @@ export function useVisualActions(data: VisualsData, reload: () => Promise<void>)
             verbs[action] +
               " · " +
               (saved.length === 1 ? items.find((i) => i.id === saved[0].id)?.title : saved.length + " tasks"),
-            async () => {
-              try {
-                if (action === "archive") {
-                  for (let i = 0; i < saved.length; i += 200)
-                    await vaultApi.batchItems(
-                      "restore",
-                      saved.slice(i, i + 200).map((p) => p.id),
-                    );
-                } else for (const p of saved) await vaultApi.patchItem(p.id, p.undoPatch);
-              } finally {
-                await refresh();
-              }
-            },
+            guarded(async () => {
+              if (action === "archive") {
+                for (let i = 0; i < saved.length; i += 200)
+                  await vaultApi.batchItems(
+                    "restore",
+                    saved.slice(i, i + 200).map((p) => p.id),
+                  );
+              } else for (const p of saved) await vaultApi.patchItem(p.id, p.undoPatch);
+            }),
           );
       }
     });
   }
   const feedback = (
     <>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="vis-stale">
+          {error}
+        </p>
+      )}
       <UndoToast undo={undo} />
     </>
   );
-  return { busy, run, change, feedback };
+  return { busy, run, act, change, feedback };
 }
 export type VisualActions = ReturnType<typeof useVisualActions>;
 

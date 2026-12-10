@@ -19,8 +19,9 @@ it("counts each open task once through stream, product/lane and task levels", ()
   expect(root.children[1].label).toBe("General");
   expect(root.children[1].children[0].label).toBe("This Week");
 });
-it("flags older than 14d or two rollovers and tolerates unknown age", () => {
-  expect(staleBadge(sampleItem(1, { added_on: "2026-11-26" }), today)).toBeNull();
+it("flags 14d or older (as Plan does) or two rollovers and tolerates unknown age", () => {
+  expect(staleBadge(sampleItem(1, { added_on: "2026-11-27" }), today)).toBeNull();
+  expect(staleBadge(sampleItem(1, { added_on: "2026-11-26" }), today)).toBe("stale 14d");
   expect(staleBadge(sampleItem(1, { added_on: "2026-11-22" }), today)).toBe("stale 18d");
   expect(staleBadge(sampleItem(1, { rollover_count: 3 }), today)).toBe("rolled 3×");
   expect(staleBadge(sampleItem(1), today)).toBeNull();
@@ -43,4 +44,26 @@ it.each([
           Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) < 1e-7,
       ).toBe(true);
   }
+});
+
+const tiles = (values: number[]) =>
+  values.map((value, i) => ({ key: "t" + i, label: "t" + i, value, stale: 0, color: "", items: [], children: [] }));
+it("lays out nothing for no tiles and the whole plate for one", () => {
+  expect(squarify([], 300, 200)).toEqual([]);
+  expect(squarify(tiles([5]), 300, 200)).toMatchObject([{ x: 0, y: 0, w: 300, h: 200 }]);
+});
+it.each([
+  [[1e16, 1, 1]],
+  [[1e300, 1e-300, 1]],
+  [[Number.MAX_VALUE / 4, 1, 1, 1]],
+])("keeps every rect finite, non-negative and on the plate for %j", (values) => {
+  for (const [w, h] of [
+    [640, 355],
+    [300, 640],
+  ])
+    for (const r of squarify(tiles(values), w, h)) {
+      for (const n of [r.x, r.y, r.w, r.h]) expect(Number.isFinite(n) && n >= 0).toBe(true);
+      expect(r.x + r.w).toBeLessThanOrEqual(w + 1e-7);
+      expect(r.y + r.h).toBeLessThanOrEqual(h + 1e-7);
+    }
 });

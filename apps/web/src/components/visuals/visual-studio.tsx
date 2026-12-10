@@ -40,6 +40,7 @@ type Props = {
   quarter?: QuarterData | null;
   schedule: VaultScheduleData | null;
   onFilter?: (id: string) => void;
+  autoFocus?: boolean;
 };
 export function VisualStudio(props: Props) {
   const [snapshot, setSnapshot] = useState<{ data: VisualsData; quarter: QuarterData } | null>(null),
@@ -89,12 +90,13 @@ function Loaded({
   data,
   schedule,
   onFilter,
+  autoFocus,
   reload,
 }: Props & { quarter: QuarterData; data: VisualsData; reload: () => Promise<void> }) {
   const actions = useVisualActions(data, reload);
   return (
     <div data-visual-lens={lens}>
-      {lens === "Orbit" && <NiyyahOrbit quarter={quarter} data={data} actions={actions} onFilter={onFilter} />}
+      {lens === "Orbit" && <NiyyahOrbit quarter={quarter} data={data} actions={actions} onFilter={onFilter} autoFocus={autoFocus} />}
       {lens === "Attention Flow" && <AttentionSankey quarter={quarter} data={data} schedule={schedule} />}
       {lens === "Treemap" && <BacklogTreemap quarter={quarter} data={data} actions={actions} />}
       {actions.feedback}

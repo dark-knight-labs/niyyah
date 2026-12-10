@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 
 const api = (process.env.E2E_API_URL ?? "http://localhost:8017") + "/api/v1";
+const EMAIL = process.env.E2E_EMAIL ?? "e2e@niyyah.app";
+const PASSWORD = process.env.E2E_PASSWORD ?? "e2e-pass-123";
 let session: { access_token: string; refresh_token: string };
 const errors: string[] = [];
 
@@ -22,7 +24,7 @@ test.beforeEach(async ({ context, page, request }) => {
   await page.route("**/api/v1/advisor/**", (route) => route.fulfill({ json: [] }));
   if (!session) {
     const login = await request.post(api + "/auth/login", {
-      data: { email: process.env.E2E_EMAIL, password: process.env.E2E_PASSWORD },
+      data: { email: EMAIL, password: PASSWORD },
     });
     expect(login.ok()).toBe(true);
     session = await login.json();
@@ -144,7 +146,7 @@ test("Plan treemap drills to a task, archives and undoes, then returns to Table"
 
 test("Cold stream quick commitment appears on Desk and feeds the stream on completion", async ({ page, request }) => {
   const headers = { Authorization: "Bearer " + session.access_token },
-    stream = "orbit-proof";
+    stream = "orbit-proof-" + Date.now().toString(36); // a fresh slug: re-runs against one DB never collide
   const created = await request.post(api + "/vault/quarter/stream", {
     headers,
     data: { stream, name: "Field notes", color: "teal" },

@@ -253,6 +253,11 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
     stop();
     if (visible && !document.hidden && width && height) draw(performance.now());
   }
+  /** Pointer input arrives faster than the display: with motion on, coalesce it into the next frame. */
+  function schedule() {
+    if (reduce.matches || !visible || document.hidden) invalidate();
+    else if (!raf) raf = requestAnimationFrame(draw);
+  }
   function palette() {
     const style = getComputedStyle(document.documentElement);
     const keys = [
@@ -306,7 +311,13 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
     (e) => {
       if (e.button !== 0) return;
       canvas.focus({ preventScroll: true });
-      canvas.setPointerCapture(e.pointerId);
+      // Touch already targets the canvas implicitly; capturing it would let lostpointercapture end a pinch early.
+      if (e.pointerType !== "touch")
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          /* The pointer may already be gone (synthetic or released mid-event); the drag still tracks it. */
+        }
       const pt = { x: e.clientX, y: e.clientY };
       pointers.set(e.pointerId, pt);
       if (pointers.size === 1) {
@@ -323,12 +334,22 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
     (e) => {
       const prev = pointers.get(e.pointerId);
       if (!prev) return;
-      const before = distance();
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (before > 0) {
-        zoom(distance() / before);
+      if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+        release(e, true); // the button came up outside the window: no pointerup ever arrives
         return;
       }
+      if (pointers.size >= 2) {
+        const before = distance();
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const after = distance();
+        // Touching fingers have no usable ratio; never fall through to an orbit drag mid-pinch.
+        if (before > 1 && after > 1) {
+          target.zoom = clamp(target.zoom * (after / before), 0.6, 2.7);
+          schedule();
+        }
+        return;
+      }
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (!origin || (!dragged && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) < 4)) return;
       dragged = true;
       const dx = (e.clientX - prev.x) * 0.009,
@@ -340,7 +361,7 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
       // Store the release velocity on the pointer; inertia starts only after release.
       releaseYaw = clamp(dx / dt, -4, 4);
       releaseTilt = clamp(dy / dt, -2, 2);
-      invalidate();
+      schedule();
     },
     opt,
   );
@@ -370,12 +391,21 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
   }
   canvas.addEventListener("pointerup", (e) => release(e, false), opt);
   canvas.addEventListener("pointercancel", (e) => release(e, true), opt);
-  canvas.addEventListener("lostpointercapture", (e) => release(e, true), opt);
+  canvas.addEventListener(
+    "lostpointercapture",
+    (e) => {
+      // Only pointerup/pointercancel end a pinch; a capture lost mid-gesture must not drop one finger.
+      if (e.pointerType !== "touch" && pointers.size <= 1) release(e, true);
+    },
+    opt,
+  );
   canvas.addEventListener(
     "wheel",
     (e) => {
+      if (e.deltaY === 0) return; // a horizontal trackpad swipe belongs to the page
       e.preventDefault();
-      zoom(Math.exp(-clamp(e.deltaY, -180, 180) * 0.002));
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * (height || 400) : e.deltaY;
+      zoom(Math.exp(-clamp(dy, -180, 180) * 0.002));
     },
     { ...opt, passive: false },
   );
@@ -410,6 +440,10 @@ export function mountOrbit(canvas: HTMLCanvasElement, inspect: (id: string) => v
       }
     },
     zoom,
+    /** The camera target and live pointers, for tests and diagnostics. */
+    view() {
+      return { zoom: target.zoom, yaw: target.yaw, tilt: target.tilt, pointers: pointers.size };
+    },
     destroy() {
       stop();
       abort.abort();
