@@ -418,3 +418,72 @@ for (const skin of ["paper", "oled"]) {
     }
   });
 }
+
+test("review r2 archive paging: Load more asks by offset (limit 50, never over 200) and pages past 200 items", async ({ page, request }) => {
+  const tag = uniq("R2 page");
+  const ids: number[] = [];
+  for (let start = 0; start < 230; start += 23) {
+    const made = await Promise.all(Array.from({ length: 23 }, (_, k) => addItem(request, { day: isoIn(-3), text: `${tag} ${String(start + k).padStart(3, "0")}` })));
+    ids.push(...made.map((i) => i.id));
+  }
+  for (let at = 0; at < ids.length; at += 200) {
+    const r = await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "archive", ids: ids.slice(at, at + 200) } });
+    expect(r.ok(), await r.text()).toBeTruthy();
+  }
+  const asked: { limit: number; offset: number }[] = [];
+  page.on("request", (r) => {
+    const u = new URL(r.url());
+    if (u.pathname.endsWith("/vault/archive") && u.searchParams.get("q") === tag) asked.push({ limit: Number(u.searchParams.get("limit")), offset: Number(u.searchParams.get("offset")) });
+  });
+  try {
+    await openDesk(page);
+    await page.getByTestId("archive-trigger").click();
+    const sheet = page.getByTestId("archive-sheet");
+    await sheet.getByRole("textbox", { name: "Search the archive" }).fill(tag);
+    const rows = sheet.locator("[data-archive-row]");
+    await expect(rows).toHaveCount(50);
+    for (const want of [100, 150, 200, 230]) {
+      await sheet.getByTestId("archive-more").click();
+      await expect(rows).toHaveCount(want);
+    }
+    await expect(sheet.getByTestId("archive-more")).toHaveCount(0);
+    expect(asked.map((a) => a.offset)).toEqual([0, 50, 100, 150, 200]);
+    expect(asked.every((a) => a.limit === 50)).toBe(true);
+    await expect(sheet.getByText(/Archive · 230/)).toBeVisible();
+    // A restore takes its row out here without a reload: the loaded pages stay, the count drops by one.
+    const first = (await rows.first().locator("span span").first().textContent())!.trim();
+    await sheet.getByRole("button", { name: `Restore to today: ${first}` }).click();
+    await expect(rows).toHaveCount(229);
+    await expect(sheet.getByText(/Archive · 229/)).toBeVisible();
+    expect(asked.length).toBe(5);
+  } finally {
+    for (let at = 0; at < ids.length; at += 23) await Promise.all(ids.slice(at, at + 23).map((id) => request.delete(`${V}/items/${id}`, { headers: headers() })));
+  }
+});
+
+test("review r2 report: By day renames and reopens a swept pipeline win (it leaves the Archive)", async ({ page, request }) => {
+  const title = uniq("R2 lane win");
+  const made = await addItem(request, { text: title, lane: "next", stream: "studio" });
+  await patch(request, made.id, { status: "done" });
+  await request.post(`${V}/items/batch`, { headers: headers(), data: { action: "archive", ids: [made.id] } });
+  const lane = async () => {
+    const p = await (await request.get(`${V}/pipelines`, { headers: headers() })).json();
+    return (p.streams as { stream: string; items: { line: number; text: string; lane: string; done: boolean }[] }[]).flatMap((s) => s.items).find((i) => i.line === made.id) ?? null;
+  };
+  try {
+    await page.goto("/progress");
+    const report = page.getByRole("region", { name: "Weekly report" });
+    await expect(report).toContainText(title, { timeout: 30_000 });
+    await report.getByRole("button", { name: "By day" }).click();
+    await report.getByRole("button", { name: `Edit: ${title}` }).click();
+    const input = report.getByRole("textbox", { name: `Edit: ${title}` });
+    await input.fill(`${title} renamed`);
+    await input.press("Enter");
+    await expect(report).toContainText(`${title} renamed`);
+    await report.getByRole("button", { name: `Reopen: ${title} renamed` }).click();
+    await expect.poll(lane).toMatchObject({ lane: "next", done: false, text: `${title} renamed` });   // back in the pipeline, unarchived
+    await expect(report.getByRole("alert")).toHaveCount(0);   // no refusal in the report (the page-level alert is Next's route announcer)
+  } finally {
+    await request.delete(`${V}/items/${made.id}`, { headers: headers() });
+  }
+});

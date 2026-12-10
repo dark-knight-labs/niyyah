@@ -162,33 +162,64 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
   const [data, setData] = useState<{ items: ItemData[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<number | null>(null);
-  const [tick, setTick] = useState(0);
-  const [pages, setPages] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const gen = useRef(0);   // the search a page belongs to: a page for an older search is dropped
 
+  // The first page for this search (a new search or stream, or reopening, starts again from offset 0).
   useEffect(() => {
     if (!open) return;
-    let live = true;
+    const mine = ++gen.current;
     const t = setTimeout(() => {
-      vaultApi.archive(q, stream || undefined, PAGE * pages, 0).then((d) => { if (live) { setData(d); setError(null); } })
-        .catch((err) => { if (live) setError(err instanceof Error ? err.message : "Could not load the archive"); });
+      setLoading(true);
+      vaultApi.archive(q, stream || undefined, PAGE, 0).then((d) => { if (mine === gen.current) { setData(d); setError(null); } })
+        .catch((err) => { if (mine === gen.current) setError(err instanceof Error ? err.message : "Could not load the archive"); })
+        .finally(() => { if (mine === gen.current) setLoading(false); });
     }, 150);
-    return () => { live = false; clearTimeout(t); };
-  }, [open, q, stream, tick, pages]);
+    return () => clearTimeout(t);
+  }, [open, q, stream]);
 
-  async function act(write: () => Promise<unknown>) {
+  /** The next page by offset (always `limit` 50, never past the API's 200 cap), appended once per id. */
+  async function more() {
+    if (!data || loading || busy) return;
+    const mine = gen.current;
+    setLoading(true);
+    try {
+      const page = await vaultApi.archive(q, stream || undefined, PAGE, data.items.length);
+      if (mine !== gen.current) return;
+      setData((cur) => {
+        if (!cur) return cur;
+        const seen = new Set(cur.items.map((i) => i.id));
+        return { items: [...cur.items, ...page.items.filter((i) => !seen.has(i.id))], total: page.total };
+      });
+      setError(null);
+    } catch (err) {
+      if (mine === gen.current) setError(err instanceof Error ? err.message : "Could not load the archive");
+    } finally { if (mine === gen.current) setLoading(false); }
+  }
+
+  /** Restore or delete one row: on success it leaves the list here (no reload, the loaded pages stay). */
+  async function act(item: ItemData, write: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    try { await write(); setConfirm(null); setTick((n) => n + 1); onChanged(); } catch (err) { setError(err instanceof Error && err.message ? err.message : "Could not save"); } finally { setBusy(false); }
+    try {
+      await write();
+      setConfirm(null);
+      setData((cur) => (cur ? { items: cur.items.filter((i) => i.id !== item.id), total: Math.max(0, cur.total - 1) } : cur));
+      onChanged();
+    } catch (err) { setError(err instanceof Error && err.message ? err.message : "Could not save"); } finally { setBusy(false); }
   }
-  const restore = (i: ItemData, to: "today" | "week" | "as-was" | "reopen") => act(() => vaultApi.patchItem(i.id!,
+  const restore = (i: ItemData, to: "today" | "week" | "as-was" | "reopen") => act(i, () => vaultApi.patchItem(i.id!,
     to === "as-was" ? { archived: false }
       : to === "reopen" ? { archived: false, status: "open", day: today }
         : to === "today" || i.lane ? { archived: false, day: today } : { archived: false, target_week: week }));
 
   return (
-    <Dialog.Root open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) setConfirm(null); }}>
+    <Dialog.Root open={open} onOpenChange={(o) => {
+      onOpenChange(o);
+      if (!o) { gen.current++; setConfirm(null); setData(null); setLoading(false); }   // closed: the next open starts from the first page
+    }}>
       <Dialog.Portal>
         <Dialog.Overlay className={OVERLAY} />
         <Dialog.Content data-testid="archive-sheet" data-shortcut-help="" aria-describedby={undefined} className={SHEET}>
@@ -197,9 +228,9 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
             <Dialog.Close aria-label="Close" className="mono px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</Dialog.Close>
           </div>
           <div className="flex flex-wrap gap-2">
-            <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setPages(1); }} placeholder="Search archived items…" aria-label="Search the archive" maxLength={200}
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search archived items…" aria-label="Search the archive" maxLength={200}
               className="min-w-0 flex-1 border-0 border-b border-[var(--control-border)] bg-transparent py-1.5 text-small outline-none" />
-            <select value={stream} onChange={(e) => { setStream(e.target.value); setPages(1); }} aria-label="Filter by stream"
+            <select value={stream} onChange={(e) => setStream(e.target.value)} aria-label="Filter by stream"
               className="min-h-8 border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-xs text-[var(--foreground)]">
               <option value="">All streams</option>
               {streams.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -230,7 +261,7 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
                           </>
                         )}
                         {confirm === i.id
-                          ? <button type="button" className={`${QUIET_BTN} min-h-7 border-[var(--destructive)] px-2 text-[var(--destructive)]`} disabled={busy} onClick={() => void act(() => vaultApi.removeItem(i.id!))} aria-label={`Confirm delete: ${i.title}`}>Delete for good</button>
+                          ? <button type="button" className={`${QUIET_BTN} min-h-7 border-[var(--destructive)] px-2 text-[var(--destructive)]`} disabled={busy} onClick={() => void act(i, () => vaultApi.removeItem(i.id!))} aria-label={`Confirm delete: ${i.title}`}>Delete for good</button>
                           : <button type="button" className={`${QUIET_BTN} min-h-7 px-2 text-[var(--muted-foreground)]`} disabled={busy} onClick={() => setConfirm(i.id)} aria-label={`Delete: ${i.title}`}>Delete</button>}
                       </span>
                     </li>
@@ -238,7 +269,7 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
                 </ul>
               )}
           {data && data.total > data.items.length && (
-            <button type="button" className={`${QUIET_BTN} mt-3`} onClick={() => setPages((n) => n + 1)} data-testid="archive-more">
+            <button type="button" className={`${QUIET_BTN} mt-3`} disabled={loading || busy} onClick={() => void more()} data-testid="archive-more">
               Load more · {data.total - data.items.length} left
             </button>
           )}

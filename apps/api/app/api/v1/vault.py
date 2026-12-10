@@ -1016,10 +1016,11 @@ async def put_pipeline_move(data: PipelineMoveIn, user: User = Depends(get_curre
     streams = await planner_store.streams_for(db, user.id, today)
 
     async def work():
-        item = await planner_work.item_row(db, user.id, data.stream, data.line)
+        # A swept (archived) win is reachable here: the weekly report reopens it (it leaves the Archive); an archived open item is not.
+        item = await planner_work.item_row(db, user.id, data.stream, data.line, archived_done=True)
         if item.focus_week == week and (data.lane == "done") != item.done:  # finishing the small domino ticks the objective
             await planner_work.update_objective(db, user.id, today, data.stream, None, data.lane == "done", None, streams, week_start=cal.week_start)
-        await planner_work.move_item(db, user.id, data.stream, data.line, data.lane, today)
+        await planner_work.move_item(db, user.id, data.stream, data.line, data.lane, today, archived_done=True)
 
     return await _day_write(db, work)
 
@@ -1164,7 +1165,8 @@ async def put_pipeline_text(data: PipelineTextIn, user: User = Depends(get_curre
     cal = await _calendar(db, user)
     today = cal.today
     await _known_stream(db, user, data.stream, today)
-    return await _day_write(db, lambda: planner_work.set_text(db, user.id, data.stream, data.line, data.text, today))
+    # archived_done: the weekly report renames a swept win too; an archived open item stays out of reach.
+    return await _day_write(db, lambda: planner_work.set_text(db, user.id, data.stream, data.line, data.text, today, archived_done=True))
 
 
 @router.put("/pipeline/description", response_model=EditResponse)

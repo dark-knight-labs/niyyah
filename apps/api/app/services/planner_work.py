@@ -8,7 +8,7 @@ no item carries it. Every function here keeps the outcome the two old tables gav
 """
 from datetime import date, datetime, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from app.services import tree_shadow  # noqa: F401  (importing it installs the session hook that keeps the shadow item tree current)
 from app.models.planner import NotebookEntry, Quarter, QuarterStream, Task
@@ -31,9 +31,12 @@ def is_objective_only(task: Task) -> bool:
     return task.lane is None and task.focus_week is not None
 
 
-async def item_row(db, user_id: int, stream: str, item_id: int) -> Task:
+async def item_row(db, user_id: int, stream: str, item_id: int, *, archived_done: bool = False) -> Task:
+    """A live pipeline item. An archived row is gone, except that `archived_done` lets a report reach an archived *finished* item
+    (a swept win) to reopen or rename it; an archived open row is never reachable."""
+    live = or_(Task.archived_at.is_(None), Task.done.is_(True)) if archived_done else Task.archived_at.is_(None)
     row = (await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.stream == stream, Task.id == item_id, Task.lane.is_not(None), Task.archived_at.is_(None)))).scalar_one_or_none()
+        Task.user_id == user_id, Task.stream == stream, Task.id == item_id, Task.lane.is_not(None), live))).scalar_one_or_none()
     if row is None:
         raise ValueError(ITEM_GONE)
     return row
@@ -131,11 +134,12 @@ async def _move_row(db, row: Task, lane: str, today: date) -> None:
     row.lane_position = await _next_position(db, row.user_id, row.stream)
 
 
-async def move_item(db, user_id: int, stream: str, item_id: int, lane: str, today: date) -> None:
-    """Move an item to the end of `lane`; Done ticks it and stamps the date, any other lane reopens it."""
+async def move_item(db, user_id: int, stream: str, item_id: int, lane: str, today: date, *, archived_done: bool = False) -> None:
+    """Move an item to the end of `lane`; Done ticks it and stamps the date, any other lane reopens it (an archived win reopened
+    leaves the Archive, see _move_row)."""
     if lane not in LANES:
         raise ValueError(f"unknown lane '{lane}'")
-    await _move_row(db, await item_row(db, user_id, stream, item_id), lane, today)
+    await _move_row(db, await item_row(db, user_id, stream, item_id, archived_done=archived_done), lane, today)
 
 
 async def move_and_tick(db, user_id: int, row: Task, lane: str, today: date, streams, *, week_start: int) -> None:
@@ -224,8 +228,8 @@ def set_text_row(row: Task, text: str, today: date | None = None) -> None:
         row.products = typed_products
 
 
-async def set_text(db, user_id: int, stream: str, item_id: int, text: str, today: date | None = None) -> None:
-    set_text_row(await item_row(db, user_id, stream, item_id), text, today)
+async def set_text(db, user_id: int, stream: str, item_id: int, text: str, today: date | None = None, *, archived_done: bool = False) -> None:
+    set_text_row(await item_row(db, user_id, stream, item_id, archived_done=archived_done), text, today)
 
 
 async def pipeline_streams(db, user_id: int, today: date) -> set[str]:

@@ -204,3 +204,31 @@ async def test_undated_pieces_and_archive_total_skip_hidden_rows(db_client):
         await db.commit()
     archive = (await client.get(f"{V}/archive")).json()
     assert archive["total"] == len(archive["items"])
+
+
+# --- review r2 P1-B: the weekly report reopens and renames a swept pipeline win --------------------------------------
+
+@pytest.mark.asyncio
+async def test_report_reopens_and_renames_an_archived_pipeline_win_but_not_an_archived_open_item(db_client):
+    client, _ = db_client
+    win = await _post(client, text="Swept lane win", lane="next", stream="studio")
+    await _patch(client, win["id"], status="done")
+    parked = await _post(client, text="Swept lane open", lane="next", stream="studio")
+    await client.post(f"{V}/items/batch", json={"action": "archive", "ids": [win["id"], parked["id"]]})
+    ref = lambda item: {"stream": "studio", "line": item["id"], "hash": ""}  # noqa: E731
+
+    res = await client.put(f"{V}/pipeline/text", json={**ref(win), "text": "Swept lane win, renamed"})
+    assert res.status_code == 200, res.text
+    row = await _row(win["id"])
+    assert (row.text, row.done) == ("Swept lane win, renamed", True) and row.archived_at is not None   # still a swept win
+
+    res = await client.put(f"{V}/pipeline/move", json={**ref(win), "lane": "next"})
+    assert res.status_code == 200, res.text
+    row = await _row(win["id"])
+    assert (row.lane, row.done, row.archived_at, row.completed_at) == ("next", False, None, None)   # reopened: back in the pipeline
+    assert win["id"] in {i["line"] for i in await _lane_items(client)}
+
+    for call, extra in (("text", {"text": "nope"}), ("move", {"lane": "now"})):
+        res = await client.put(f"{V}/pipeline/{call}", json={**ref(parked), **extra})
+        assert res.status_code == 422, (call, res.text)
+    assert (await _row(parked["id"])).archived_at is not None
