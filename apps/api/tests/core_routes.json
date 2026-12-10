@@ -564,6 +564,10 @@
   "GET"
  ],
  [
+  "/api/v1/vault/visuals",
+  "GET"
+ ],
+ [
   "/api/v1/vault/week",
   "GET"
  ],

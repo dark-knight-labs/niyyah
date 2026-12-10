@@ -1,7 +1,9 @@
 "use client";
 
+import { LensPicker, VisualStudio } from "@/components/visuals/visual-studio";
 import { WeekMatrixPanel } from "@/components/desk/domino-matrix";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { usePlanner } from "@/hooks/use-planner";
 import { useNow } from "@/hooks/use-now";
 import { AddColumn, AddIntent, CaptureBar } from "@/components/planner/capture-bar";
@@ -58,10 +60,14 @@ function ArchivedStreams({ streams, busy, onRestore }: { streams: QuarterStreamD
 
 /** Plan: the Super Objective and the week, then one table of every block's quarter goals against Now, Next and Someday. */
 export default function PlanPage() {
+  return <Suspense fallback={<Spinner />}><PlanSheet /></Suspense>;
+}
+
+function PlanSheet() {
   const { user } = useAuth(false);
   const { loading, owner, quarter, quarterError, pipelines, objectives, notebooks, schedule, streams, error, reload } = usePlanner();
-  // The page renders a spinner until the plan loads, so reading the browser here cannot cause a hydration mismatch.
-  const [picked, setPicked] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("stream")));
+  const picked = useSearchParams().get("stream");
+  const [lens,setLens] = useState<"Table"|"Orbit"|"Treemap">("Table");
   const [editing, setEditing] = useState<string | null>(null); // a stream id, "new", or null
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -139,9 +145,8 @@ export default function PlanPage() {
   }
 
   function pick(id: string | null) {
-    setPicked(id);
     setEditing(null);
-    window.history.replaceState(null, "", id ? `?stream=${id}` : window.location.pathname);
+    window.history.replaceState(null, "", id ? `?stream=${encodeURIComponent(id)}` : window.location.pathname);
   }
 
   if (loading) return <Spinner />;
@@ -169,6 +174,8 @@ export default function PlanPage() {
       <AdvisorPanel onApplied={reload} />
       <PlanHeader quarter={quarter} week={pipelines.week} objectives={objectives} streams={streams} schedule={schedule} today={today} busy={busy}
         onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))} />
+      <LensPicker choices={["Table","Orbit","Treemap"] as const} value={lens} onChange={setLens} label="Plan lens"/>
+      {lens !== "Table" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens("Table");}}/> : <>
       {streams.length > 0 && <WeekMatrixPanel quarter={quarter} objectives={objectives} schedule={schedule} today={today} version={pipelines} />}
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
@@ -208,7 +215,7 @@ export default function PlanPage() {
       )}
       <ArchivedStreams streams={quarter.streams.filter((s) => s.status === "archived")} busy={busy}
         onRestore={(id) => void run(() => vaultApi.updateStream(id, { status: "active" })).then((ok) => { if (ok) setMessage("Stream restored"); })} />
-
+      </>}
     </div>
   );
 }

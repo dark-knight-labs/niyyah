@@ -49,6 +49,7 @@ from app.schemas.vault import (
     ItemReorderIn,
     ItemReorderResponse,
     ProgressSummaryResponse,
+    VisualsResponse,
     ItemResponse,
     ItemsResponse,
     OverlayIn,
@@ -112,7 +113,7 @@ from app.schemas.vault import (
     VaultWeekResponse,
     VoteIn,
 )
-from app.services import capture_tasks, device_tokens, google_calendar, plan_v2, planner_blocks, planner_config, planner_day, planner_habits, planner_items, planner_products, planner_store, planner_work, progress_summary
+from app.services import capture_tasks, device_tokens, google_calendar, plan_v2, planner_blocks, planner_config, planner_day, planner_habits, planner_items, planner_products, planner_store, planner_work, progress_summary, visuals
 from app.services.calendar_events import events_for_day, events_for_range, fixture_feeds
 from app.services.google_calendar import GoogleCalendarError
 from app.services.planner_views import notebooks_response, objectives_response, pipelines_response, quarter_response
@@ -819,6 +820,13 @@ async def get_archive(q: str = Query(default="", max_length=200), stream: str | 
     """The user's archived items, newest archive first. `q` searches the titles (its % and _ match themselves); `stream` filters."""
     items, total = await planner_items.archived_items(db, user.id, q, stream, limit, offset)
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/visuals", response_model=VisualsResponse)
+async def get_visuals(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Open backlog, current dominoes and recent attention for the signed-in planner."""
+    cal = await _calendar(db, user)
+    return await visuals.visual_data(db, user.id, cal.today, cal.week_start, cal.zone)
 
 
 @router.get("/progress-summary", response_model=ProgressSummaryResponse)

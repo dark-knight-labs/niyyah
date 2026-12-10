@@ -1,5 +1,7 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
+import { VisualStudio } from "@/components/visuals/visual-studio";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArrowRight, CalendarRange, ChevronDown, ChevronUp, Hourglass, Moon, Star, Sun } from "lucide-react";
@@ -81,7 +83,7 @@ export function FocusDesk(p: FocusDeskProps) {
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [editing, setEditing] = useState<number | null>(null);
   const [drawer, setDrawer] = useState<Drawer | null>(null);
-  const [sheet, setSheet] = useState<"sweep" | "archive" | null>(null);
+  const [sheet, setSheet] = useState<"sweep" | "archive" | "orbit" | null>(null);
   const [zen, setZen] = useState(false);
   const [rollOpen, setRollOpen] = useState(true);
   const [relief, setRelief] = useState(false);
@@ -315,6 +317,7 @@ export function FocusDesk(p: FocusDeskProps) {
         if (e.shiftKey && (e.key === "A" || e.key === "a")) { setSheet("sweep"); return true; }
         if (e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) { if (it) { void L.remove(it); return true; } return false; }
         switch (e.key) {
+          case "o": setSheet("orbit"); return true;
           case "j": case "ArrowDown": step(1); return true;
           case "k": case "ArrowUp": step(-1); return true;
           case "x": if (it) { L.toggleDone(it); return true; } return false;
@@ -491,6 +494,8 @@ export function FocusDesk(p: FocusDeskProps) {
                   {d.id === "votes" && uncast && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" title="Not voted yet today" data-testid="votes-hint" />}
                 </button>
               ))}
+              <button type="button" onClick={() => setSheet("orbit")} data-orbit-trigger=""
+                className="mono flex min-h-9 items-center gap-1.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">Orbit <kbd className="font-mono text-micro opacity-80">o</kbd></button>
               <button type="button" onClick={() => setSheet("archive")} data-testid="archive-trigger"
                 className="mono ml-auto flex min-h-9 items-center gap-1.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">Archive <kbd className="font-mono text-micro opacity-80">a</kbd></button>
             </nav>
@@ -510,6 +515,17 @@ export function FocusDesk(p: FocusDeskProps) {
           </div>
         </section>
       </div>
+      <Dialog.Root open={sheet === "orbit"} onOpenChange={open => setSheet(open ? "orbit" : null)}>
+        <Dialog.Portal><Dialog.Overlay className="vis-overlay"/><Dialog.Content className="vis-dialog" aria-describedby={undefined}
+          data-shortcut-help="" onOpenAutoFocus={e => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); /* not the Close button: the Orbit canvas takes focus once it mounts */ }} onEscapeKeyDown={e => {
+            const canvas = document.querySelector<HTMLCanvasElement>(".vis-dialog canvas");
+            if (canvas?.dataset.selected === "true") { e.preventDefault(); canvas.dispatchEvent(new Event("orbit-clear")); }
+          }} onCloseAutoFocus={e=>{e.preventDefault();root.current?.querySelector<HTMLButtonElement>("[data-orbit-trigger]")?.focus();}}>
+          <Dialog.Title className="sr-only">Niyyah Orbit</Dialog.Title>
+          <Dialog.Close className="vis-close" aria-label="Close orbit">Close ×</Dialog.Close>
+          <VisualStudio lens="Orbit" quarter={p.quarter} schedule={p.schedule} today={dayKey} autoFocus/>
+        </Dialog.Content></Dialog.Portal>
+      </Dialog.Root>
       <SweepSheet open={sheet === "sweep"} onOpenChange={(o) => setSheet(o ? "sweep" : null)} done={doneToday} openItems={openToday} tomorrow={tomorrow}
         undo={undo} error={error}
         onArchiveDone={() => batch("archive", doneToday)}

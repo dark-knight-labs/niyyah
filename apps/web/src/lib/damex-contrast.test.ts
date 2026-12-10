@@ -110,3 +110,11 @@ describe.each([["light", light], ["dark", dark]] as const)("damex %s: B-165 iter
       expect(ratio(t[fg], t[bg]), `${name} ${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
     });
 });
+
+describe("B-165 studio token contract", () => {
+  const files = ["orbit-3d.ts", "orbit-canvas.ts", "attention-sankey.ts", "backlog-treemap.ts",
+    ...["niyyah-orbit", "attention-sankey", "backlog-treemap", "visual-actions", "visual-studio"].map(name => "../components/visuals/" + name + ".tsx")];
+  it.each(files)("%s draws from the active skin", file => {
+    expect(readFileSync(join(__dirname,file),"utf8")).not.toMatch(/#[a-f\d]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/i);
+  });
+});

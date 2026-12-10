@@ -713,6 +713,7 @@ class ItemCreateIn(ItemFieldsIn, TaskExtrasIn):
 
 
 class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
+    objective_week: str | None = Field(default=None, pattern=WEEK_PATTERN)  # explicitly pull or archive this standalone weekly objective
     text: str | None = Field(default=None, min_length=1, max_length=300)
     day: date | None = None  # reschedules: sets the scheduled date, leaves due and start dates alone (an undated item takes the day)
     parent_id: int | None = None  # a piece of another item; send null to unlink
@@ -882,3 +883,71 @@ class ProgressSummaryResponse(BaseModel):
     rhythm: list[RhythmPoint]  # one per day of the range
     alignment: list[AlignmentPoint]  # days with a finished item only
     wins: list[DayWins]  # days with a finished item only
+
+
+class VisualItem(BaseModel):
+    id: int
+    title: str
+    stream: str | None
+    done: bool
+    status: ItemStatus
+    day: date | None
+    scheduled_on: date | None
+    due_on: date | None
+    start_on: date | None
+    all_day: bool
+    start_min: int | None
+    end_min: int | None
+    lane: Lane | None
+    products: list[str]
+    weight: int
+    focus_week: str | None
+    target_week: str | None
+    est_minutes: int | None
+    rollover_count: int
+    added_on: date | None
+    blocked_by: list[str]
+
+
+class VisualObjective(BaseModel):
+    id: int
+    stream: str
+    title: str
+    done: bool
+
+
+class VisualWins(BaseModel):
+    stream: str | None
+    day: date
+    tasks: int
+    minutes: int
+
+
+class VisualBlocker(BaseModel):
+    stream: str
+    title: str
+
+
+class VisualCheck(BaseModel):
+    stream: str | None
+    block: str
+    day: date
+
+
+class VisualVote(BaseModel):
+    block: str
+    stars: int
+    day: date
+
+
+class VisualsResponse(BaseModel):
+    today: date
+    start: date
+    end: date
+    week: str
+    items: list[VisualItem]
+    objectives: list[VisualObjective]
+    wins: list[VisualWins]
+    blockers: list[VisualBlocker]
+    checks: list[VisualCheck]
+    votes: list[VisualVote]
