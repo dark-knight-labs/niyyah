@@ -97,7 +97,7 @@ export function RingGraphic(p: RingGraphicProps) {
         return (
           <g key={`n-${b.block}-${b.startMin}`} style={{ transition: "opacity .45s ease", pointerEvents: "none", opacity: hover !== null && hover !== i ? 0.45 : 1 }}>
             <path id={id} d={onBottomHalf(b) ? g.arcBackwards(b.startMin, b.endMin) : g.arc(b.startMin, b.endMin)} fill="none" />
-            <text fontSize={p.nameSize} fontWeight={500} letterSpacing=".12em" fill="#fff" style={{ dominantBaseline: "central" }}>
+            <text fontSize={p.nameSize} fontWeight={500} letterSpacing=".12em" fill="currentColor" className="ink-on" style={{ dominantBaseline: "central", ["--on" as string]: colour(i) }}>
               <textPath href={`#${id}`} startOffset="50%" textAnchor="middle">{blocks.ring(b.block)}</textPath>
             </text>
           </g>

@@ -113,7 +113,88 @@
   --map-sticky-gray: #34322e;
 }
 
-/* Skins: pick-and-choose looks as alternative token sets (list in components/skin-switch.tsx). Paper is the default (no data-skin). Switch with ?skin=<id> or the corner picker; independent of light/dark. Each skin sets the same variables, the radius scale (--r-*) and optionally the fonts. */
+/* Damex (editorial-ink-themes REV 5): the default skin. Warm paper + one plum accent in light, the "night" pair (charcoal + amber) in dark.
+   Raw tokens first, then Niyyah's names as aliases. Keep `--muted` (a surface fill) apart from `--muted-foreground` (secondary text).
+   `--rule` is decoration only; every input, select, textarea, checkbox and secondary button outline uses `--control-border` (>= 3:1).
+   Contrast is gated in lib/damex-contrast.test.ts: change a value here and that test recomputes every (text, fill) pair. */
+:root[data-skin="damex"] {
+  color-scheme: light;
+  --paper: #FCFAFC;
+  --surface: #F5F3EE;
+  --surface-2: #E6E3DC;
+  --ink: #0A0A0A;
+  --muted-foreground: #5C5C62;
+  --rule: #CFCCC2;
+  --line-strong: #8A8680;
+  --accent: #7D3A66;
+  --accent-ink: #FCFAFC;
+  --accent-soft: #F3E6EE;
+  --ok: #28643D;
+  --ok-soft: #E2EDE4;
+  --error: #B53629;
+  --error-soft: #FBECE8;
+  --warn: #7F5812;
+  --warn-light: #F5EAD2;
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --muted: var(--surface-2);
+  --border: var(--rule);
+  --control-border: var(--line-strong);
+  --focus: var(--accent);
+  --accent-fg: var(--accent-ink);
+  --accent-light: var(--accent-soft);
+  --destructive: var(--error);
+}
+
+:root[data-skin="damex"][data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0E0F11;
+  --surface: #16181C;
+  --surface-2: #1E2127;
+  --ink: #ECE7DD;
+  --muted-foreground: #8A8F98;
+  --rule: #24272C;
+  --line-strong: #646B75;
+  --accent: #E8A33D;
+  --accent-ink: #0E0F11;
+  --accent-soft: #2A2215;
+  --ok: #5FB98A;
+  --ok-soft: #14261E;
+  --error: #F07167;
+  --error-soft: #2B1717;
+  --warn: #E0B15A;
+  --warn-light: #3A2F17;
+}
+
+/* No theme chosen yet (first visit, before /settings answers) and a dark OS: the night pair, so nothing flashes light. */
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="damex"]:not([data-theme]) {
+    color-scheme: dark;
+    --paper: #0E0F11;
+    --surface: #16181C;
+    --surface-2: #1E2127;
+    --ink: #ECE7DD;
+    --muted-foreground: #8A8F98;
+    --rule: #24272C;
+    --line-strong: #646B75;
+    --accent: #E8A33D;
+    --accent-ink: #0E0F11;
+    --accent-soft: #2A2215;
+    --ok: #5FB98A;
+    --ok-soft: #14261E;
+    --error: #F07167;
+    --error-soft: #2B1717;
+    --warn: #E0B15A;
+    --warn-light: #3A2F17;
+  }
+}
+
+/* Controls in Damex: outlines from --control-border, never the decorative --rule (unlayered, so it wins over border utilities). */
+:root[data-skin="damex"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) { border-color: var(--control-border); }
+:root[data-skin="damex"] .niy-cb .niy-cb-box { border-color: var(--control-border); }
+:root[data-skin="damex"] .sheet-field input { border-color: var(--control-border); }
+
+/* Skins: pick-and-choose looks as alternative token sets (list in components/skin-switch.tsx). Damex is the default (data-skin="damex"); paper is the base token set (no data-skin). Switch with ?skin=<id> or the corner picker; independent of light/dark. Each skin sets the same variables, the radius scale (--r-*) and optionally the fonts. */
 :root[data-skin="admin"] {
   --background: #f5f8fc;
   --surface: #ffffff;
@@ -356,6 +437,8 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-light: var(--accent-light);
+  --color-accent-fg: var(--accent-fg);
+  --color-control-border: var(--control-border);
   --color-destructive: var(--destructive);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
@@ -396,7 +479,7 @@ h1, h2, h3 {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus, var(--accent));
   outline-offset: 2px;
 }
 
@@ -424,7 +507,7 @@ h1, h2, h3 {
 .sheet-form form { display: flex; flex-direction: column; gap: 1.1rem; }
 .sheet-field { display: grid; gap: 0.5rem; }
 .sheet-field label { color: var(--muted-foreground); }
-.sheet-field input { height: 48px; width: 100%; padding: 0 0.9rem; font: 0.8125rem var(--font-mono); background: var(--background); border: 1px solid var(--rule); outline: none; }
+.sheet-field input { height: 48px; width: 100%; padding: 0 0.9rem; font: 0.8125rem var(--font-mono); background: var(--background); border: 1px solid var(--control-border); outline: none; }
 .sheet-field input:focus { border-color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
 .sheet-go { height: 48px; padding: 0 1.2rem; display: flex; align-items: center; justify-content: space-between; background: var(--foreground); color: var(--background); }
 .sheet-go:hover { opacity: 0.9; }
@@ -461,6 +544,16 @@ h1, h2, h3 {
     transparent 1px,
     transparent 25%
   );
+}
+
+/* Text on a coloured fill (a ring slice, a ribbon block): black or white, whichever reads on `--on`, so a light amber in the
+   night pair and a deep plum in damex both pass. Browsers without relative colours keep the old white. */
+.ink-on { color: #fff; color: oklch(from var(--on, #000) clamp(0, (0.68 - l) * 1000, 1) 0 0); }
+
+/* No motion when the user asked for none: the ring's and the calendar's inline SVG transitions included. */
+@media (prefers-reduced-motion: reduce) {
+  svg, svg * { transition: none !important; animation: none !important; }
+  .pulse-dot { animation: none !important; }
 }
 
 @keyframes pulse-ring {
@@ -546,8 +639,9 @@ h1, h2, h3 {
 .nm-mind.dn { font-size: 0.8125rem; padding: 4px 9px; }
 .nm-mind.fill-outline { background: var(--surface); }
 .nm-mind.fill-tint { background: color-mix(in srgb, var(--c) 13%, var(--surface)); }
-.nm-mind.fill-solid { background: var(--c); color: #fff; }
-.nm-mind.fill-solid .nm-tag, .nm-mind.fill-solid .nm-sub { color: rgb(255 255 255 / 0.8); }
+/* Solid fill: the text takes the page's ink or paper, whichever reads on the branch colour (a light amber or a deep plum alike). */
+.nm-mind.fill-solid { background: var(--c); color: var(--foreground); color: oklch(from var(--c) clamp(0, (0.68 - l) * 1000, 1) 0 0); }
+.nm-mind.fill-solid .nm-tag, .nm-mind.fill-solid .nm-sub { color: inherit; opacity: 0.85; }
 .nm-mind.d0.fill-solid { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
 .nm-mind.shape-rounded { --r: 10px; } .nm-mind.shape-pill { --r: 999px; padding-inline: 16px; }
 .nm-mind.size-S { font-size: 0.75rem; } .nm-mind.size-L { font-size: 1.0625rem; } .nm-mind.d0.size-S { font-size: 1rem; } .nm-mind.d0.size-L { font-size: 1.5rem; }

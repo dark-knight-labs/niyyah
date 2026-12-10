@@ -18,11 +18,31 @@ import { ThisWeek } from "@/components/routine/this-week";
 import { HabitsPanel } from "@/components/routine/habits-panel";
 import { useWeek } from "@/components/routine/week-calendar";
 import { CalendarView } from "@/components/calendar/calendar-view";
+import { FocusDesk } from "@/components/desk/focus-desk";
+import { PageSlot } from "@/components/page-slot";
+import { useHotkeys } from "@/hooks/use-hotkeys";
+import { usePref } from "@/hooks/use-pref";
+import { DESK_MODE_KEY, DESK_MODES, type DeskMode } from "@/lib/desk";
 import { toMeta } from "@/lib/streams";
 
 const REFRESH_MS = 60_000;
 
-/** Overview, the home page: the day's clock, lists, habits and votes, with Now / Next / Someday across every stream at the end. */
+/** Focus (the quiet desk, the default) or Calendar (the full multi-view calendar): one click, `d` on the desk, `f` back from the calendar. */
+function DeskModeSwitch({ mode, onMode }: { mode: DeskMode; onMode: (m: DeskMode) => void }) {
+  return (
+    <div role="group" aria-label="Overview mode" data-testid="desk-mode" className="flex h-full items-stretch">
+      {DESK_MODES.map((m) => (
+        <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)} title={m === "focus" ? "Focus desk (f)" : "Full calendar (d)"}
+          aria-label={m === "focus" ? "Show Focus desk" : "Show full Calendar"}
+          className="mono flex min-h-9 items-center px-3 text-[var(--muted-foreground)] hover:text-[var(--foreground)] aria-pressed:text-[var(--foreground)] aria-pressed:shadow-[inset_0_-2px_0_var(--accent)]">
+          {m === "focus" ? "Focus" : "Calendar"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Overview, the home page: the Quiet Focus Desk by default (capture, clock, focus, today, rollover, drawers), or the full calendar with the day's clock, lists, habits and votes. */
 export default function OverviewPage() {
   const { user } = useAuth(false);
   const blocks = useBlocks();
@@ -51,7 +71,10 @@ export default function OverviewPage() {
   const now = useNow(30_000);
   const dayToday = schedule ? dateInTz(now, resolveTz(schedule.meta.tz, user?.timezone)) : null;
   const streams = useMemo(() => quarter?.streams.map(toMeta) ?? [], [quarter]);
-  const week = useWeek(canEdit ? dayToday : null, calendarKey, schedule?.meta.week_start);
+  const [mode, setMode] = usePref<DeskMode>(DESK_MODE_KEY, "focus", DESK_MODES);
+  // The week grid is only read while the calendar is shown; the desk reads today's items itself.
+  const week = useWeek(canEdit && mode === "calendar" ? dayToday : null, calendarKey, schedule?.meta.week_start);
+  useHotkeys(mode === "calendar" ? { f: () => setMode("focus") } : {});
 
   const load = useCallback(() => {
     vaultApi
@@ -173,7 +196,14 @@ export default function OverviewPage() {
       {schedule && day && (
         <>
           {!owner && <TopBar dateLabel={dateLabel} city={schedule.meta.city} editDay={null} today={today} onSaved={setToday} />}
-          {owner ? (
+          {owner && mode === "focus" ? (
+            <>
+              <PageSlot><DeskModeSwitch mode={mode} onMode={setMode} /></PageSlot>
+              <FocusDesk schedule={schedule} day={day} dayKey={dayKey!} nowMin={nowMin} dateLabel={dateLabel} events={events?.events} today={today} onToday={setToday}
+                habits={habits} habitsState={habits ? "ready" : habitsFailed ? "error" : "loading"} onHabits={setHabits} currentBlock={block?.block}
+                quarter={quarter} pipelines={pipelines} objectives={objectives} onPlanChanged={loadPlanner} onCalendar={() => setMode("calendar")} />
+            </>
+          ) : owner ? (
             <>
               <div className={`mb-5 grid gap-4 md:items-start ${sidebar ? "xl:grid-cols-[minmax(0,min(27rem,23.1%))_minmax(0,1fr)]" : ""}`}>
                 <div className={`mx-auto w-full max-w-lg xl:max-w-none ${sidebar ? "" : "hidden"}`}>
@@ -185,7 +215,10 @@ export default function OverviewPage() {
                 <section aria-label="Calendar" className="min-w-0">
                   <CalendarView week={week} schedule={schedule} today={dayKey} nowMin={nowMin} streams={streams} google={google}
                     sidebar={sidebar} onSidebar={() => setSidebar((v) => !v)} onChanged={loadPlanner} onEventsChanged={loadToday}
-                    barExtra={sidebar ? undefined : <TopBar look="bar" dateLabel={dateLabel} city={schedule.meta.city} editDay={dayKey} today={today} onSaved={setToday} />} />
+                    barExtra={<>
+                      <DeskModeSwitch mode={mode} onMode={setMode} />
+                      {!sidebar && <TopBar look="bar" dateLabel={dateLabel} city={schedule.meta.city} editDay={dayKey} today={today} onSaved={setToday} />}
+                    </>} />
                 </section>
               </div>
               <div className="mb-5"><HabitsPanel day={dayKey} current={block?.block} data={habits ?? { today: dayKey, installing_limit: 0, habits: [] }} today={today} onData={setHabits} onVoted={setToday} habitsState={habits ? "ready" : habitsFailed ? "error" : "loading"} /></div>

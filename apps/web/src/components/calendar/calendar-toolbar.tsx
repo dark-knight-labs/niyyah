@@ -8,7 +8,7 @@ import type { GoogleStatusData } from "@/lib/vault-types";
 import { fmtDay } from "@/lib/week";
 import { MICRO } from "@/components/calendar/item-bits";
 
-export const CHIP = "inline-flex min-h-8 items-center whitespace-nowrap border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)] disabled:opacity-40";
+export const CHIP = "inline-flex min-h-8 items-center whitespace-nowrap border border-[var(--control-border)] px-2.5 text-xs font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)] disabled:opacity-40";
 const SMALL = `${CHIP} min-h-7 px-2 text-micro`;
 /** A borderless icon button (the sidebar toggle): it is an action, not a mode, so it never shows a pressed fill. */
 const ICON = "inline-grid h-8 min-w-8 shrink-0 place-items-center px-1 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]";

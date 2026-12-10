@@ -429,7 +429,9 @@ export interface ItemExtras {
 }
 
 export interface ItemCreate extends ItemFields, ItemExtras {
-  day: string;
+  /** A scheduled item: send `day`, or `lane` (+ `stream`) for an undated one in that lane of the stream's pipeline; exactly one. */
+  day?: string;
+  lane?: "now" | "next" | "backlog";
   text: string;
   /** The weekly log lists it even with no stream (under Unfiled), and #slug tags in `text` are matched with the stream's products. */
   in_log?: boolean;
@@ -446,6 +448,8 @@ export interface ItemPatch extends ItemFields, ItemExtras {
   done_on?: string;
   /** Reschedules: sets the scheduled date, leaves due and start dates alone. */
   day?: string;
+  /** Moves an open item into this lane of its stream's pipeline, undated (This week / Next / Someday); null with `day` takes it back out. */
+  lane?: "now" | "next" | "backlog" | null;
   /** Send both null to make it all day. */
   start_min?: number | null;
   end_min?: number | null;

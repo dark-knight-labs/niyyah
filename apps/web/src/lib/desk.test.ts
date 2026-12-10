@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { countdown, isEvening, movePatch, nextPrayer, restoreBody, sortToday, splitDesk } from "@/lib/desk";
+import type { ResolvedDay } from "@/lib/routine";
+import type { ItemData } from "@/lib/vault-types";
+
+const today = "2026-12-10";
+let id = 1;
+function task(over: Partial<ItemData> = {}): ItemData {
+  return {
+    kind: "task", id: id++, key: null, day: today, title: "t", status: "open", done: false, weight: 0, stream: null, products: [], description: "",
+    checklist: [], all_day: true, start_min: null, end_min: null, scheduled_on: today, lane: null, ...over,
+  };
+}
+
+describe("desk: today and the rollover", () => {
+  it("splits today's own items from unfinished earlier ones, events and done ones left out of the rollover", () => {
+    const a = task({ title: "today" });
+    const b = task({ title: "old", day: "2026-12-01", scheduled_on: "2026-12-01" });
+    const c = task({ title: "old done", day: "2026-12-02", scheduled_on: "2026-12-02", done: true, status: "done" });
+    const e: ItemData = { ...task({ title: "event" }), kind: "event", id: null, key: "k" };
+    const s = splitDesk([a, b, c, e], today);
+    expect(s.today.map((i) => i.title)).toEqual(["today"]);
+    expect(s.overdue.map((i) => i.title)).toEqual(["old"]);
+  });
+
+  it("sorts open before done, timed by start, heavier first, and leaves the focus item out", () => {
+    const done = task({ title: "done", status: "done", done: true });
+    const late = task({ title: "late", start_min: 900, end_min: 960, all_day: false });
+    const early = task({ title: "early", start_min: 540, end_min: 600, all_day: false });
+    const heavy = task({ title: "heavy", weight: 3 });
+    const light = task({ title: "light" });
+    const focus = task({ title: "focus" });
+    expect(sortToday([done, light, late, heavy, early, focus], focus.id).map((i) => i.title)).toEqual(["early", "late", "heavy", "light", "done"]);
+  });
+});
+
+describe("desk: undo bodies", () => {
+  it("restores a deleted dated item with its text, stream, tags, notes, sub-tasks, weight and time", () => {
+    const item = task({ title: "Ship", stream: "ops", products: ["dns"], weight: 2, description: "~30m estimate", checklist: [{ id: "1", text: "a", done: true }],
+      all_day: false, start_min: 540, end_min: 600 });
+    expect(restoreBody(item)).toEqual({ text: "Ship", stream: "ops", products: ["dns"], weight: 2, description: "~30m estimate", checklist: [{ text: "a", done: true }],
+      day: today, start_min: 540, end_min: 600 });
+  });
+
+  it("restores an undated pipeline item into its lane, and a finished one as finished", () => {
+    expect(restoreBody(task({ title: "Later", stream: "ops", lane: "backlog", day: null, scheduled_on: null }))).toEqual({ text: "Later", stream: "ops", lane: "backlog" });
+    expect(restoreBody(task({ title: "Done", status: "done", done: true }))).toMatchObject({ status: "done", day: today });
+  });
+});
+
+describe("desk: triage moves and their undo", () => {
+  it("today / tomorrow reschedule and undo back to the old day", () => {
+    const old = task({ day: "2026-12-05", scheduled_on: "2026-12-05" });
+    expect(movePatch(old, "today", today)).toEqual({ patch: { day: today }, undo: { day: "2026-12-05" } });
+    expect(movePatch(task(), "tomorrow", today)).toEqual({ patch: { day: "2026-12-11" }, undo: { day: today } });
+    expect(movePatch(task(), "today", today)).toBeNull();
+  });
+
+  it("this week / someday move into a lane; undo takes a plain task back out onto its day", () => {
+    expect(movePatch(task({ stream: "ops" }), "week", today)).toEqual({ patch: { lane: "now" }, undo: { lane: null, day: today } });
+    expect(movePatch(task({ stream: "ops" }), "someday", today)).toEqual({ patch: { lane: "backlog" }, undo: { lane: null, day: today } });
+    const dated = task({ stream: "ops", lane: "now" });
+    expect(movePatch(dated, "week", today)).toEqual({ patch: { lane: "now" }, undo: { day: today } });
+  });
+
+  it("a pulled pipeline item goes back to its lane on undo", () => {
+    const undated = task({ stream: "ops", lane: "now", day: null, scheduled_on: null });
+    expect(movePatch(undated, "today", today)).toEqual({ patch: { day: today }, undo: { lane: "now" } });
+  });
+
+  it("skip marks a plain task skipped (undo reopens) and sends a pipeline item to Someday", () => {
+    expect(movePatch(task(), "skip", today)).toEqual({ patch: { status: "skipped" }, undo: { status: "open" } });
+    expect(movePatch(task({ stream: "ops", lane: "now" }), "skip", today)).toEqual({ patch: { lane: "backlog" }, undo: { day: today } });
+  });
+});
+
+describe("desk: the prayer strip", () => {
+  const day = { prayers: { fajr: 300, dhuhr: 720, asr: 930, maghrib: 1050, isha: 1140 } } as unknown as ResolvedDay;
+  it("finds the next prayer, and tomorrow's Fajr after Isha", () => {
+    expect(nextPrayer(day, 800)).toEqual({ name: "Asr", at: 930, inMin: 130 });
+    expect(nextPrayer(day, 1200)).toEqual({ name: "Fajr", at: 300, inMin: 540 });
+    expect(countdown(130)).toBe("in 2h 10m");
+    expect(countdown(9)).toBe("in 9m");
+  });
+  it("calls it evening from Maghrib", () => {
+    expect(isEvening(day, 1049)).toBe(false);
+    expect(isEvening(day, 1050)).toBe(true);
+    expect(isEvening(null, 18 * 60)).toBe(true);
+  });
+});

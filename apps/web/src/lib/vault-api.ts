@@ -148,7 +148,8 @@ export const vaultApi = {
   checkHabit: (id: number, day: string, level: HabitLevel | null) => api.put<HabitsData>(`/vault/habits/${id}/check`, { day, level }),
   status: () => api.get<DaysStatusData>("/vault/status"),
   /** Own items and calendar events from `from` to `to` (YYYY-MM-DD, at most 14 days). */
-  items: (from: string, to: string) => api.get<ItemsData>(`/vault/items?from=${from}&to=${to}`),
+  items: (from: string, to: string, overdueBefore?: string) =>
+    api.get<ItemsData>(`/vault/items?from=${from}&to=${to}${overdueBefore ? `&overdue_before=${overdueBefore}` : ""}`),
   addItem: (item: ItemCreate) => api.post<ItemData>("/vault/items", item),
   patchItem: (id: number, change: ItemPatch) => api.patch<ItemData>(`/vault/items/${id}`, change),
   /** Move an own item off `fromDay` the way a task drag always has: its due, scheduled and start dates on that day follow it. */

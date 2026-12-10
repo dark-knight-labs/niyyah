@@ -1851,6 +1851,7 @@
  "GET /api/v1/vault/items": {
   "params": [
    "query:from*",
+   "query:overdue_before",
    "query:to*"
   ],
   "request": null,
@@ -3153,6 +3154,12 @@
           "on": {
            "type": "string"
           },
+          "products": {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
           "stream": {
            "type": "string"
           },
@@ -3930,6 +3937,12 @@
     },
     "end_min": {
      "type": "integer"
+    },
+    "in_log": {
+     "type": "boolean"
+    },
+    "lane": {
+     "type": "string"
     },
     "link": {
      "type": "string"
@@ -7680,6 +7693,9 @@
       },
       "tz": {
        "type": "string"
+      },
+      "week_start": {
+       "type": "integer"
       },
       "weekend_days": {
        "items": {

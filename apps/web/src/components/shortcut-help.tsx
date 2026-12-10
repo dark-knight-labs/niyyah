@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { shortcutsFor, scopeOfPath, SHORTCUTS, ShortcutScope } from "@/lib/shortcuts";
+import { shortcutsFor, scopesOfPath, SHORTCUTS, ShortcutScope } from "@/lib/shortcuts";
 
 interface Props {
   open: boolean;
@@ -16,7 +16,7 @@ interface Props {
  */
 export function ShortcutHelp({ open, onOpenChange, pathname }: Props) {
   const rows = shortcutsFor(pathname);
-  const scopes: ShortcutScope[] = ["Everywhere", ...(scopeOfPath(pathname) ? [scopeOfPath(pathname)!] : [])];
+  const scopes: ShortcutScope[] = ["Everywhere", ...scopesOfPath(pathname)];
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>

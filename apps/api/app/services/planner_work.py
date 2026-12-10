@@ -45,6 +45,11 @@ async def _next_position(db, user_id: int, stream: str) -> int:
     return 0 if top is None else top + 1
 
 
+async def next_position(db, user_id: int, stream: str) -> int:
+    """The end of a stream's pipeline: where an item that joins it goes."""
+    return await _next_position(db, user_id, stream)
+
+
 def _description(text: str) -> str:
     text = text.strip("\n").rstrip()
     if len(text) > MAX_DESCRIPTION_CHARS:

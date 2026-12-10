@@ -714,6 +714,7 @@ class ItemPatchIn(ItemFieldsIn, TaskExtrasIn):
     parent_id: int | None = None  # a piece of another item; send null to unlink
     in_log: bool = False  # the edit comes from the weekly log: #slug in `text` names a product of the stream, `products` must be the stream's, a new stream drops the others
     done_on: date | None = None  # the day a finished item counts for (the weekly log files it there); 422 for an item that is not done
+    lane: Literal["now", "next", "backlog"] | None = None  # moves an open item into this lane of its stream's pipeline, undated; null (with `day`) takes a pipeline item back out
     start_min: int | None = Field(default=None, ge=0, le=1440)  # send both null to make it all day
     end_min: int | None = Field(default=None, ge=0, le=1440)
 

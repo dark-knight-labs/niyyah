@@ -44,7 +44,7 @@ test("weekly log: a captured task appears under its stream, and finishing it cou
     const created = await request.post(`${API}/api/v1/vault/items`, { headers: asDevice, data: { text, stream: stream.slug, client_id: key } });
     expect(created.status()).toBe(201);
 
-    await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens);
+    await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens);
     await page.goto("/plan");
     const log = page.locator("#plan-weekly-log");
     await expect(log.getByRole("heading", { name: /Weekly log/ })).toBeVisible();
@@ -155,7 +155,7 @@ const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay(); // 0 
 
 async function signIn(context: import("@playwright/test").BrowserContext, request: import("@playwright/test").APIRequestContext) {
   const { tokens, as } = await login(request);
-  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens);
+  await context.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens);
   return as;
 }
 

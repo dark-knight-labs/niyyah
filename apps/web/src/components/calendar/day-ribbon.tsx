@@ -40,8 +40,8 @@ export function DayRibbon({ cd, colours, h }: { cd: CalDay; colours: string[]; h
             const w = to - from;
             return (
               <div key={`${index}-${from}`} title={`${blocks.label(block.block)} ${formatMinutes(block.startMin)}–${formatMinutes(block.endMin)}: ${block.what}`}
-                className="absolute h-11 overflow-hidden whitespace-nowrap border-r-2 border-[var(--surface)] px-2 py-1 text-[11.5px] leading-tight text-white [text-shadow:0_1px_1px_rgb(0_0_0/0.28)]"
-                style={{ top: ROW.blocks, left: OFF + from, width: w, background: colours[index] }}>
+                className="absolute h-11 overflow-hidden whitespace-nowrap border-r-2 border-[var(--surface)] px-2 py-1 text-[11.5px] leading-tight ink-on"
+                style={{ top: ROW.blocks, left: OFF + from, width: w, background: colours[index], ["--on" as string]: colours[index] }}>
                 {w >= 44 && <b className="block font-bold">{blocks.label(block.block)}</b>}
                 {w >= 150 && block.what}
               </div>

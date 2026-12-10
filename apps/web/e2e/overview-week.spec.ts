@@ -27,7 +27,7 @@ test.beforeEach(async ({ page, request }) => {
     expect(res.ok()).toBeTruthy();
     tokens = await res.json();
   }
-  await page.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); }, tokens!);
+  await page.addInitScript((t) => { localStorage.setItem("access_token", t.access_token); localStorage.setItem("refresh_token", t.refresh_token); localStorage.setItem("niy-desk-mode", "calendar"); }, tokens!);
 });
 
 const bar = (page: Page) => page.locator("[data-cal-bar]");

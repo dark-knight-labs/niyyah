@@ -14,8 +14,9 @@ import { WeeklyLog } from "@/components/planner/weekly-log";
 import { useAuth } from "@/hooks/use-auth";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
+import { colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
-import { HabitsData, PipelineItemData, StreamChange } from "@/lib/vault-types";
+import { HabitsData, PipelineItemData, QuarterStreamData, StreamChange } from "@/lib/vault-types";
 
 /** A numbered mono strip that titles a section of the sheet. */
 function Strip({ n, title, aside }: { n: string; title: string; aside?: string }) {
@@ -24,6 +25,32 @@ function Strip({ n, title, aside }: { n: string; title: string; aside?: string }
       <span>{n} / {title}</span>
       {aside && <span className="hidden text-xs font-normal normal-case tracking-normal sm:inline">{aside}</span>}
     </h2>
+  );
+}
+
+/** Archived streams, folded away: a quiet count that opens a list where each one is restored to active in one click. */
+function ArchivedStreams({ streams, busy, onRestore }: { streams: QuarterStreamData[]; busy: boolean; onRestore: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!streams.length) return null;
+  return (
+    <section aria-label="Archived streams" data-testid="archived-streams" className="mt-6">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className="mono flex min-h-9 items-center gap-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+        <span aria-hidden="true">{open ? "−" : "+"}</span>Archived streams ({streams.length})
+      </button>
+      {open && (
+        <ul className="mt-1 grid border-t border-[var(--border)]">
+          {streams.map((s) => (
+            <li key={s.stream} data-archived-stream={s.stream} className="flex items-center gap-3 border-b border-[var(--border)] px-1 py-2 text-small">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorVar(s.color) }} aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{s.name}{s.goal.trim() ? <span className="text-[var(--muted-foreground)]"> · {s.goal}</span> : null}</span>
+              <button type="button" disabled={busy} onClick={() => onRestore(s.stream)} aria-label={`Restore ${s.name}`}
+                className="mono min-h-8 border border-[var(--control-border)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-40">Restore</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -169,6 +196,8 @@ export default function PlanPage() {
           </section>
         </>
       )}
+      <ArchivedStreams streams={quarter.streams.filter((s) => s.status === "archived")} busy={busy}
+        onRestore={(id) => void run(() => vaultApi.updateStream(id, { status: "active" })).then((ok) => { if (ok) setMessage("Stream restored"); })} />
 
     </div>
   );

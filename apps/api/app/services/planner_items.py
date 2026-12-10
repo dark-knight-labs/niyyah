@@ -10,7 +10,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.planner import EventOverlay, Task
-from app.services import log_tags, planner_work
+from app.services import log_tags, planner_store, planner_work
 from app.services.planner_day import _known_stream, _label, _task_fields, set_status, slot_on_day
 from app.services.rules import (
     HASHTAG, MAX_DESCRIPTION_CHARS, clean_minutes, clean_status, clean_subtasks, clean_weight, item_status, item_tags,
@@ -116,6 +116,19 @@ async def tasks_in_range(db: AsyncSession, user_id: int, first: date, last: date
 
 async def overlays_for(db: AsyncSession, user_id: int) -> list[EventOverlay]:
     return list((await db.execute(select(EventOverlay).where(EventOverlay.user_id == user_id).order_by(EventOverlay.id))).scalars().all())
+
+
+MAX_OVERDUE = 200
+
+
+async def overdue_tasks(db: AsyncSession, user_id: int, before: date) -> list[dict]:
+    """Unfinished own items scheduled before `before` (the rollover list): open, not done, not in the Done lane, with text, oldest first.
+    Each shows once, on its scheduled date. Week objectives with no item are not items and never show."""
+    rows = (await db.execute(select(Task).where(
+        Task.user_id == user_id, Task.scheduled_on.is_not(None), Task.scheduled_on < before, Task.done.is_(False), Task.status == "open",
+        or_(Task.lane.is_(None), Task.lane != "done"), func.trim(Task.text) != "",
+    ).order_by(Task.scheduled_on, Task.position, Task.id).limit(MAX_OVERDUE))).scalars().all()
+    return [task_item(t, t.scheduled_on) for t in rows if not planner_work.is_objective_only(t)]
 
 
 def key_uid(key: str) -> str | None:
@@ -285,12 +298,63 @@ async def _create_planning(db: AsyncSession, user_id: int, lane: str, fields: di
     return task
 
 
+async def _set_lane(db: AsyncSession, user_id: int, task: Task, lane: str | None, fields: dict, today: date, *, week_start: int) -> None:
+    """`lane` on an edit. A lane (now / next / backlog) takes the item off the calendar into that lane of its stream's pipeline: its
+    scheduled, due and start dates and its time are cleared (This week / Next / Someday). `null` takes a pipeline item back out of the
+    pipeline onto the `day` sent with it (the undo of the move). Open items only; this week's small domino stays a pipeline item."""
+    if lane is not None:
+        if lane not in ("now", "next", "backlog"):
+            raise ValueError(f"cannot move to lane '{lane}'")
+        if fields.get("day") is not None:
+            raise ValueError("send `lane` or `day`, not both")
+        if task.done or task.status != "open":
+            raise ValueError("only an open item can move to a lane")
+        stream = fields["stream"] if "stream" in fields else task.stream
+        if stream is None:
+            raise ValueError("an item in a lane needs a stream")
+        if stream not in await planner_work.pipeline_streams(db, user_id, today):
+            raise ValueError(f"unknown stream '{stream}'")
+        if planner_work.is_planning(task):
+            if "stream" in fields and stream != task.stream:
+                await planner_work.set_row_stream(db, user_id, task, stream, today)
+            if task.lane != lane:
+                streams = await planner_store.streams_for(db, user_id, today)
+                await planner_work.move_and_tick(db, user_id, task, lane, today, streams, week_start=week_start)
+        else:
+            task.stream = stream
+            task.lane = lane
+            task.lane_position = await planner_work.next_position(db, user_id, stream)
+            task.added_on = task.added_on or today
+        fields.pop("stream", None)
+        task.scheduled_on = task.due_on = task.start_on = None
+        task.start_min = task.end_min = None
+        return
+    if not planner_work.is_planning(task):
+        return
+    if fields.get("day") is None:
+        raise ValueError("taking an item out of its lane needs a `day`")
+    if task.focus_week is not None:
+        raise ValueError("this week's small domino stays in its lane")
+    if task.done:
+        raise ValueError("a finished pipeline item stays in Done")
+    task.lane = None
+    task.lane_position = None
+    if task.source_path is None:
+        top = (await db.execute(select(func.max(Task.position)).where(Task.user_id == user_id))).scalar()
+        task.source_path = f"Calendar/Daily/{fields['day'].isoformat()}.md"
+        task.position = 0 if top is None else top + 1
+
+
 async def update_item(db: AsyncSession, user_id: int, task_id: int, fields: dict, today: date, *, week_start: int) -> Task:
     """Change the fields sent. `day` reschedules (scheduled_on; due and start dates stay); a time needs a scheduled day.
+    `lane` moves the item into a pipeline lane, undated, or (null, with `day`) back out of it (see _set_lane).
 
     A pipeline item (an item with a lane) keeps the pipeline's rules: done goes to the Done lane and back to Now (a small
     domino's objective follows), a stream must have a pipeline this quarter, a rename keeps its tags and checkpoint."""
     task = await _own_task(db, user_id, task_id)
+    if "lane" in fields:
+        fields = dict(fields)
+        await _set_lane(db, user_id, task, fields.pop("lane"), fields, today, week_start=week_start)
     planning = planner_work.is_planning(task)
     left_stream = "stream" in fields and fields["stream"] is None and task.stream is not None
     if fields.get("done_on") is not None and not (task.done or fields.get("status") == "done"):
