@@ -150,12 +150,27 @@ export function SweepSheet({ open, onOpenChange, done, openItems, tomorrow, onAr
 const PAGE = 50;
 
 /**
- * The searchable Archive: every archived item, newest first (50 a page, Load more). Search by title, filter by stream. An open item
- * restores to Today or This week; a finished one restores as it was (its day, its lane) or reopens onto Today, so nothing restored is
- * ever left out of every view. Delete for good asks once more. Deleting is only here (and Shift+Backspace on the desk).
+ * Reusable searchable, stream-filterable, offset-paginated Archive Vault.
+ * Rendered inline on /stash (Archived Vault tab) and inside ArchiveSheet when used as a dialog.
  */
-export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChanged }: {
-  open: boolean; onOpenChange: (open: boolean) => void; streams: { id: string; label: string }[]; today: string; week: string; onChanged: () => void;
+export function ArchiveVault({
+  active = true,
+  streams,
+  today,
+  week,
+  autoFocus = false,
+  onChanged,
+  onTotal,
+  onStatus,
+}: {
+  active?: boolean;
+  streams: { id: string; label: string }[];
+  today: string;
+  week: string;
+  autoFocus?: boolean;
+  onChanged?: () => void;
+  onTotal?: (total: number) => void;
+  onStatus?: (message: string) => void;
 }) {
   const [q, setQ] = useState("");
   const [stream, setStream] = useState("");
@@ -164,22 +179,39 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
   const [confirm, setConfirm] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
-  const gen = useRef(0);   // the search a page belongs to: a page for an older search is dropped
+  const gen = useRef(0);
 
-  // The first page for this search (a new search or stream, or reopening, starts again from offset 0).
   useEffect(() => {
-    if (!open) return;
+    if (!active) {
+      gen.current++;
+      setConfirm(null);
+      setData(null);
+      setLoading(false);
+      return;
+    }
     const mine = ++gen.current;
     const t = setTimeout(() => {
       setLoading(true);
-      vaultApi.archive(q, stream || undefined, PAGE, 0).then((d) => { if (mine === gen.current) { setData(d); setError(null); } })
-        .catch((err) => { if (mine === gen.current) setError(err instanceof Error ? err.message : "Could not load the archive"); })
-        .finally(() => { if (mine === gen.current) setLoading(false); });
-    }, 150);
+      vaultApi
+        .archive(q, stream || undefined, PAGE, 0)
+        .then((d) => {
+          if (mine === gen.current) {
+            setData(d);
+            setError(null);
+            if (!q && !stream) onTotal?.(d.total);
+          }
+        })
+        .catch((err) => {
+          if (mine === gen.current) setError(err instanceof Error ? err.message : "Could not load the archive");
+        })
+        .finally(() => {
+          if (mine === gen.current) setLoading(false);
+        });
+    }, 120);
     return () => clearTimeout(t);
-  }, [open, q, stream]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onTotal is optional callback
+  }, [active, q, stream]);
 
-  /** The next page by offset (always `limit` 50, never past the API's 200 cap), appended once per id. */
   async function more() {
     if (!data || loading || busy) return;
     const mine = gen.current;
@@ -195,84 +227,174 @@ export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChang
       setError(null);
     } catch (err) {
       if (mine === gen.current) setError(err instanceof Error ? err.message : "Could not load the archive");
-    } finally { if (mine === gen.current) setLoading(false); }
+    } finally {
+      if (mine === gen.current) setLoading(false);
+    }
   }
 
-  /** Restore or delete one row: on success it leaves the list here (no reload, the loaded pages stay). */
-  async function act(item: ItemData, write: () => Promise<unknown>) {
+  async function act(item: ItemData, write: () => Promise<unknown>, note: string) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
       await write();
       setConfirm(null);
-      setData((cur) => (cur ? { items: cur.items.filter((i) => i.id !== item.id), total: Math.max(0, cur.total - 1) } : cur));
-      onChanged();
-    } catch (err) { setError(err instanceof Error && err.message ? err.message : "Could not save"); } finally { setBusy(false); }
+      setData((cur) => {
+        if (!cur) return cur;
+        const nextTotal = Math.max(0, cur.total - 1);
+        if (!q && !stream) onTotal?.(nextTotal);
+        return { items: cur.items.filter((i) => i.id !== item.id), total: nextTotal };
+      });
+      onStatus?.(note);
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
   }
-  const restore = (i: ItemData, to: "today" | "week" | "as-was" | "reopen") => act(i, () => vaultApi.patchItem(i.id!,
-    to === "as-was" ? { archived: false }
-      : to === "reopen" ? { archived: false, status: "open", day: today }
-        : to === "today" || i.lane ? { archived: false, day: today } : { archived: false, target_week: week }));
+
+  const restore = (i: ItemData, to: "today" | "week" | "as-was" | "reopen") =>
+    act(
+      i,
+      () =>
+        vaultApi.patchItem(
+          i.id!,
+          to === "as-was"
+            ? { archived: false }
+            : to === "reopen"
+              ? { archived: false, status: "open", day: today }
+              : to === "today" || i.lane
+                ? { archived: false, day: today }
+                : { archived: false, target_week: week },
+        ),
+      `Restored: ${i.title}`,
+    );
 
   return (
-    <Dialog.Root open={open} onOpenChange={(o) => {
-      onOpenChange(o);
-      if (!o) { gen.current++; setConfirm(null); setData(null); setLoading(false); }   // closed: the next open starts from the first page
-    }}>
+    <div data-testid="archive-vault">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="mono text-[var(--muted-foreground)]" data-testid="archive-count">
+          Archive{data ? ` · ${data.total}` : ""}
+        </span>
+        <div className="flex min-w-[14rem] flex-1 flex-wrap gap-2">
+          <input
+            autoFocus={autoFocus}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search archived items…"
+            aria-label="Search the archive"
+            maxLength={200}
+            className="min-w-0 flex-1 border-0 border-b border-[var(--control-border)] bg-transparent py-1.5 text-small outline-none focus:border-[var(--accent)]"
+          />
+          <select
+            value={stream}
+            onChange={(e) => setStream(e.target.value)}
+            aria-label="Filter by stream"
+            className="min-h-8 border border-[var(--control-border)] bg-[var(--background)] px-2 text-xs text-[var(--foreground)]"
+          >
+            <option value="">All streams</option>
+            {streams.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </div>
+      </div>
+
+      {error && <p role="alert" className="mt-2 text-small text-[var(--destructive)]">{error}</p>}
+      {data === null ? (
+        <p role="status" className="mt-3 text-small text-[var(--muted-foreground)]">Loading…</p>
+      ) : data.items.length === 0 ? (
+        <p className="mt-4 text-small text-[var(--muted-foreground)]">
+          {q || stream ? "Nothing archived matches." : "Nothing archived yet. Press a on a row on Focus, or run Evening Sweep."}
+        </p>
+      ) : (
+        <ul className="mt-2 grid" data-testid="archive-list">
+          {data.items.map((i) => (
+            <li key={i.id} data-archive-row={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border)] py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className={`block break-words text-small ${i.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{i.title}</span>
+                <span className="font-mono text-micro text-[var(--muted-foreground)]">
+                  {[i.stream ? `@${streams.find((s) => s.id === i.stream)?.label ?? i.stream}` : null, i.archived_at ? `archived ${i.archived_at.slice(0, 10)}` : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </span>
+              <span className="flex flex-wrap gap-1">
+                {i.done || (i.lane && !i.day) ? (
+                  <>
+                    <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "as-was")} aria-label={`Restore: ${i.title}`}>
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      className={`${QUIET_BTN} min-h-7 px-2`}
+                      disabled={busy}
+                      onClick={() => void restore(i, i.done ? "reopen" : "today")}
+                      aria-label={`${i.done ? "Reopen" : "Restore"} to today: ${i.title}`}
+                    >
+                      {i.done ? "Reopen → Today" : "→ Today"}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "today")} aria-label={`Restore to today: ${i.title}`}>
+                      Restore → Today
+                    </button>
+                    {!i.lane && (
+                      <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "week")} aria-label={`Restore to this week: ${i.title}`}>
+                        → Week
+                      </button>
+                    )}
+                  </>
+                )}
+                {confirm === i.id ? (
+                  <button
+                    type="button"
+                    className={`${QUIET_BTN} min-h-7 border-[var(--destructive)] px-2 text-[var(--destructive)]`}
+                    disabled={busy}
+                    onClick={() => void act(i, () => vaultApi.removeItem(i.id!), `Deleted: ${i.title}`)}
+                    aria-label={`Confirm delete: ${i.title}`}
+                  >
+                    Delete for good
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`${QUIET_BTN} min-h-7 px-2 text-[var(--muted-foreground)]`}
+                    disabled={busy}
+                    onClick={() => setConfirm(i.id)}
+                    aria-label={`Delete: ${i.title}`}
+                  >
+                    Delete
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && data.total > data.items.length && (
+        <button type="button" className={`${QUIET_BTN} mt-3`} disabled={loading || busy} onClick={() => void more()} data-testid="archive-more">
+          Load more · {data.total - data.items.length} left
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Modal wrapper around ArchiveVault, preserved for any caller that wants a dialog. */
+export function ArchiveSheet({ open, onOpenChange, streams, today, week, onChanged }: {
+  open: boolean; onOpenChange: (open: boolean) => void; streams: { id: string; label: string }[]; today: string; week: string; onChanged: () => void;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className={OVERLAY} />
         <Dialog.Content data-testid="archive-sheet" data-shortcut-help="" aria-describedby={undefined} className={SHEET}>
-          <div className="mb-3 flex items-center justify-between">
-            <Dialog.Title className="mono text-[var(--muted-foreground)]">Archive{data ? ` · ${data.total}` : ""}</Dialog.Title>
+          <div className="mb-2 flex items-center justify-between">
+            <Dialog.Title className="mono text-[var(--muted-foreground)]">Archive</Dialog.Title>
             <Dialog.Close aria-label="Close" className="mono px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</Dialog.Close>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search archived items…" aria-label="Search the archive" maxLength={200}
-              className="min-w-0 flex-1 border-0 border-b border-[var(--control-border)] bg-transparent py-1.5 text-small outline-none" />
-            <select value={stream} onChange={(e) => setStream(e.target.value)} aria-label="Filter by stream"
-              className="min-h-8 border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-xs text-[var(--foreground)]">
-              <option value="">All streams</option>
-              {streams.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-          </div>
-          {error && <p role="alert" className="mt-2 text-small text-[var(--destructive)]">{error}</p>}
-          {data === null ? <p role="status" className="mt-3 text-small text-[var(--muted-foreground)]">Loading…</p>
-            : data.items.length === 0 ? <p className="mt-4 text-small text-[var(--muted-foreground)]">{q || stream ? "Nothing archived matches." : "Nothing archived yet. Press a on a row, or sweep the day with Shift+A."}</p>
-              : (
-                <ul className="mt-3 grid" data-testid="archive-list">
-                  {data.items.map((i) => (
-                    <li key={i.id} data-archive-row={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border)] py-2">
-                      <span className="min-w-0 flex-1">
-                        <span className={`block break-words text-small ${i.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{i.title}</span>
-                        <span className="font-mono text-micro text-[var(--muted-foreground)]">{[i.stream ? `@${streams.find((s) => s.id === i.stream)?.label ?? i.stream}` : null, i.archived_at ? `archived ${i.archived_at.slice(0, 10)}` : null].filter(Boolean).join(" · ")}</span>
-                      </span>
-                      <span className="flex flex-wrap gap-1">
-                        {i.done || (i.lane && !i.day) ? (
-                          // Finished, or an undated pipeline item: back where it was (its day, its lane), still done; or reopen it onto Today.
-                          <>
-                            <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "as-was")} aria-label={`Restore: ${i.title}`}>Restore</button>
-                            <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, i.done ? "reopen" : "today")} aria-label={`${i.done ? "Reopen" : "Restore"} to today: ${i.title}`}>{i.done ? "Reopen → Today" : "→ Today"}</button>
-                          </>
-                        ) : (
-                          <>
-                            <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "today")} aria-label={`Restore to today: ${i.title}`}>Restore → Today</button>
-                            {!i.lane && <button type="button" className={`${QUIET_BTN} min-h-7 px-2`} disabled={busy} onClick={() => void restore(i, "week")} aria-label={`Restore to this week: ${i.title}`}>→ Week</button>}
-                          </>
-                        )}
-                        {confirm === i.id
-                          ? <button type="button" className={`${QUIET_BTN} min-h-7 border-[var(--destructive)] px-2 text-[var(--destructive)]`} disabled={busy} onClick={() => void act(i, () => vaultApi.removeItem(i.id!))} aria-label={`Confirm delete: ${i.title}`}>Delete for good</button>
-                          : <button type="button" className={`${QUIET_BTN} min-h-7 px-2 text-[var(--muted-foreground)]`} disabled={busy} onClick={() => setConfirm(i.id)} aria-label={`Delete: ${i.title}`}>Delete</button>}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-          {data && data.total > data.items.length && (
-            <button type="button" className={`${QUIET_BTN} mt-3`} disabled={loading || busy} onClick={() => void more()} data-testid="archive-more">
-              Load more · {data.total - data.items.length} left
-            </button>
-          )}
+          <ArchiveVault active={open} autoFocus streams={streams} today={today} week={week} onChanged={onChanged} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

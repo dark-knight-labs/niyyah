@@ -10,33 +10,41 @@ import { logout } from "@/lib/auth";
 import { BlocksProvider } from "@/lib/blocks";
 import {
   Activity,
-  Clock,
+  Archive,
+  CalendarDays,
+  Crosshair,
   ListChecks,
+  LogOut,
   Network,
   Repeat,
   Settings,
-  LogOut,
 } from "lucide-react";
 import { SkinSelect } from "@/components/skin-switch";
 import { ShortcutHelp } from "@/components/shortcut-help";
 import { GlobalCapture } from "@/components/desk/global-capture";
 
 /** Pages that own plain `n` (and the Map, which owns every plain key): the layout's capture keys stand back there. */
-const OWN_N = ["/", "/plan"];
+const OWN_N = ["/", "/calendar", "/plan"];
 
 // Readable without signing in; every other page in this group requires a session.
 const PUBLIC_PATHS = ["/"];
 
 const nav = [
-  { href: "/", label: "Overview", icon: Clock, key: "o" },
+  { href: "/", label: "Focus", icon: Crosshair, key: "f" },
+  { href: "/calendar", label: "Calendar", icon: CalendarDays, key: "c" },
   { href: "/plan", label: "Plan", icon: ListChecks, key: "p" },
   { href: "/habits", label: "Habits", icon: Repeat, key: "h" },
   { href: "/map", label: "Map", icon: Network, key: "m" },
   { href: "/progress", label: "Progress", icon: Activity, key: "r" },
+  { href: "/stash", label: "Stash", icon: Archive, key: "a" },
 ];
 
-/** Settings is in the account menu, not the nav, but "g s" still goes there. */
-const HOTKEYS = [...nav, { href: "/settings", label: "Settings", key: "s" }];
+/** Settings is in the account menu, not the nav, but "g s" still goes there. "g o" stays an alias for Focus. */
+const HOTKEYS = [
+  ...nav,
+  { href: "/", label: "Focus", key: "o" },
+  { href: "/settings", label: "Settings", key: "s" },
+];
 
 /** The ring-and-dot mark: the 24-hour ring with its gap, and the intention at the centre. */
 function NiyyahMark() {
@@ -72,7 +80,7 @@ function AccountMenu({ email }: { email: string }) {
         <span className="grid h-6 w-6 place-items-center border border-[var(--rule)] bg-[var(--muted)] mono text-[var(--foreground)]">{email.slice(0, 1)}</span>
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-30 w-52 border border-[var(--rule)] bg-[var(--surface)] shadow-xl">
+        <div role="menu" className="absolute right-0 top-full z-40 w-52 border border-[var(--rule)] bg-[var(--surface)] shadow-xl">
           <p className="truncate border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--muted-foreground)]">{email}</p>
           <Link href="/settings" role="menuitem" onClick={() => setOpen(false)} className={item}><Settings size={14} aria-hidden="true" />Settings</Link>
           <SkinSelect className="border-b border-[var(--border)]" />
@@ -85,9 +93,9 @@ function AccountMenu({ email }: { email: string }) {
 
 function Brand({ iconOnly = false }: { iconOnly?: boolean }) {
   return (
-    <Link href="/" aria-label="Niyyah" className="flex items-center gap-2.5 border-r border-[var(--border)] px-3 text-[var(--accent)] md:px-4">
+    <Link href="/" aria-label="Niyyah" className="flex items-center gap-2 border-r border-[var(--border)] px-3 text-[var(--accent)] xl:px-4">
       <NiyyahMark />
-      <span className={`${iconOnly ? "hidden md:inline " : ""}font-serif text-lg font-medium leading-none text-[var(--foreground)]`}>Niyyah</span>
+      <span className={`${iconOnly ? "hidden xl:inline " : ""}font-serif text-lg font-medium leading-none text-[var(--foreground)]`}>Niyyah</span>
     </Link>
   );
 }
@@ -104,6 +112,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   /** Quick capture opens from anywhere except over another dialog (the "?" sheet, an item panel, a menu). */
   const openCapture = () => { if (!document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) setCapture(true); };
   const onMap = pathname === "/map";
+  const onCalendar = pathname === "/calendar";
   // "?" lists the keys, except on the Map, which has its own sheet on the same key.
   useHotkeys(user ? {
     ...Object.fromEntries(HOTKEYS.map((item) => [`g ${item.key}`, () => router.push(item.href)])),
@@ -138,7 +147,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen">
-      {/* z-30: above the calendar's sticky day head and all-day row (z-20), so menus opened from the bar in the header paint on top. */}
+      {/* z-30: above sticky calendar headers and all-day rows (z-20), so menus opened from the header paint on top. */}
       <header className="sticky top-0 z-30 flex h-11 items-stretch border-b border-[var(--rule)] bg-[var(--background)]">
         <Brand iconOnly />
         {/* Phones: the page title in place of the nav, which is at the bottom there. */}
@@ -148,18 +157,20 @@ function AppShell({ children }: { children: React.ReactNode }) {
             const active = pathname === item.href;
             return (
               <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} title={`${item.label} (g ${item.key})`} aria-keyshortcuts={`g ${item.key}`}
-                className={`mono flex items-center px-3 ${active ? "text-[var(--foreground)] shadow-[inset_0_-2px_0_var(--accent)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"}`}>
+                className={`mono flex items-center px-2 xl:px-3 ${active ? "text-[var(--foreground)] shadow-[inset_0_-2px_0_var(--accent)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"}`}>
                 {item.label}
               </Link>
             );
           })}
         </nav>
-        {/* Pages put their compact controls here from md up (see PageSlot); the Overview's calendar bar from 1280px. Empty otherwise. */}
+        {/* Pages put their compact controls here from md up (see PageSlot). Empty otherwise. */}
         <div id="page-slot" className="hidden min-w-0 flex-1 items-center justify-end md:flex" />
         <AccountMenu email={user.email} />
       </header>
 
-      <main className="min-w-0 overflow-x-clip px-4 pb-24 pt-4 sm:px-6 md:pb-8">
+      <main className={onCalendar
+        ? "flex h-[calc(100vh-44px)] min-w-0 flex-col overflow-x-clip pb-12 md:pb-0"
+        : "min-w-0 overflow-x-clip px-4 pb-24 pt-4 sm:px-6 md:pb-8"}>
         {children}
       </main>
 
@@ -168,9 +179,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
           const active = pathname === item.href;
           return (
             <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
-              className={`flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 px-2 mono ${active ? "bg-[var(--accent)] text-[var(--accent-fg)]" : "text-[var(--muted-foreground)]"}`}>
-              <item.icon size={17} aria-hidden="true" />
-              {item.label}
+              className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] ${active ? "bg-[var(--accent)] text-[var(--accent-fg)]" : "text-[var(--muted-foreground)]"}`}>
+              <item.icon size={16} aria-hidden="true" />
+              <span className="truncate">{item.label}</span>
             </Link>
           );
         })}

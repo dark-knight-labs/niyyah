@@ -162,40 +162,31 @@ test("Damex is the default skin: exact light and night tokens, every desk text n
   }
 });
 
-test("the Quiet Focus Desk is the default; w / l / v open drawers; Calendar is one click away, remembered, and f comes back", async ({ page }) => {
+test("Focus desk is ultra-clean on / with This Week forward; Calendar is on /calendar via nav or d, g f / g o comes back", async ({ page }) => {
   await openDesk(page);
   await expect(page.locator("[data-cal-view]")).toHaveCount(0);
   await expect(page.locator("#desk-capture")).toHaveAttribute("placeholder", /e\.g\. Ship DNS probe @burak #ops tmr !2 ~30m/);
   await expect(page.getByTestId("next-prayer")).toBeVisible();
+  await expect(page.getByTestId("focus-this-week")).toBeVisible();
   for (const id of ["week", "log", "votes"]) await expect(page.getByTestId(`drawer-${id}`)).toHaveCount(0);
   await blur(page);
-  await page.keyboard.press("w");
-  await expect(page.getByTestId("drawer-week")).toBeVisible();
-  await page.keyboard.press("l");
-  await expect(page.getByTestId("drawer-log")).toBeVisible();
-  await expect(page.getByTestId("drawer-week")).toHaveCount(0);
-  await page.keyboard.press("v");
-  await expect(page.getByTestId("drawer-votes")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("drawer-votes")).toHaveCount(0);
-  // g p still navigates next to the desk's keys, and back.
+  // g p navigates to Plan, g c to Calendar, g f and g o come back to Focus.
   await page.keyboard.press("g");
   await page.keyboard.press("p");
   await expect(page).toHaveURL(/\/plan$/);
-  await openDesk(page);
-
-  await page.getByTestId("desk-mode").getByRole("button", { name: "Show full Calendar" }).click();
-  await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
-  expect(await page.evaluate(() => localStorage.getItem("niy-desk-mode"))).toBe("calendar");
-  await page.reload();
-  await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
-  await page.locator("body").click({ position: { x: 5, y: 400 } });
+  await page.keyboard.press("g");
   await page.keyboard.press("f");
+  await expect(page).toHaveURL(/\/$/);
   await expect(desk(page)).toBeVisible();
+
   await blur(page);
   await page.keyboard.press("d");
+  await expect(page).toHaveURL(/\/calendar$/);
   await expect(page.locator("[data-cal-view]")).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId("desk-mode").getByRole("button", { name: "Show Focus desk" }).click();
+  await page.locator("body").click({ position: { x: 5, y: 400 } });
+  await page.keyboard.press("g");
+  await page.keyboard.press("o");
+  await expect(page).toHaveURL(/\/$/);
   await expect(desk(page)).toBeVisible();
 });
 
@@ -256,23 +247,26 @@ test("global quick capture: c on any page, live pills, manual When never snaps b
   }
 });
 
-test("overdue rollover: unfinished earlier items show once, Today pulls one in, Undo puts it back, Skip clears it", async ({ page, request }) => {
+test("overdue rollover: Focus shows a quiet Stash link; Stash pulls one to Today, Undo puts it back, Skip clears it", async ({ page, request }) => {
   const title = uniq("Left from Monday");
   await addItem(request, { day: isoIn(-3), text: title });
   try {
     await openDesk(page);
-    const roll = page.getByTestId("rollover");
+    const hint = page.getByTestId("overdue-hint");
+    await expect(hint).toContainText("overdue from earlier");
+    await hint.getByRole("link", { name: /Stash/ }).click();
+    await expect(page).toHaveURL(/\/stash/);
+    const roll = page.getByTestId("stash-overdue");
     await expect(roll).toContainText("unfinished from earlier");
     const line = roll.locator("[data-rollover-row]", { hasText: title });
     await expect(line).toBeVisible();
     await line.getByRole("button", { name: `Today: ${title}` }).click();
-    await expect(row(page, title)).toBeVisible();
     await expect(roll.locator("[data-rollover-row]", { hasText: title })).toHaveCount(0);
     await expect.poll(async () => (await getItem(request, title))?.scheduled_on).toBe(isoIn(0));
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
-    await expect(page.getByTestId("rollover").locator("[data-rollover-row]", { hasText: title })).toBeVisible();
+    await expect(roll.locator("[data-rollover-row]", { hasText: title })).toBeVisible();
     await expect.poll(async () => (await getItem(request, title))?.scheduled_on).toBe(isoIn(-3));
-    await page.getByTestId("rollover").getByRole("button", { name: `Skip: ${title}` }).click();
+    await roll.getByRole("button", { name: `Skip: ${title}` }).click();
     await expect(page.locator("[data-rollover-row]", { hasText: title })).toHaveCount(0);
     await expect.poll(async () => (await getItem(request, title))?.status).toBe("skipped");
   } finally {
@@ -415,13 +409,14 @@ test("undo puts back the time, the lane and an old day: timed task to This week,
     expect(await getItem(request, done)).toMatchObject({ status: "done", scheduled_on: isoIn(0), lane: null });
     await page.getByTestId("focus-card").getByRole("button", { name: "Clear focus" }).click();
 
-    // A 20-day-old rollover item pulled onto today: Undo puts it back on its own day (the PATCH takes any past day).
-    const line = page.getByTestId("rollover").locator("[data-rollover-row]", { hasText: old });
+    // A 20-day-old rollover item pulled onto today from Stash: Undo puts it back on its own day (the PATCH takes any past day).
+    await page.goto("/stash?tab=overdue");
+    const line = page.getByTestId("stash-overdue").locator("[data-rollover-row]", { hasText: old });
+    await expect(line).toBeVisible({ timeout: 30_000 });
     await line.getByRole("button", { name: `Today: ${old}` }).click();
-    await expect(row(page, old)).toBeVisible();
     await expect(toast).toContainText(`Today: ${old}`);
     await toast.getByRole("button", { name: /Undo/ }).click();
-    await expect(page.getByTestId("rollover").locator("[data-rollover-row]", { hasText: old })).toBeVisible();
+    await expect(page.getByTestId("stash-overdue").locator("[data-rollover-row]", { hasText: old })).toBeVisible();
     expect((await getItem(request, old, isoIn(-21), isoIn(-14)))?.scheduled_on).toBe(isoIn(-20));
     await expect(page.getByText(/Could not undo/)).toHaveCount(0);
   } finally {

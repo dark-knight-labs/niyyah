@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Star, X } from "lucide-react";
+import { Archive, Copy, Star, X } from "lucide-react";
 import { useState } from "react";
 import { Checklist } from "@/components/planner/checklist";
 import { Pick } from "@/components/planner/pick";
@@ -27,11 +27,17 @@ interface Props {
   onChanged?: () => void;
   /** An own item was moved to another day: the card follows it there. */
   onMoved?: (day: string) => void;
-  /** One column (a narrow side panel or sheet) instead of two side by side from md up. */
+  /** Archive an own item (with parent Undo support). */
+  onArchive?: (item: ItemData) => Promise<void> | void;
+  /** Duplicate an own item or Google event. */
+  onDuplicate?: (item: ItemData) => Promise<void> | void;
+  /** Delete an own item (with parent Undo support). */
+  onDelete?: (item: ItemData) => Promise<void> | void;
+  /** One column (a narrow side panel or popover) instead of two side by side from md up. */
   stacked?: boolean;
 }
 
-const action = "mono inline-flex min-h-8 items-center gap-1.5 border border-[var(--rule)] px-3 hover:bg-[var(--muted)]";
+const action = "mono inline-flex min-h-8 items-center gap-1.5 border border-[var(--control-border)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-45";
 const seg = "mono min-h-7 px-2.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]";
 const STATUSES: { value: ItemStatus; label: string }[] = [{ value: "open", label: "Open" }, { value: "done", label: "Done" }, { value: "skipped", label: "Skipped" }];
 const toMin = (hhmm: string) => (/^\d{2}:\d{2}$/.test(hhmm) ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)) : null);
@@ -41,7 +47,7 @@ const cleanTag = (raw: string) => raw.trim().replace(/^#/, "").toLowerCase().rep
 /** A segmented row of choices, one pressed. */
 function Segments<T extends string | number>({ value, options, label: name, onChange }: { value: T; options: { value: T; label: string; aria?: string }[]; label: string; onChange: (v: T) => void }) {
   return (
-    <span role="group" aria-label={name} className="inline-flex w-fit border border-[var(--rule)]">
+    <span role="group" aria-label={name} className="inline-flex w-fit border border-[var(--control-border)]">
       {options.map((o) => (
         <button key={String(o.value)} type="button" aria-pressed={o.value === value} aria-label={o.aria} onClick={() => o.value !== value && onChange(o.value)} className={seg}>{o.label}</button>
       ))}
@@ -59,7 +65,7 @@ function TimeRange({ start, end, onSave }: { start: number; end: number; onSave:
     if (s === null || e === null || e <= s) { setFrom(hhmm(start)); setTo(hhmm(end)); return; }
     if (s !== start || e !== end) onSave(s, e);
   };
-  const field = "mono min-h-7 border border-[var(--rule)] bg-[var(--surface)] px-1.5";
+  const field = "mono min-h-7 border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-[var(--foreground)]";
   return (
     <span className="inline-flex items-center gap-1.5" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commit(); }}>
       <input type="time" value={from} onChange={(e) => setFrom(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} aria-label="Start time" className={field} />
@@ -71,12 +77,13 @@ function TimeRange({ start, end, onSave }: { start: number; end: number; onSave:
 
 /**
  * The details card of any item, own task or calendar event: status, weight, stream, tags, sub-tasks and notes for both.
- * An own item also has its title, day, time and Delete; a calendar item's title and time stay its calendar's.
+ * An own item also has its title, day, time, Duplicate, Archive and Delete; a calendar item's title and time stay its calendar's.
  */
-export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChanged, onMoved, stacked = false }: Props) {
+export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChanged, onMoved, onArchive, onDuplicate, onDelete, stacked = false }: Props) {
   const [newTag, setNewTag] = useState("");
   const [asked, setAsked] = useState(false);
   const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
   const [gone, setGone] = useState<string | null>(null);
   const own = item.kind === "task";
   const day = item.day ?? "";
@@ -106,6 +113,12 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
     }
   }
 
+  async function duplicate() {
+    if (!onDuplicate || duplicating) return;
+    setDuplicating(true);
+    try { await onDuplicate(item); } finally { setDuplicating(false); }
+  }
+
   function addTag() {
     const w = cleanTag(newTag);
     setNewTag("");
@@ -117,7 +130,7 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2">
         <p className="mono flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
           <span className="min-w-0 truncate">{own ? "Task" : `Event · ${item.calendar ?? "calendar"}`} · {fmtDay(day, { weekday: "short", day: "numeric", month: "short" })} · {when}</span>
-          <button type="button" onClick={onClose} aria-label="Close details" title="Close" className="grid h-6 w-6 shrink-0 place-items-center hover:text-[var(--foreground)]"><X size={14} aria-hidden="true" /></button>
+          <button type="button" onClick={onClose} aria-label="Close details" title="Close" className="grid h-6 w-6 shrink-0 place-items-center hover:bg-[var(--muted)] hover:text-[var(--foreground)]"><X size={14} aria-hidden="true" /></button>
         </p>
         {own
           ? <TitleField key={`${ref}-${item.title}`} value={item.title} busy={false} onSave={(text) => void items.patch(item, { text }).then(after)} />
@@ -146,7 +159,7 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
           {own ? (
             <div className="grid gap-1.5">
               <input type="date" value={day} aria-label="Day" onChange={(e) => { const to = e.target.value; if (to && to !== day) { onMoved?.(to); void items.move(item, day, to).then(after); } }}
-                className="mono min-h-7 w-fit border border-[var(--rule)] bg-[var(--surface)] px-1.5" />
+                className="mono min-h-7 w-fit border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-[var(--foreground)]" />
               <div className="flex flex-wrap items-center gap-2">
                 <Segments value={timed ? "timed" : "all"} label="When" options={[{ value: "all", label: "All day" }, { value: "timed", label: "Timed" }]}
                   onChange={(v) => void (v === "all" ? items.patch(item, { start_min: null, end_min: null }) : items.patch(item, { day, start_min: 9 * 60, end_min: 10 * 60 })).then(after)} />
@@ -172,19 +185,25 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
           <span className={label}>Tags</span>
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tags">
             {tags.map((t) => (
-              <span key={t} data-tag={t} className="mono inline-flex items-center border border-[var(--rule)] text-[var(--muted-foreground)]">
+              <span key={t} data-tag={t} className="mono inline-flex items-center border border-[var(--control-border)] text-[var(--muted-foreground)]">
                 <span className="px-1.5 py-0.5">#{t}</span>
                 <button type="button" aria-label={`Remove tag ${t}`} onClick={() => void save({ products: tags.filter((x) => x !== t) })} className="px-1.5 py-0.5 hover:text-[var(--destructive)]">×</button>
               </span>
             ))}
             <input value={newTag} placeholder="+ tag" aria-label="Add a tag" maxLength={30} onChange={(e) => setNewTag(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } }}
-              className="mono w-24 border-0 border-b border-[var(--rule)] bg-transparent py-0.5 outline-none focus:border-[var(--accent)]" />
+              className="mono w-24 border-0 border-b border-[var(--control-border)] bg-transparent py-0.5 outline-none focus:border-[var(--accent)]" />
           </div>
         </div>
         {!own && item.location && item.location !== item.meeting_url && <p className="text-[var(--muted-foreground)]">{item.location}</p>}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           <button type="button" aria-pressed={pinned} onClick={onPin} className={`${action} ${pinned ? "text-[var(--accent)]" : ""}`}><Star size={12} aria-hidden="true" className={pinned ? "fill-[var(--accent)]" : ""} />{pinned ? "Important" : "Mark important"}</button>
+          {own && onDuplicate && (
+            <button type="button" disabled={duplicating} onClick={() => void duplicate()} className={action}><Copy size={12} aria-hidden="true" />Duplicate</button>
+          )}
+          {own && onArchive && (
+            <button type="button" onClick={() => { onClose(); void onArchive(item); }} className={action}><Archive size={12} aria-hidden="true" />Archive</button>
+          )}
           {own && item.id !== null && item.lane && <Link href={`/map?board=life&node=task:${item.id}`} className={`${action} text-[var(--accent)]`}>Show on map</Link>}
           {item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noopener noreferrer" className={`${action} text-[var(--accent)]`}>Join {meetingName(item.meeting_url)}</a>}
           {!own && item.event_id && (
@@ -192,7 +211,17 @@ export function ItemCard({ item, streams, items, pinned, onPin, onClose, onChang
               className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>{removing === "ask" ? "Confirm delete" : "Delete Google event"}</button>
           )}
           {own && (
-            <button type="button" onClick={() => (asked ? (onClose(), void items.remove(item).then(after)) : setAsked(true))} onBlur={() => setAsked(false)}
+            <button type="button"
+              onClick={() => {
+                if (asked) {
+                  onClose();
+                  if (onDelete) void onDelete(item);
+                  else void items.remove(item).then(after);
+                } else {
+                  setAsked(true);
+                }
+              }}
+              onBlur={() => setAsked(false)}
               className={`${action} border-[var(--destructive)] text-[var(--destructive)]`}>{asked ? "Confirm delete" : "Delete"}</button>
           )}
         </div>
