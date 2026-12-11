@@ -5,7 +5,9 @@
 //! { "streams": [{"slug": "kahf", "name": "Kahf", "color": "violet", "products": []},
 //!               {"slug": "alisha", "name": "Alisha Noor", "color": "rose", "products": [{"slug": "cart", "name": "Cart"}]}] }
 //! ```
-//! A stream has no short name: show `name`. The deprecated top-level `blocks`, `products` and `day` are ignored.
+//! A stream has no short name: show `name`. The deprecated flat `products` and `day` are ignored. `blocks` (today's
+//! schedule rows, `{block, start, end, what, stream}`) is read only for the panel's NOW / NEXT strip; captures are
+//! never filed by block.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -22,6 +24,32 @@ where
 pub struct Options {
     #[serde(default, deserialize_with = "nullable")]
     pub streams: Vec<StreamOption>,
+    /// Today's schedule (weekday or weekend rows). Rows that are not objects are skipped.
+    #[serde(default, deserialize_with = "lenient_blocks")]
+    pub blocks: Vec<ScheduleBlock>,
+}
+
+/// One schedule row. `start` and `end` are "HH:MM" or a prayer name such as "fajr" (the panel skips those).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleBlock {
+    #[serde(default, deserialize_with = "nullable")]
+    pub block: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub start: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub end: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub what: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub stream: String,
+}
+
+/// At most this many schedule rows are kept (a real day has a dozen).
+const MAX_BLOCKS: usize = 64;
+
+fn lenient_blocks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ScheduleBlock>, D::Error> {
+    let raw: Vec<serde_json::Value> = nullable(d)?;
+    Ok(raw.into_iter().filter_map(|v| serde_json::from_value(v).ok()).take(MAX_BLOCKS).collect())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +86,16 @@ pub struct PickerStream {
 }
 
 impl Options {
+    /// Today's schedule rows for the NOW / NEXT strip: rows with a start and an end, texts trimmed and capped.
+    pub fn schedule(&self) -> Vec<ScheduleBlock> {
+        let cap = |s: &str| s.trim().chars().take(120).collect::<String>();
+        self.blocks
+            .iter()
+            .filter(|b| !b.start.trim().is_empty() && !b.end.trim().is_empty())
+            .map(|b| ScheduleBlock { block: cap(&b.block), start: cap(&b.start), end: cap(&b.end), what: cap(&b.what), stream: cap(&b.stream) })
+            .collect()
+    }
+
     /// Streams for the picker, in server order, one per slug.
     pub fn picker(&self) -> Vec<PickerStream> {
         let mut out: Vec<PickerStream> = Vec::new();
@@ -108,6 +146,22 @@ mod tests {
         )
         .unwrap();
         assert!(o.picker()[0].products.is_empty(), "the flat products list is no longer read");
+        assert_eq!(o.schedule(), vec![ScheduleBlock { block: "OT".into(), start: "06:00".into(), end: "10:00".into(), what: "w".into(), stream: String::new() }],
+                   "blocks feed only the NOW / NEXT strip");
+    }
+
+    #[test]
+    fn schedule_rows_tolerate_junk() {
+        let o: Options = serde_json::from_str(
+            r#"{"blocks":["x", 3, null, {"block":"OT","start":"06:00","end":null,"what":"no end"},
+                          {"block":" DW ","start":"fajr","end":"07:30","what":" Deep work ","stream":null}]}"#,
+        )
+        .unwrap();
+        let rows = o.schedule();
+        assert_eq!(rows.len(), 1, "non-objects and rows without an end are skipped: {rows:?}");
+        assert_eq!((rows[0].block.as_str(), rows[0].what.as_str(), rows[0].stream.as_str()), ("DW", "Deep work", ""));
+        let none: Options = serde_json::from_str(r#"{"blocks":null}"#).unwrap();
+        assert!(none.schedule().is_empty());
     }
 
     #[test]

@@ -275,9 +275,19 @@ test('record: countdown capped at its length; window names only in the local fie
 test('no window name leaves the Mac: syncable record and capture payload carry none', () => {
   let s = T.newSession(task, safari, [notes], 'up', 0, 0);
   s = T.focusTick(s, 5000);
+  // A task as the panel keeps it, with every local-only field a focus can leave on it.
+  const local = {...task, link: 'https://example.com/a', trackedMs: 5000, startedAt: 1, domino: '2026-12-11',
+    primary: safari, allowed: [notes], session: s, sync: {name: 'x'}};
   const wire = JSON.stringify([T.syncable(T.focusRecord(s, 9)), T.captureFor(task.name, 'kahf', ['dns'], task.id)]);
   for (const secret of ['Safari', 'Quarterly report', 'Notes', 'Outline', 'com.apple', 'window', '"app"', 'title', 'bundle']) {
     assert.equal(wire.includes(secret), false, secret + ' leaked: ' + wire);
+  }
+  // What the sync sends (a capture with extras, a task change) carries no focus data at all, not even counts.
+  const synced = JSON.stringify([T.captureFor(local.name, 'kahf', [], local.id, local, 10),
+    T.changeFor(T.syncView({...local, startedAt: undefined}), local, 10)]);
+  for (const secret of ['Safari', 'Quarterly report', 'Notes', 'Outline', 'com.apple', 'window', '"app"', 'title', 'bundle',
+    'domino', 'session', 'primary', 'allowed', 'sync', 'away']) {
+    assert.equal(synced.includes(secret), false, secret + ' leaked: ' + synced);
   }
   assert.ok(wire.includes('Write the report') && wire.includes('duration_ms'));
 });
@@ -308,4 +318,138 @@ test('readFocusOptions: one primary, allowed never includes it, minutes clamped,
   assert.equal(T.readFocusOptions(windows, 0, [], 'down', 'x').minutes, 25, 'a bad number falls back to 25');
   assert.equal(T.readFocusOptions(windows, 7, [], 'up', 1), null, 'no valid primary, no focus');
   assert.equal(T.readFocusOptions([], 0, [], 'up', 1), null);
+});
+
+// ---- Two-way sync ----------------------------------------------------------------------------------------
+
+const ID = '3f2b8c1e-6a0d-4a5e-9d57-1c2f0b7a9e11';
+
+test('captureFor with a task sends its extras; a running timer is "banked so far, running since now"', () => {
+  const t = {id: ID, name: 'Call', link: 'https://example.com/a', deadlineAt: 1764610200000, trackedMs: 90999, startedAt: 5};
+  assert.deepEqual(T.captureFor('Call', 'kahf', ['dns', 'dns'], ID, t, 1000), {
+    text: 'Call', stream: 'kahf', products: ['dns'], client_id: ID, link: 'https://example.com/a',
+    deadline_at_ms: 1764610200000, tracked_ms: 90999, timer_started_at_ms: 1000, done: false,
+  });
+  const idle = T.captureFor('Call', 'kahf', [], ID, {id: ID, name: 'Call', link: 'javascript:alert(1)'}, 1000);
+  assert.deepEqual([idle.link, idle.deadline_at_ms, idle.tracked_ms, idle.timer_started_at_ms], [null, null, 0, null]);
+  assert.deepEqual(T.captureFor('Call', 'kahf', [], ID), {text: 'Call', stream: 'kahf', products: [], client_id: ID}, 'no task: the plain capture');
+  const doneRunning = T.taskExtras({done: true, startedAt: 5, trackedMs: 1}, 9);
+  assert.equal(doneRunning.timer_started_at_ms, null, 'a done task never sends a running timer');
+  assert.equal(doneRunning.done, true, 'ticked before it was filed: born done');
+});
+
+test('changeFor: only what changed; timer state goes out on start, stop and done; tracked time alone never does', () => {
+  const t = {id: ID, name: 'Call', done: false, link: null, deadlineAt: null, trackedMs: 1000};
+  const base = T.syncView(t);
+  assert.equal(T.changeFor(base, {...t, trackedMs: 99000}, 5), null, 'a ticking clock is not a change');
+  assert.equal(T.changeFor(undefined, t, 5), null, 'no baseline: nothing is guessed');
+  assert.deepEqual(T.changeFor(base, {...t, name: 'Call the bank'}, 5), {text: 'Call the bank'});
+  assert.equal(T.changeFor(base, {...t, name: '  '}, 5), null, 'an empty name is never sent');
+  assert.deepEqual(T.changeFor(base, {...t, link: 'https://example.com/x', deadlineAt: 7}, 5), {link: 'https://example.com/x', deadline_at_ms: 7});
+  assert.deepEqual(T.changeFor(base, {...t, startedAt: 3, trackedMs: 61500}, 5000), {tracked_ms: 61500, timer_started_at_ms: 5000}, 'start');
+  const running = T.syncView({...t, startedAt: 3});
+  assert.deepEqual(T.changeFor(running, {...t, trackedMs: 62000}, 6000), {tracked_ms: 62000, timer_started_at_ms: null}, 'pause or stop');
+  assert.deepEqual(T.changeFor(running, {...t, done: true, trackedMs: 63000}, 7000), {done: true, tracked_ms: 63000, timer_started_at_ms: null}, 'done stops it');
+  assert.deepEqual(T.changeFor(T.syncView({...t, done: true}), t, 8), {done: false, tracked_ms: 1000, timer_started_at_ms: null}, 'reopen');
+  assert.deepEqual(T.changeFor(T.syncView({...t, link: 'https://a.example/'}), t, 8), {link: null}, 'a removed link is cleared');
+  assert.deepEqual(T.changeFor(base, {...t, deadlineAt: -5}, 8), null, 'a pre-1970 deadline is no deadline, never sent');
+  const full = T.changeFor({}, {...t, link: 'https://example.com/a'}, 9);
+  assert.deepEqual(full, {text: 'Call', done: false, link: 'https://example.com/a', tracked_ms: 1000, timer_started_at_ms: null},
+    'an empty baseline resends the whole state (after a refusal)');
+});
+
+const remoteTask = extra => ({client_id: ID, text: 'Call', status: 'open', done: false, link: null, deadline_at: null,
+  tracked_seconds: 1, timer_started_at: null, stream: 'kahf', ...extra});
+
+test('mergeRemote: web edits land, and the merged task will not echo them back', () => {
+  const t = {id: ID, name: 'Call', done: false, link: null, deadlineAt: null, trackedMs: 1000, filed: true};
+  t.sync = T.syncView(t);
+  const other = {id: 'b', name: 'Other', done: false};
+  const out = T.mergeRemote([t, other], [remoteTask({text: 'Call the bank', link: 'https://example.com/w', deadline_at: '2026-12-01T11:30:00Z', tracked_seconds: 600})], {now: 0});
+  assert.equal(out.changed, true);
+  const m = out.tasks.find(x => x.id === ID);
+  assert.deepEqual([m.name, m.link, m.deadlineAt, m.trackedMs], ['Call the bank', 'https://example.com/w', Date.parse('2026-12-01T11:30:00Z'), 600000]);
+  assert.equal(T.changeFor(m.sync, m, 1), null, 'no echo');
+  assert.equal(out.tasks[1], other, 'untouched tasks are the same objects');
+  assert.deepEqual(out.fixes, []);
+  const again = T.mergeRemote(out.tasks, [remoteTask({text: 'Call the bank', link: 'https://example.com/w', deadline_at: '2026-12-01T11:30:00Z', tracked_seconds: 600})], {now: 0});
+  assert.equal(again.changed, false);
+  assert.equal(again.tasks, out.tasks, 'nothing new: the same array');
+});
+
+test('mergeRemote: a ticking local timer and a focused task keep their clock and done state', () => {
+  const running = {id: ID, name: 'Call', done: false, trackedMs: 50000, startedAt: 1, filed: true};
+  running.sync = T.syncView(running);
+  const out = T.mergeRemote([running], [remoteTask({text: 'Renamed', done: true, status: 'done', tracked_seconds: 3})], {now: 0});
+  const m = out.tasks[0];
+  assert.deepEqual([m.name, m.done, m.trackedMs, m.startedAt], ['Renamed', false, 50000, 1]);
+  const paused = {id: ID, name: 'Call', done: false, trackedMs: 50000, filed: true};
+  const f = T.mergeRemote([paused], [remoteTask({done: true, tracked_seconds: 3})], {now: 0, focusId: ID}).tasks[0];
+  assert.deepEqual([f.done, f.trackedMs], [false, 50000], 'a paused focus is not finished from the web');
+});
+
+test('mergeRemote: unsent local changes win; done moves down, reopen moves up; small clock noise is ignored', () => {
+  const a = {id: ID, name: 'Local name', done: false, trackedMs: 1000};
+  assert.equal(T.mergeRemote([a], [remoteTask({text: 'Web name'})], {skip: new Set([ID])}).changed, false);
+  const b = {id: 'b', name: 'B', done: false};
+  const done = T.mergeRemote([a, b], [remoteTask({done: true, status: 'done', tracked_seconds: 1})], {now: 0}).tasks;
+  assert.deepEqual(done.map(x => x.id), ['b', ID]);
+  assert.equal(done[1].trackedMs, 1000, 'under a second apart: the local value stays');
+  const reopened = T.mergeRemote([b, {...a, done: true}], [remoteTask({done: false})], {now: 0}).tasks;
+  assert.deepEqual(reopened.map(x => [x.id, x.done]), [['b', false], [ID, false]]);
+});
+
+test('mergeRemote: a stale running timer in Niyyah is stopped; a lost open task comes back; done ones and strangers do not', () => {
+  const stopped = {id: ID, name: 'Call', done: false, trackedMs: 7000};
+  const out = T.mergeRemote([stopped], [remoteTask({tracked_seconds: 7, timer_started_at: '2026-12-01T09:00:00Z'})], {now: Date.parse('2026-12-01T10:00:00Z')});
+  assert.deepEqual(out.fixes, [{id: ID, change: {tracked_ms: 7000, timer_started_at_ms: null}}]);
+  assert.equal(out.tasks[0].trackedMs, 7000, 'the hour since is not credited');
+  const back = T.mergeRemote([], [remoteTask({text: 'Lost', tracked_seconds: 30}), remoteTask({client_id: 'x', done: true, status: 'done'}),
+    remoteTask({client_id: 'y', text: ''}), {nonsense: true}, null], {now: 0});
+  assert.deepEqual(back.tasks.map(x => [x.id, x.name, x.trackedMs, x.filed]), [[ID, 'Lost', 30000, true]]);
+  assert.equal(T.mergeRemote([], 'junk').changed, false);
+});
+
+// ---- Stay on track ------------------------------------------------------------------------------------------
+
+const day = [
+  {block: 'OT', start: '06:00', end: '10:00', what: 'Deep work'},
+  {block: 'DW', start: '10:00', end: '11:30', what: 'Admin'},
+  {block: 'FJ', start: 'fajr', end: '06:00', what: 'Prayer'},
+  {block: 'SL', start: '22:30', end: '05:30', what: 'Sleep'},
+];
+
+test('scheduleNow: the block now with minutes left, the next one; prayer-name slots skipped; midnight wraps', () => {
+  assert.deepEqual(T.scheduleLines(T.scheduleNow(day, 9 * 60 + 18)), {now: 'NOW · OT — Deep work · 42m left', next: 'NEXT · DW — Admin · in 42m'});
+  const gap = T.scheduleNow(day, 12 * 60);
+  assert.equal(gap.now, null, 'no block at noon');
+  assert.equal(T.scheduleLines(gap).next, 'NEXT · SL — Sleep · in 10h 30m');
+  assert.equal(T.scheduleLines(T.scheduleNow(day, 23 * 60)).now, 'NOW · SL — Sleep · 6h 30m left');
+  assert.equal(T.scheduleLines(T.scheduleNow(day, 2 * 60)).now, 'NOW · SL — Sleep · 3h 30m left', 'after midnight');
+  assert.equal(T.scheduleLines(T.scheduleNow(day, 2 * 60)).next, 'NEXT · OT — Deep work · in 4h 00m');
+  assert.deepEqual(T.scheduleLines(T.scheduleNow([], 600)), {now: '', next: ''}, 'nothing: the strip hides');
+  assert.deepEqual(T.scheduleLines(T.scheduleNow('junk', 600)), {now: '', next: ''});
+  assert.deepEqual(T.scheduleLines(T.scheduleNow([{start: '9:00', end: '9:30'}], 9 * 60 + 10)).now, 'NOW · Block · 20m left');
+  for (const bad of ['24:00', '7', '07:60', 'asr', '', null]) assert.equal(T.clockMinutes(bad), null, String(bad));
+});
+
+test('Small Domino: one star a day, pinned first, never moved or jumped over; unstar; not for done tasks', () => {
+  const today = '2026-12-11';
+  const list = [{id: 'a', name: 'A'}, {id: 'b', name: 'B'}, {id: 'c', name: 'C'}, {id: 'd', name: 'D', done: true}];
+  const pinned = T.pinDomino(list, 'c', today);
+  assert.deepEqual(pinned.map(x => x.id), ['c', 'a', 'b', 'd']);
+  assert.equal(T.dominoOf(pinned, today).id, 'c');
+  const moved = T.pinDomino(pinned, 'b', today);
+  assert.deepEqual(moved.map(x => [x.id, x.domino ?? null]), [['b', today], ['c', null], ['a', null], ['d', null]], 'one star only');
+  assert.equal(T.moveTask(moved, 'b', 'a', true, today), moved, 'the domino does not move');
+  assert.deepEqual(T.moveTask(moved, 'a', 'b', false, today).map(x => x.id), ['b', 'a', 'c', 'd'], 'nothing jumps above it');
+  assert.equal(T.moveBy(moved, 'c', -1, today).map(x => x.id).join(), 'b,c,a,d', 'Alt+Up stops under it');
+  assert.equal(T.dominoOf(T.pinDomino(moved, 'b', today), today), undefined, 'starring again takes the star off');
+  assert.equal(T.pinDomino(list, 'd', today), list, 'a done task cannot be starred');
+  assert.equal(T.isDomino(moved[0], '2026-12-12'), false, 'a star is for one day');
+  assert.deepEqual(T.moveTask(moved, 'a', 'b', false, '2026-12-12').map(x => x.id), ['a', 'b', 'c', 'd'], 'yesterday\'s star pins nothing');
+  assert.match(T.localDay(Date.UTC(2026, 11, 11, 12)), /^2026-12-1[01]$/);
+  assert.equal(T.insertAt(moved, today), 1, 'a new task goes under the star');
+  assert.equal(T.insertAt(list, today), 0);
+  assert.equal(T.insertAt([], today), 0);
 });

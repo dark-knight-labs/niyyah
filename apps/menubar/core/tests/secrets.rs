@@ -53,6 +53,11 @@ fn the_token_is_never_in_a_log_line_or_a_file_and_capture_text_is_not_logged() {
         c.submit(capture(&format!("{SECRET_TEXT} {i}")), 0).unwrap();
     }
     c.options(true).unwrap();
+    // The sync paths too: a renamed task (its text must not be logged either), and the task list read back.
+    let id = "3f2b8c1e-6a0d-4a5e-9d57-1c2f0b7a9e11";
+    let rename = niyyah_capture_core::TaskChange { text: Some(format!("{SECRET_TEXT} renamed")), ..Default::default() };
+    c.queue_change(id, rename, 0).unwrap();
+    let _ = c.pull_tasks();
     let mut now = 0;
     for _ in 0..8 {
         c.flush(now);
@@ -77,6 +82,7 @@ fn the_token_is_never_in_a_log_line_or_a_file_and_capture_text_is_not_logged() {
     let mut files = Vec::new();
     read_all(&data, &mut files);
     assert!(files.iter().any(|(n, _)| n.ends_with("queue.json")));
+    assert!(files.iter().any(|(n, _)| n.ends_with("patches.json")), "the change queue was written");
     for (name, bytes) in &files {
         let text = String::from_utf8_lossy(bytes);
         assert!(!text.contains(body), "token found in {name}");

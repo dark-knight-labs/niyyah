@@ -21,6 +21,10 @@ pub enum Error {
     NoBlock,
     #[error("expected an http or https link without a username or password")]
     BadLink,
+    #[error("that date or time is out of range")]
+    BadTime,
+    #[error("that task has no Niyyah id")]
+    BadClientId,
     #[error("this changes the server to a different host: paste a device token for it, or clear the stored token first (the old token is never sent to a new host)")]
     OriginChanged,
     #[error("storage error: {0}")]
@@ -29,6 +33,10 @@ pub enum Error {
     Keychain(String),
     #[error("could not load options from the server: {0}")]
     Fetch(String),
+    #[error("could not sync tasks with Niyyah: {0}")]
+    Sync(String),
+    #[error("this Niyyah server has no task sync yet (it needs the capture sync routes)")]
+    SyncUnsupported,
 }
 
 impl From<std::io::Error> for Error {

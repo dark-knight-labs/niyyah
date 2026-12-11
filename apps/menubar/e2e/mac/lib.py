@@ -56,13 +56,16 @@ def check(condition, message, **evidence):
 # ---- fake Niyyah API (docs/capture-api.md) ---------------------------------------------------------------
 
 class FakeApi:
-    """POST /api/v1/vault/items and GET /api/v1/capture/options, with scripted failures. Every request is kept."""
+    """POST /api/v1/vault/items, GET /api/v1/capture/options, GET /api/v1/capture/tasks and
+    PATCH /api/v1/capture/tasks/{client_id}, with scripted failures. Every request is kept."""
 
     def __init__(self):
         self.requests = []
         self.items = {}          # client_id -> item
         self.script = []         # status codes to answer the next POSTs with (then normal)
         self.options_status = 200
+        self.tasks_status = 200     # GET /capture/tasks (404 = a server without the sync routes)
+        self.patch_script = []      # status codes to answer the next PATCHes with (then normal)
         self.valid_token = FAKE_TOKEN
         self.streams = [
             {"slug": "alpha", "name": "Alpha Stream", "color": "violet", "products": []},
@@ -97,7 +100,37 @@ class FakeApi:
                     if api.options_status != 200:
                         return self._reply(api.options_status, {"detail": "scripted"})
                     return self._reply(200, {"streams": api.streams, "blocks": [], "products": [], "day": "weekday"})
+                if self.path.startswith("/api/v1/capture/tasks"):
+                    if api.tasks_status != 200:
+                        return self._reply(api.tasks_status, {"detail": "scripted"})
+                    return self._reply(200, {"tasks": [api.task_view(cid, item) for cid, item in reversed(list(api.items.items()))
+                                                       if not cid.startswith("anon-")]})
                 self._reply(403, {"detail": "not for device tokens"})
+
+            def do_PATCH(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    body = {"_raw": raw.decode("utf-8", "replace")}
+                self._record(body)
+                if self.headers.get("Authorization") != "Bearer " + api.valid_token:
+                    return self._reply(401, {"detail": "bad token"})
+                prefix = "/api/v1/capture/tasks/"
+                if not self.path.startswith(prefix):
+                    return self._reply(403, {"detail": "not for device tokens"})
+                if api.patch_script:
+                    status = api.patch_script.pop(0)
+                    if status != 200:
+                        return self._reply(status, {"detail": "scripted"})
+                cid = self.path[len(prefix):]
+                if cid not in api.items:
+                    return self._reply(404, {"detail": "No task for this client_id on this device"})
+                allowed = {"text", "done", "link", "deadline_at", "tracked_seconds", "timer_started_at"}
+                if set(body) - allowed:
+                    return self._reply(422, {"detail": "unknown fields %s" % sorted(set(body) - allowed)})
+                api.items[cid].update(body)
+                self._reply(200, api.task_view(cid, api.items[cid]))
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -128,14 +161,27 @@ class FakeApi:
         self.url = "http://127.0.0.1:%d" % self.port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    @staticmethod
+    def task_view(cid, item):
+        done = bool(item.get("done")) or item.get("status") == "done"
+        return {"client_id": cid, "id": item.get("id"), "text": item.get("text", ""), "status": "done" if done else "open",
+                "done": done, "link": item.get("link"), "deadline_at": item.get("deadline_at"),
+                "tracked_seconds": item.get("tracked_seconds") or 0, "timer_started_at": item.get("timer_started_at"),
+                "due_on": None, "scheduled_on": None, "lane": None, "stream": item.get("stream"), "products": item.get("products") or []}
+
     def posts(self):
         return [r for r in self.requests if r["method"] == "POST"]
+
+    def patches(self):
+        return [r for r in self.requests if r["method"] == "PATCH"]
 
     def reset(self):
         self.requests.clear()
         self.items.clear()
         self.script.clear()
         self.options_status = 200
+        self.tasks_status = 200
+        self.patch_script.clear()
         self.valid_token = FAKE_TOKEN
 
     def close(self):
