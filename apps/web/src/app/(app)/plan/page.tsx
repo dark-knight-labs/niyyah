@@ -1,14 +1,11 @@
 "use client";
 
 import { LensPicker, VisualStudio } from "@/components/visuals/visual-studio";
-import { WeekMatrixPanel } from "@/components/desk/domino-matrix";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { usePlanner } from "@/hooks/use-planner";
 import { useNow } from "@/hooks/use-now";
 import { AddIntent, CaptureBar } from "@/components/planner/capture-bar";
-import { AdvisorPanel } from "@/components/planner/advisor-panel";
-import { CompassBand } from "@/components/planner/compass-band";
 import { Notice, Spinner } from "@/components/planner/page-title";
 import { OneThingBanner } from "@/components/planner/one-thing-banner";
 import { PlanBoard, Reveal } from "@/components/planner/plan-board";
@@ -71,7 +68,7 @@ export default function PlanPage() {
 
 function PlanSheet() {
   const { user } = useAuth(false);
-  const { loading, owner, quarter, quarterError, pipelines, objectives, notebooks, schedule, streams, error, reload } = usePlanner();
+  const { loading, owner, quarter, quarterError, pipelines, notebooks, schedule, streams, error, reload } = usePlanner();
   const picked = useSearchParams().get("stream");
   // Matrix is the default lens; Matrix or Cards is remembered on this device (Orbit and Treemap are visits, not a home).
   const [lens, setLens] = useState<PlanLens>("Matrix");
@@ -184,14 +181,13 @@ function PlanSheet() {
 
   return (
     <div className="w-full">
-      <CompassBand streams={streams} />
-      <AdvisorPanel onApplied={reload} />
       <OneThingBanner quarter={quarter} pipelines={pipelines} streams={streams} busy={busy}
-        onSaveObjective={(text) => run(() => vaultApi.setSuperObjective(text, quarter.objective_ar))}
+        onSaveObjective={(text, ar) => run(() => vaultApi.setSuperObjective(text, ar))}
         onPick={(s, line) => { setLens(home); setPickDomino({ stream: s, line, seq: (pickDomino?.seq ?? 0) + 1 }); }} />
-      <LensPicker choices={LENSES} value={lens} onChange={chooseLens} label="Plan lens"/>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <LensPicker choices={LENSES} value={lens} onChange={chooseLens} label="Plan lens"/>
+      </div>
       {lens === "Orbit" || lens === "Treemap" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens(home);}}/> : <>
-      {streams.length > 0 && <WeekMatrixPanel quarter={quarter} objectives={objectives} schedule={schedule} today={today} version={pipelines} />}
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
       <CaptureBar streams={streams} stream={stream} busy={busy} run={run}
@@ -217,9 +213,7 @@ function PlanSheet() {
       ) : (
         <>
           <section id="plan-work" aria-label="Plan" className="scroll-mt-14 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-            <Strip n="01" title={lens === "Matrix" ? "ONE Thing Matrix" : "Streams"} aside={lens === "Matrix"
-              ? "Someday quarter goals ▸ Next month milestones ▸ Now, per stream and product"
-              : `${quarterText(quarter.quarter)} goals per stream and product · Now, Next, Someday`} />
+            {lens !== "Matrix" && <Strip n="01" title="Streams" aside={`${quarterText(quarter.quarter)} goals per stream and product · Now, Next, Someday`} />}
             <PlanBoard streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={calendarPrefs(schedule, user?.timezone).tz}
               block={stream} onBlock={pick} editor={editor} onEdit={setEditing} onAddBlock={() => setEditing("new")}
               busy={busy} run={run} message={message} makeHabit={makeHabit} reveal={reveal} pick={pickDomino} mode={lens === "Cards" ? "cards" : "matrix"}

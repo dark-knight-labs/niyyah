@@ -25,6 +25,7 @@ export const SHORTCUTS: Shortcut[] = [
   { scope: "Everywhere", combo: "g h", show: "G then H", label: "Go to Habits", via: "hotkeys" },
   { scope: "Everywhere", combo: "g m", show: "G then M", label: "Go to Map", via: "hotkeys" },
   { scope: "Everywhere", combo: "g r", show: "G then R", label: "Go to Progress", via: "hotkeys" },
+  { scope: "Everywhere", combo: "g i", show: "G then I", label: "Go to Advisor", via: "hotkeys" },
   { scope: "Everywhere", combo: "g a", show: "G then A", label: "Go to Stash", via: "hotkeys" },
   { scope: "Everywhere", combo: "g s", show: "G then S", label: "Go to Settings", via: "hotkeys" },
   { scope: "Everywhere", combo: "?", show: "?", label: "Show this list", via: "hotkeys" },

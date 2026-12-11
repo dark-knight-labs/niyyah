@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 /**
- * The Advisor panel on Plan with every /api/v1/advisor/* call mocked (page.route), so it needs no plugin: hidden when the probe
+ * The Advisor on its own tab (/advisor, B-167) with every /api/v1/advisor/* call mocked (page.route), so it needs no plugin: hidden when the probe
  * is refused, ask and answer, error messages, approve (reloads the plan) and reject. The rest of Plan runs against the seeded API (run.sh).
  */
 const API = process.env.E2E_API_URL ?? "http://localhost:8017";
@@ -53,7 +53,7 @@ async function mockAdvisor(page: Page, behave: Record<string, (route: Route) => 
 }
 
 const panel = (page: Page) => page.getByRole("region", { name: "Advisor" });
-const openPlan = async (page: Page) => { await page.goto("/plan"); await expect(page.getByRole("region", { name: "Compass" })).toBeVisible(); };
+const openPlan = async (page: Page) => { await page.goto("/advisor"); await expect(page.getByTestId("advisor-page")).toBeVisible(); };
 
 test("a core-only installation never requests advisor proposals", async ({ page }) => {
   const seen = await mockAdvisor(page);
@@ -71,7 +71,8 @@ for (const status of [401, 403, 404, 500]) {
     await openPlan(page);
     await page.waitForTimeout(500);
     await expect(panel(page)).toHaveCount(0);
-    await expect(page.getByText("Advisor", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("main").getByText("Advisor", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("main").getByText("The advisor plugin is not installed or is switched off on this server.")).toBeVisible();
   });
 }
 

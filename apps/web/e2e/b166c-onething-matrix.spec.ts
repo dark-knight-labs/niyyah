@@ -64,13 +64,14 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     await expect(page.getByRole("group", { name: "Plan lens" }).getByRole("button", { name: "Matrix", exact: true })).toHaveAttribute("aria-pressed", "true");
     const matrix = page.getByRole("table", { name: "ONE Thing Matrix" });
     await expect(matrix).toBeVisible();
-    await expect(matrix.locator("thead th")).toHaveText([/^Stream$/, /Someday · Quarterly goals/, /Next · Month milestones/, /Now · Work on this/]);
+    await expect(matrix.locator("thead th")).toHaveText([/^Stream$/, /^Someday/, /^Next/, /^Now/]);
     await expect(matrix.locator("thead")).toContainText(`${qTag(quarters[0])} → ${qTag(quarters[4])}`);
-    // every stream with no products is one row stacking 5 quarters (26'Q4 .. 27'Q4)
+    // B-167: a stream with no products is one row, and it lists only the quarters that hold goals (no empty "add goal" lines)
     const s = matrix.locator('[data-matrix-stream="studio"]');
     await expect(s).toBeVisible();
     const plain = matrix.locator('[data-matrix-row="stream"]').first();
-    await expect(plain.locator("[data-quarter]")).toHaveText(quarters.map((q) => new RegExp(`^${qTag(q)}`)));
+    await expect(plain.locator("[data-quarter]").first()).toBeVisible();
+    expect(await plain.locator("[data-quarter]").count()).toBe(await plain.locator("[data-quarter]:has([data-goal])").count());
 
     // + prod creates a product row (inline input, no prompt)
     await s.getByRole("button", { name: "Add a product to Studio" }).click();
@@ -80,13 +81,19 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     const slug = (await studio(request)).products.find((p) => p.name === prodName)!.slug;
     const row = s.locator(`[data-matrix-row="${slug}"]`);
     await expect(row.getByRole("button", { name: `${prodName} in Studio` })).toHaveAttribute("aria-expanded", "true");
-    await expect(row.locator("[data-quarter]")).toHaveText(quarters.map((q) => new RegExp(`^${qTag(q)}`)));
+    await expect(row.locator("[data-quarter]")).toHaveCount(0);                       // a new product shows no empty quarters
+    await expect(row.locator("[data-cell-add]")).toHaveCount(0);                      // and no permanent inputs
 
-    // a goal on the next quarter (27'Q1), written inline and tagged with the product
-    await row.getByRole("button", { name: `Add a ${qTag(q1)} goal in Studio · ${prodName}` }).click();
-    await row.getByLabel(`New ${qTag(q1)} goal in Studio · ${prodName}`).fill(goalText);
-    await row.getByLabel(`New ${qTag(q1)} goal in Studio · ${prodName}`).press("Enter");
+    // a goal on the next quarter (27'Q1): the cell's one + opens a quarter picker and a line, tagged with the product
+    await row.getByRole("button", { name: `Add to Someday in Studio · ${prodName}` }).click();
+    const qPick = row.getByRole("group", { name: `Quarter for the new Someday in Studio · ${prodName}` });
+    await expect(qPick.getByRole("button", { name: qTag(quarter), exact: true })).toHaveAttribute("aria-pressed", "true");
+    await qPick.getByRole("button", { name: qTag(q1), exact: true }).click();
+    await row.getByRole("textbox", { name: `New Someday in Studio · ${prodName}` }).fill(goalText);
+    await row.getByRole("textbox", { name: `New Someday in Studio · ${prodName}` }).press("Enter");
     await expect(row.locator(`[data-quarter="${q1}"]`)).toContainText(goalText);
+    await row.getByRole("textbox", { name: `New Someday in Studio · ${prodName}` }).press("Escape");
+    await expect(row.locator("[data-quarter]")).toHaveText([new RegExp(`^${qTag(q1)}`)]);
     await expect.poll(async () => (await studio(request)).quarter_goals.find((q) => q.quarter === q1)?.goals.find((g) => g.text === goalText)?.product ?? null).toBe(slug);
     const goalId = (await studio(request)).quarter_goals.find((q) => q.quarter === q1)!.goals.find((g) => g.text === goalText)!.id;
 
@@ -103,6 +110,7 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     }).toEqual(["next", goalId, thisMonth, [slug]]);
 
     // "JAN - text" in the Next quick add lands under JAN
+    await next.getByRole("button", { name: `Add to Next in Studio · ${prodName}` }).click();
     await next.getByLabel(`New Next in Studio · ${prodName}`).fill(`JAN - ${janText}`);
     await next.getByLabel(`New Next in Studio · ${prodName}`).press("Enter");
     await expect(next.locator(`[data-month="${jan}"]`)).toContainText(janText);
@@ -136,11 +144,11 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     await expect(row2.locator(`[data-col="next"] [data-month="${jan}"]`)).toContainText(janText);
     await expect(row2.locator("[data-row-counts]")).toHaveText("1 goal · 1 next · 1 now");
 
-    // Active quarters hides the empty future quarters (the current one always stays)
-    await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: /^All quarters/ }).click();
-    await expect(row2.locator("[data-quarter]")).toHaveText([new RegExp(`^${qTag(quarter)}`), new RegExp(`^${qTag(q1)}`)]);
-    await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Active quarters" }).click();
-    await expect(row2.locator("[data-quarter]")).toHaveCount(5);
+    // Show empty quarters lists all five; Active quarters only (the default) goes back to the one with a goal
+    await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Show empty quarters" }).click();
+    await expect(row2.locator("[data-quarter]")).toHaveText(quarters.map((q) => new RegExp(`^${qTag(q)}`)));
+    await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Active quarters only" }).click();
+    await expect(row2.locator("[data-quarter]")).toHaveText([new RegExp(`^${qTag(q1)}`)]);
 
     // keys still work on the Matrix: 1 picks the first Now task and opens it
     await page.mouse.click(5, 300);

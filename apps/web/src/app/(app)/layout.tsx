@@ -12,6 +12,7 @@ import {
   Activity,
   Archive,
   CalendarDays,
+  MessageSquareText,
   Crosshair,
   ListChecks,
   LogOut,
@@ -36,6 +37,7 @@ const nav = [
   { href: "/habits", label: "Habits", icon: Repeat, key: "h" },
   { href: "/map", label: "Map", icon: Network, key: "m" },
   { href: "/progress", label: "Progress", icon: Activity, key: "r" },
+  { href: "/advisor", label: "Advisor", icon: MessageSquareText, key: "i" },
   { href: "/stash", label: "Stash", icon: Archive, key: "a" },
 ];
 
@@ -157,7 +159,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
             const active = pathname === item.href;
             return (
               <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} title={`${item.label} (g ${item.key})`} aria-keyshortcuts={`g ${item.key}`}
-                className={`mono flex items-center px-2 xl:px-3 ${active ? "text-[var(--foreground)] shadow-[inset_0_-2px_0_var(--accent)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"}`}>
+                className={`mono flex items-center px-1.5 xl:px-3 ${active ? "text-[var(--foreground)] shadow-[inset_0_-2px_0_var(--accent)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"}`}>
                 {item.label}
               </Link>
             );

@@ -107,11 +107,20 @@ export function rowCounts(r: MatrixRow): { goals: number; next: number; now: num
   return { goals: Object.values(r.goals).reduce((n, g) => n + g.length, 0), next: r.next.length, now: r.now.length };
 }
 
-/** The quarters a row shows: all of them, or (Active quarters) the current one and those that hold goals. */
+/**
+ * The quarters a row shows: all of them (Show empty quarters), or by default only those that hold goals, so a row never lists empty
+ * "27'Q2 — add goal" lines; its one "+ Goal" adds to any quarter.
+ */
 export function shownQuarters(r: Pick<MatrixRow, "goals">, quarters: string[], all: boolean): string[] {
-  return all ? quarters : quarters.filter((q, n) => n === 0 || (r.goals[q]?.length ?? 0) > 0);
+  return all ? quarters : quarters.filter((q) => (r.goals[q]?.length ?? 0) > 0);
 }
 
 /** The product a new item of a row carries: the row's product, none for a stream or the Unassigned row. */
 export const rowProducts = (r: Pick<MatrixRow, "slug">, products: ProductData[]): string[] =>
   r.slug && r.slug !== "none" && products.some((p) => p.slug === r.slug) ? [r.slug] : [];
+
+/** The Someday input's "no quarter" choice: a backlog item instead of a quarter goal. */
+export const LATER = "later";
+
+/** What the Someday input can write to: each quarter of the stack (current first), then Later (backlog). */
+export const somedayChoices = (quarters: string[]): string[] => [...quarters, LATER];

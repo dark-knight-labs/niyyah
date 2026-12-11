@@ -252,32 +252,6 @@ test("capacity vessel: an over-full day shows the overflow; relief marks the lig
   }
 });
 
-test("domino matrix: Streams × days on Plan; a cell click schedules for that stream and day and shows on Focus", async ({ page, request }) => {
-  const text = uniq("Matrix cell");
-  try {
-    await page.goto("/plan");
-    const m = page.getByTestId("plan-week-matrix").getByTestId("domino-matrix");
-    await expect(m).toBeVisible({ timeout: 30_000 });
-    await expect(m.locator("[data-matrix-row=studio]")).toBeVisible();
-    const cell = m.locator(`[data-matrix-cell="studio|${isoIn(0)}"]`);
-    const glyphs = await cell.locator("i").count();
-    await cell.click();
-    const input = page.getByTestId("matrix-capture").getByRole("textbox");
-    await expect(input).toBeFocused();
-    await input.fill(text);
-    await input.press("Enter");
-    await expect(page.getByTestId("matrix-capture")).toHaveCount(0);
-    await expect.poll(async () => find(request, text)).toMatchObject({ stream: "studio", scheduled_on: isoIn(0) });
-    await expect.poll(async () => cell.locator("i").count()).toBeGreaterThan(Math.min(glyphs, 2));
-    await shot(page, "b165-i2-weekly-matrix.png");
-
-    await openDesk(page);
-    await expect(row(page, text)).toBeVisible();
-  } finally {
-    await removeByTitle(request, [text]);
-  }
-});
-
 test("progress: one consolidated request, the 14-day rhythm band and an archived win in the day dock", async ({ page, request }) => {
   const win = uniq("Progress archived win");
   const w = await addItem(request, { day: isoIn(0), text: win, stream: "studio" });
@@ -359,7 +333,7 @@ test("review r1 sweep: Enter on a control is that control, Undo lives inside the
   }
 });
 
-test("review r1 history: a swept win stays in the Weekly report and the matrix; Archive restores a finished item as it was", async ({ page, request }) => {
+test("review r1 history: a swept win stays in the Weekly report; Archive restores a finished item as it was", async ({ page, request }) => {
   const win = uniq("R1 swept win");
   const w = await addItem(request, { day: isoIn(0), text: win, stream: "studio" });
   await patch(request, w.id, { status: "done" });
@@ -368,8 +342,6 @@ test("review r1 history: a swept win stays in the Weekly report and the matrix; 
     await page.goto("/progress");
     await expect(page.getByRole("region", { name: "Weekly report" })).toContainText(win, { timeout: 30_000 });
 
-    await page.goto("/plan");
-    await expect(page.getByTestId("plan-week-matrix").locator(`[data-matrix-cell="studio|${isoIn(0)}"]`)).toHaveAttribute("aria-label", /\d+ done/, { timeout: 30_000 });
 
     await openDesk(page);
     await expect(page.getByTestId("week-bucket")).not.toContainText(win);
@@ -409,10 +381,6 @@ for (const skin of ["paper", "oled"]) {
       await expect(over).toBeVisible();
       const hatch = await page.getByTestId("capacity-vessel").evaluate((el) => [...el.querySelectorAll("*")].map((n) => getComputedStyle(n).backgroundImage).find((b) => b.includes("gradient")) ?? "");
       expect(hatch, `overflow hatch on ${skin}`).toMatch(/gradient\(.*rgb/);
-      await page.goto("/plan");
-      await expect(page.getByTestId("plan-week-matrix")).toBeVisible({ timeout: 30_000 });
-      const tint = await page.getByTestId("plan-week-matrix").locator(`td:has([data-matrix-cell$="|${isoIn(0)}"])`).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-      expect(empty, `today's column tint on ${skin}`).not.toContain(tint);
     } finally {
       await removeByTitle(request, [heavy]);
     }

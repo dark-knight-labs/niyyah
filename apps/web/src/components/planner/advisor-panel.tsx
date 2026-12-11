@@ -55,8 +55,9 @@ function Answer({ source }: { source: string }) {
  * (the route is missing without the plugin and refused for accounts that are not allowed): otherwise this renders nothing.
  * `onApplied` runs after an approved change so the page can reload the plan.
  */
-export function AdvisorPanel({ onApplied }: { onApplied: () => Promise<unknown> | void }) {
+export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => Promise<unknown> | void; fallback?: ReactNode }) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
+  const [probed, setProbed] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && localStorage.getItem(COLLAPSED_KEY) === "1");
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -81,7 +82,7 @@ export function AdvisorPanel({ onApplied }: { onApplied: () => Promise<unknown> 
         const list = await probeAdvisor(advisorApi);
         if (live) setProposals(list);
       }
-    }).catch(() => { /* Plugin discovery is optional. */ });
+    }).catch(() => { /* Plugin discovery is optional. */ }).finally(() => { if (live) setProbed(true); });
     return () => { live = false; };
   }, []);
 
@@ -99,7 +100,8 @@ export function AdvisorPanel({ onApplied }: { onApplied: () => Promise<unknown> 
     return () => { clearInterval(timer); setElapsed(0); };
   }, [asking]);
 
-  if (proposals === null) return null;
+  // Hidden (or the page's fallback once discovery has answered) when the advisor plugin is absent or refuses.
+  if (proposals === null) return probed ? <>{fallback}</> : null;
 
   const pending = proposals.filter((p) => p.status === "pending");
   const recent = proposals.filter((p) => p.status !== "pending");

@@ -48,7 +48,7 @@ describe("ONE Thing Matrix", () => {
     expect(rows[0].slug).toBeNull();
     expect([rows[0].next.length, rows[0].now.length, rows[0].someday.length, rows[0].blockers.length, rows[0].notes.length]).toEqual([1, 1, 1, 1, 1]);
     expect(rows[0].goals["2027-Q1"].map((g) => g.id)).toEqual(["a"]);
-    expect(shownQuarters(rows[0], Q, false)).toEqual(["2026-Q4", "2027-Q1"]);
+    expect(shownQuarters(rows[0], Q, false)).toEqual(["2027-Q1"]); // B-167: empty quarters are hidden by default, the current one too
     expect(shownQuarters(rows[0], Q, true)).toEqual(Q);
   });
 

@@ -95,7 +95,7 @@ test("dedicated top nav (7 tabs) & g-chord navigation including g f, g o, g c, g
   await page.goto("/");
   await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
   const nav = page.getByRole("navigation", { name: "Main" }).first();
-  await expect(nav.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Stash"]);
+  await expect(nav.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Advisor", "Stash"]);
 
   const pressChord = async (key: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
