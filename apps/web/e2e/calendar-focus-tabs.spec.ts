@@ -58,6 +58,13 @@ test.beforeEach(async ({ context, request, page }) => {
 });
 test.afterEach(() => { expect(errors, "browser console errors").toEqual([]); });
 
+/** PO-8: the top nav's tabs on this server: Advisor only when the advisor plugin is installed (its routes are stubbed to answer). */
+async function mainTabs(request: APIRequestContext): Promise<string[]> {
+  const r = await request.get(`${API}/api/v1/plugins`, { headers: headers() });
+  const advisor = r.ok() && ((await r.json()) as { name: string }[]).some((p) => p.name === "advisor");
+  return ["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", ...(advisor ? ["Advisor"] : []), "Stash"];
+}
+
 async function addItem(request: APIRequestContext, body: Record<string, unknown>) {
   const r = await request.post(`${V}/items`, { headers: headers(), data: body });
   expect(r.ok(), await r.text()).toBeTruthy();
@@ -90,12 +97,12 @@ async function deleteByPrefix(request: APIRequestContext, prefixes: string[]) {
   }
 }
 
-test("dedicated top nav (7 tabs) & g-chord navigation including g f, g o, g c, g h, g a", async ({ page }) => {
+test("dedicated top nav (7 tabs) & g-chord navigation including g f, g o, g c, g h, g a", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
   const nav = page.getByRole("navigation", { name: "Main" }).first();
-  await expect(nav.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Advisor", "Stash"]);
+  await expect(nav.getByRole("link")).toHaveText(await mainTabs(request));
 
   const pressChord = async (key: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

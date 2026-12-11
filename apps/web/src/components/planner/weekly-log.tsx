@@ -16,6 +16,8 @@ import {
 import { fmtDay } from "@/lib/week";
 
 const field = "mono h-8 min-w-0 border border-[var(--rule)] bg-[var(--background)] px-2 text-[var(--foreground)] outline-none focus:border-[var(--accent)]";
+/** PO-8: a quiet 24px icon button (row actions, the day's +): no box until hover or focus. */
+const QUIET_ICON = "inline-grid h-6 w-6 place-items-center border border-transparent text-[var(--muted-foreground)] hover:border-[var(--rule)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:border-[var(--rule)] disabled:cursor-not-allowed disabled:opacity-40";
 const smallBtn = "mono inline-flex h-8 items-center gap-1.5 border border-[var(--rule)] px-2.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-40";
 const UNFILED = "";
 
@@ -154,14 +156,16 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
         {days.map((d) => {
           const open = dayAllowed(d.day, today);
           return (
-            <li key={d.day} data-day={d.day} className="grid min-w-0 gap-x-6 gap-y-1 px-4 py-2.5 sm:grid-cols-[7rem_minmax(0,1fr)]">
-              <div className="flex items-start justify-between gap-2 sm:block">
+            <li key={d.day} data-day={d.day} data-empty={d.count === 0 && adding !== d.day ? "" : undefined}
+              className={`grid min-w-0 gap-x-6 gap-y-1 px-4 sm:grid-cols-[7rem_minmax(0,1fr)] ${d.count === 0 && adding !== d.day ? "py-1.5" : "py-2.5"}`}>
+              {/* PO-8: the day, then one quiet + (an empty day is just this line). */}
+              <div className="flex h-6 items-center justify-between gap-2 sm:justify-start">
                 <p className="mono text-[var(--muted-foreground)]">{fmtDay(d.day, { weekday: "short", day: "numeric", month: "short" })}</p>
-                <button type="button" disabled={busy || !open} aria-label={`Add an entry on ${fmtDay(d.day, { weekday: "long", day: "numeric", month: "long" })}`}
+                <button type="button" disabled={busy || !open} aria-label={`Add an entry on ${fmtDay(d.day, { weekday: "long", day: "numeric", month: "long" })}`} data-day-add=""
                   title={open ? "Add an entry" : "A task can be added from 7 days back to a year ahead"} onClick={() => { setEditing(null); setBulk(false); setBulkSeed(""); setAdding(adding === d.day ? null : d.day); }}
-                  className={`${smallBtn} mt-1 h-7 px-2`}><Plus size={12} aria-hidden="true" />Add</button>
+                  className={QUIET_ICON}><Plus size={13} aria-hidden="true" /></button>
               </div>
-              <div className="grid min-w-0 gap-2">
+              {(d.count > 0 || adding === d.day) && <div className="grid min-w-0 gap-2">
                 {adding === d.day && (bulk ? (
                   <BulkForm key={`bulk-${d.day}`} seed={bulkSeed} busy={busy} onCancel={() => { setAdding(null); setBulk(false); }} onSingle={() => setBulk(false)}
                     onSubmit={async (lines) => { const left = await addMany(d.day, lines); if (!left) { setAdding(null); setBulk(false); } return left; }} />
@@ -170,7 +174,6 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
                     products={productList} live={live} names={names} onCancel={() => setAdding(null)} onSubmit={(draft) => add(d.day, draft)} lockDay
                     onSeveral={(seed) => { setBulkSeed(seed); setBulk(true); }} />
                 ))}
-                {d.count === 0 && adding !== d.day && <p className="text-sm text-[var(--muted-foreground)]">·</p>}
                 {d.groups.map((g) => (
                   <div key={g.stream.stream ?? "unfiled"} className="min-w-0">
                     <p className="mono flex items-center gap-2"><span className="h-2 w-2" style={{ background: colorVar(g.stream.color) }} aria-hidden="true" />{g.stream.name}</p>
@@ -182,33 +185,33 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
                             onCancel={() => setEditing(null)} onSubmit={(draft) => save(e, draftOf(e, d.day), draft)} />
                         </li>
                       ) : (
-                        <li key={e.id} className="group flex max-w-full flex-wrap items-start gap-1">
-                          <Checkbox checked={e.done} disabled={busy} label={`${e.done ? "Reopen" : "Finish"} ${e.text}`} onChange={() => void tick(e, d.day)} />
+                        <li key={e.id} data-log-entry={e.id} className="group flex min-w-0 max-w-full flex-wrap items-start gap-x-2 py-0.5">
+                          {/* PO-8 rhythm: one 24px line; the checkbox centres on the first text line, the actions sit on that same line. */}
+                          <span className="flex h-6 shrink-0 items-center"><Checkbox checked={e.done} disabled={busy} label={`${e.done ? "Reopen" : "Finish"} ${e.text}`} onChange={() => void tick(e, d.day)} /></span>
                           <span className="sr-only">{e.done ? "Finished: " : "Open: "}</span>
-                          <div className={`min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-sm ${e.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
+                          <div data-log-text="" className={`min-w-0 flex-1 basis-0 text-sm leading-6 [overflow-wrap:anywhere] ${e.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
                             {e.text}
-                            {(e.products ?? []).map((p) => <span key={p} className="mono ml-2 border border-[var(--rule)] px-1 text-[var(--muted-foreground)]" title="Product">#{p}</span>)}
-                            {e.tracked_seconds > 0 && <span className="mono ml-2 text-[var(--muted-foreground)]">{trackedText(e.tracked_seconds)}</span>}
+                            {(e.products ?? []).map((p) => <span key={p} className="mono ml-2 inline-block max-w-full truncate border border-[var(--rule)] px-1 align-[1px] leading-4 text-[var(--muted-foreground)]" title="Product">#{p}</span>)}
+                            {e.tracked_seconds > 0 && <span className="mono ml-2 whitespace-nowrap text-[var(--muted-foreground)]">{trackedText(e.tracked_seconds)}</span>}
                           </div>
-                          {e.link && <a href={e.link} target="_blank" rel="noopener noreferrer" aria-label={`Open the link of ${e.text}`} className={`${smallBtn} w-8 justify-center px-0`}><ExternalLink size={13} aria-hidden="true" /></a>}
                           {confirming === e.id ? (
-                            <>
+                            <span className="flex basis-full flex-wrap justify-end gap-1.5 py-1 pl-6">
                               <button type="button" disabled={busy} onClick={() => void remove(e)} className={`${smallBtn} border-[var(--destructive)] text-[var(--destructive)]`}>Delete “{e.text.length > 24 ? `${e.text.slice(0, 24)}…` : e.text}”</button>
                               <button type="button" onClick={() => setConfirming(null)} className={smallBtn}>Keep</button>
-                            </>
+                            </span>
                           ) : (
-                            <>
-                              <button type="button" disabled={busy} aria-label={`Edit ${e.text}`} onClick={() => { setAdding(null); setEditing(e.id); }} className={`${smallBtn} w-8 justify-center px-0`}><Pencil size={13} aria-hidden="true" /></button>
-                              <button type="button" disabled={busy} aria-label={`Delete ${e.text}`} onClick={() => setConfirming(e.id)} className={`${smallBtn} w-8 justify-center px-0`}><Trash2 size={13} aria-hidden="true" /></button>
-                            </>
+                            <span data-log-actions="" className="flex h-6 shrink-0 items-center gap-0.5 md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100 motion-reduce:transition-none">
+                              {e.link && <a href={e.link} target="_blank" rel="noopener noreferrer" aria-label={`Open the link of ${e.text}`} className={QUIET_ICON}><ExternalLink size={13} aria-hidden="true" /></a>}
+                              <button type="button" disabled={busy} aria-label={`Edit ${e.text}`} onClick={() => { setAdding(null); setEditing(e.id); }} className={QUIET_ICON}><Pencil size={13} aria-hidden="true" /></button>
+                              <button type="button" disabled={busy} aria-label={`Delete ${e.text}`} onClick={() => setConfirming(e.id)} className={QUIET_ICON}><Trash2 size={13} aria-hidden="true" /></button>
+                            </span>
                           )}
-                          {!e.done && tagHints(e.text, e.stream ?? "", productList, names).length > 0 && <span className="mono basis-full pl-7 text-xs text-[var(--muted-foreground)]">{tagHints(e.text, e.stream ?? "", productList, names).join(" ")}</span>}
                         </li>
                       ))}
                     </ul>
                   </div>
                 ))}
-              </div>
+              </div>}
             </li>
           );
         })}

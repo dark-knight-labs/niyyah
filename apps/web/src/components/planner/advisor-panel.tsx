@@ -1,9 +1,9 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "@/lib/api-client";
 import { advisorApi, type Proposal } from "@/lib/advisor-api";
-import { ASK_TIMEOUT_MS, QUICK_PROMPTS, askErrorMessage, askWithTimeout, decide, filteredNote, isAbort, kindLabel, probeAdvisor } from "@/lib/advisor";
+import { ASK_TIMEOUT_MS, QUICK_PROMPTS, askErrorMessage, askWithTimeout, decide, filteredNote, isAbort, kindLabel } from "@/lib/advisor";
+import { setAdvisorList, useAdvisor } from "@/hooks/use-advisor";
 import { parseMarkdown, type Block, type Span } from "@/lib/markdown";
 
 const COLLAPSED_KEY = "niyyah.advisor.collapsed";
@@ -56,8 +56,10 @@ function Answer({ source }: { source: string }) {
  * `onApplied` runs after an approved change so the page can reload the plan.
  */
 export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => Promise<unknown> | void; fallback?: ReactNode }) {
-  const [proposals, setProposals] = useState<Proposal[] | null>(null);
-  const [probed, setProbed] = useState(false);
+  // PO-8: the shared probe (one per session, also behind the nav's Advisor tab) says whether the panel exists and holds its list.
+  const advisor = useAdvisor(null);
+  const proposals = advisor.state === "on" ? advisor.list : null;
+  const probed = advisor.state !== "pending";
   const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && localStorage.getItem(COLLAPSED_KEY) === "1");
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -72,18 +74,7 @@ export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => 
   const decidingRef = useRef(false); // one decision at a time, set synchronously like inFlight
 
   const refresh = useCallback(async () => {
-    try { setProposals(await advisorApi.proposals()); } catch { /* keep the list we have; the panel is already visible */ }
-  }, []);
-
-  useEffect(() => {
-    let live = true;
-    void api.get<{ name: string }[]>("/plugins").then(async (plugins) => {
-      if (live && plugins.some((plugin) => plugin.name === "advisor")) {
-        const list = await probeAdvisor(advisorApi);
-        if (live) setProposals(list);
-      }
-    }).catch(() => { /* Plugin discovery is optional. */ }).finally(() => { if (live) setProbed(true); });
-    return () => { live = false; };
+    try { setAdvisorList(await advisorApi.proposals()); } catch { /* keep the list we have; the panel is already visible */ }
   }, []);
 
   // Leaving the page cancels an ask in flight (each one costs from the hourly cap and holds a bridge turn).

@@ -32,6 +32,13 @@ test.beforeEach(async ({ context, page, request }) => {
 });
 test.afterEach(() => expect(errors, "browser console errors").toEqual([]));
 
+/** PO-8: the tabs this server shows; Advisor only when the advisor plugin is installed. */
+async function mainTabCount(request: APIRequestContext): Promise<number> {
+  const r = await request.get(`${API}/plugins`, { headers: headers() });
+  const advisor = r.ok() && ((await r.json()) as { name: string }[]).some((p) => p.name === "advisor");
+  return advisor ? 8 : 7;
+}
+
 type Item = { line: number; hash: string; text: string; lane: string; focus: string | null };
 async function studioItems(request: APIRequestContext): Promise<Item[]> {
   const r = await request.get(`${V}/pipelines`, { headers: headers() });
@@ -175,13 +182,13 @@ for (const width of [390, 1024, 1440]) {
 }
 
 for (const width of [360, 390]) {
-  test(`phone tab bar at ${width}px: every label inside its own tab, none cut, no page overflow`, async ({ page }) => {
+  test(`phone tab bar at ${width}px: every label inside its own tab, none cut, no page overflow`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/habits");
     const bar = page.getByRole("navigation", { name: "Main" }).last();
     await expect(bar).toBeVisible();
+    await expect(bar.getByRole("link")).toHaveCount(await mainTabCount(request));
     const links = await bar.getByRole("link").all();
-    expect(links).toHaveLength(8);
     const barBox = (await bar.boundingBox())!;
     let prevRight = -Infinity;
     for (const link of links) {

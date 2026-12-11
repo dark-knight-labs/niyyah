@@ -62,25 +62,34 @@ test("a core-only installation never requests advisor proposals", async ({ page 
   await openPlan(page);
   await discovery;
   await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByTestId("advisor-off")).toHaveAttribute("data-advisor-state", "missing");
+  await expect(page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Advisor" })).toHaveCount(0);
   expect(seen.proposalGets).toBe(0);
 });
 
-for (const status of [401, 403, 404, 500]) {
-  test(`hidden when the advisor routes answer ${status}`, async ({ page }) => {
+// PO-8: a refusal shows the off-state card (what Advisor does, why it is off, how to turn it on); the nav drops the tab only on a clear
+// "off" (404 missing, 401/403 denied), never on a 5xx or a network failure.
+for (const [status, state, tab] of [[401, "denied", 0], [403, "denied", 0], [404, "missing", 0], [500, "unknown", 1]] as const) {
+  test(`hidden when the advisor routes answer ${status}: the ${state} card, the nav tab ${tab ? "kept" : "hidden"}`, async ({ page }) => {
     await mockAdvisor(page, { "GET /proposals": (r) => json(r, status, { detail: "nope" }) });
     await openPlan(page);
-    await page.waitForTimeout(500);
+    const off = page.getByTestId("advisor-off");
+    await expect(off).toBeVisible();
+    await expect(off).toHaveAttribute("data-advisor-state", state);
+    await expect(off).toContainText("How to turn it on");
     await expect(panel(page)).toHaveCount(0);
     await expect(page.getByRole("main").getByText("Advisor", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("main").getByText("The advisor plugin is not installed or is switched off on this server.")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Advisor" })).toHaveCount(tab);
   });
 }
 
-test("hidden when the network fails", async ({ page }) => {
+test("hidden when the network fails: the card offers Try again, the tab stays", async ({ page }) => {
   await mockAdvisor(page, { "GET /proposals": (r) => r.abort("failed") });
   await openPlan(page);
-  await page.waitForTimeout(500);
+  await expect(page.getByTestId("advisor-off")).toHaveAttribute("data-advisor-state", "unknown");
+  await expect(page.getByTestId("advisor-off").getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Advisor" })).toHaveCount(1);
 });
 
 test("ask, answer rendered safely, filtered note, proposals refreshed, chips fill without sending", async ({ page }) => {

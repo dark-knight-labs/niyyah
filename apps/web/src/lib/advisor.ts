@@ -8,16 +8,30 @@ export interface AdvisorCalls {
 }
 
 /**
- * Visibility probe. The panel exists only when the list answers 200: any error (404 without the plugin, 403 for a user who is
- * not allowed, 5xx, network) gives null and the page shows nothing about the advisor.
+ * PO-8: what this server and account say about the advisor. "on": the list answered; "missing": no advisor plugin (not in /plugins,
+ * or its routes answer 404); "denied": the plugin runs but refuses this account (401/403); "unknown": no clear answer (5xx, network),
+ * so callers keep what they knew. A core-only server is never asked for proposals.
  */
-export async function probeAdvisor(calls: Pick<AdvisorCalls, "proposals">): Promise<Proposal[] | null> {
+export type AdvisorState = "on" | "missing" | "denied" | "unknown";
+export interface AdvisorProbe { state: AdvisorState; list: Proposal[] | null }
+
+export async function advisorStatus(calls: Pick<AdvisorCalls, "proposals"> & { plugins: () => Promise<{ name: string }[]> }): Promise<AdvisorProbe> {
+  let plugins: { name: string }[];
+  try { plugins = await calls.plugins(); } catch { return { state: "unknown", list: null }; }
+  if (!Array.isArray(plugins) || !plugins.some((p) => p.name === "advisor")) return { state: "missing", list: null };
   try {
     const list = await calls.proposals();
-    return Array.isArray(list) ? list : null;
-  } catch {
-    return null;
+    return Array.isArray(list) ? { state: "on", list } : { state: "unknown", list: null };
+  } catch (err) {
+    const code = status(err);
+    return { state: code === 404 ? "missing" : code === 401 || code === 403 ? "denied" : "unknown", list: null };
   }
+}
+
+/** Whether the nav shows the Advisor tab: hidden only on a clear "off" (missing or denied); unknown keeps the last answer. */
+export function advisorTabShown(state: AdvisorState | "pending", remembered: AdvisorState | null): boolean {
+  const known = state === "unknown" || state === "pending" ? remembered : state;
+  return known !== "missing" && known !== "denied";
 }
 
 const status = (err: unknown) => (err && typeof err === "object" && "status" in err ? (err as { status?: number }).status : undefined);

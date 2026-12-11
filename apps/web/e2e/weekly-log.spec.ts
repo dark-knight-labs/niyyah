@@ -89,7 +89,7 @@ test("weekly log: previous and next are disabled at the supported year boundarie
   await expect(log).toContainText("2100-W51");
 });
 
-test("weekly log: a long unbroken title scrolls inside its row on mobile", async ({ page, context, request }) => {
+test("weekly log: a long unbroken title wraps inside its row on mobile; nothing clips, the actions stay on its first line", async ({ page, context, request }) => {
   const { tokens, as } = await login(request);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const text = `overflow-check-${"x".repeat(250)}`;
@@ -101,10 +101,14 @@ test("weekly log: a long unbroken title scrolls inside its row on mobile", async
   const log = page.locator("#plan-weekly-log");
   const entry = log.locator("li:has(> .sr-only)", { hasText: text });
   await expect(entry).toBeVisible();
-  const row = entry.locator(".overflow-x-auto"); // the title scrolls inside its own box, so the action buttons stay in reach
-  const sizes = await row.evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth, overflow: getComputedStyle(el).overflowX }));
-  expect(sizes.scroll).toBeGreaterThan(sizes.client);
-  expect(sizes.overflow).toBe("auto");
+  // PO-8: the title wraps (no scroll box, no clipping) and the actions stay in reach on the title's first line.
+  const sizes = await entry.locator("[data-log-text]").evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)), top: el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).lineHeight) / 2 }));
+  expect(sizes.scroll).toBeLessThanOrEqual(sizes.client + 1);
+  expect(sizes.lines).toBeGreaterThan(1);
+  const actions = await entry.locator("[data-log-actions]").boundingBox();
+  expect(Math.abs(actions!.y + actions!.height / 2 - sizes.top)).toBeLessThanOrEqual(2);
+  expect(actions!.x + actions!.width).toBeLessThanOrEqual(390);
+  await expect(entry.getByRole("button", { name: /^Edit overflow-check-/ })).toBeVisible();
   expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
@@ -397,6 +401,8 @@ test("weekly log: add several entries at once, then give each a stream and produ
     await expect(second.getByTitle("Product")).toHaveText(`#${prodB}`);
     await expect(second).toContainText("#nosuchproduct");
     await expect(second).toContainText(`${names[1]} #nosuchproduct`);
+    // PO-7: the parser hint lives in the composer only; a saved entry never prints it.
+    await expect(second).not.toContainText("is not a product");
 
     // server agrees after a reload; entry 3 is still Unfiled and has no product
     await page.reload();

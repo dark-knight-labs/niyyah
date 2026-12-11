@@ -95,7 +95,7 @@ export function ScheduleSection({ draft, streams, onChange }: Props) {
             className="mt-2 min-h-9 rounded-lg border border-[var(--border)] px-3 text-xs font-semibold hover:bg-[var(--muted)] disabled:opacity-50">Add row</button>
           <p className="mt-2 max-w-[62ch] text-xs text-[var(--muted-foreground)]">
             Times are 24h <span className="font-mono">HH:MM</span> or a prayer with an offset, like <span className="font-mono">fajr+10</span> or <span className="font-mono">maghrib-15</span>.
-            A stream on a row makes it the owner of that slot on the Overview.
+            A stream on a row makes it the owner of that slot on Focus.
           </p>
           {problems.length > 0 && <div className="mt-2 rounded-lg bg-[var(--warn)]/10 px-2.5 py-1.5 text-xs text-[var(--warn)]">{problems.map((p, i) => <p key={`${i}-${p}`}>{p}</p>)}</div>}
         </div>

@@ -51,7 +51,8 @@ export function backlogTree(items: VisualItem[], quarter: QuarterData, today: st
             : item.day
               ? "Scheduled"
               : "Unscheduled";
-    const key = JSON.stringify([item.stream, product ? "product" : "lane", product || lane]);
+    // PO-7: #router and #Router are one product: the bucket key ignores case, the label keeps the first casing seen.
+    const key = JSON.stringify([item.stream, product ? "product" : "lane", product ? product.toLowerCase() : lane]);
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = tile(key, product ? "#" + product : lane, stream.color);
