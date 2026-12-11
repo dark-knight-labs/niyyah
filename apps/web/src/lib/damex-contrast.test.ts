@@ -129,6 +129,7 @@ describe("B-166 calendar/focus/habits/stash token contract", () => {
     "../app/(app)/page.tsx",
     "../app/(app)/calendar/page.tsx",
     "../app/(app)/habits/page.tsx",
+    "../components/progress/habit-weeks.tsx",
     "../app/(app)/stash/page.tsx",
     "../components/calendar/calendar-toolbar.tsx",
     "../components/calendar/calendar-view.tsx",

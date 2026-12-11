@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePlanner } from "@/hooks/use-planner";
 import { useBlocks } from "@/lib/blocks";
-import { countsToday, gateLabel } from "@/lib/habit";
+import { countsToday, gateExplain, gateLabel, habitStreak, lastDays, STAGE_LABEL, targetRate } from "@/lib/habit";
+import { HabitWeeksTable } from "@/components/progress/habit-weeks";
 import { HabitBoard } from "@/components/planner/habit-board";
 import { Notice, PageTitle, Spinner } from "@/components/planner/page-title";
 import { vaultApi } from "@/lib/vault-api";
@@ -16,6 +17,27 @@ function shiftDay(day: string, back: number): string {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() - back);
   return d.toISOString().slice(0, 10);
+}
+
+/** The last 7 days as dots, today last and ringed (PO-4): filled for done, tinted for the minimum, outlined when not checked. */
+function DayDots({ h, today }: { h: HabitData; today: string }) {
+  const days = lastDays(h, today);
+  const checked = days.filter((d) => d.level !== null).length;
+  return (
+    <span role="img" aria-label={`${h.name}: ${checked} of the last 7 days checked`} data-day-dots={checked} className="hidden items-center gap-[3px] sm:flex">
+      {days.map((d) => (
+        <span key={d.day} title={`${d.day}${d.level ? `: ${d.level}` : ""}`} data-level={d.level ?? "none"}
+          className={`h-2 w-2 border ${d.today ? "outline outline-1 outline-offset-1 outline-[var(--foreground)]" : ""} ${d.level === "done" ? "border-[var(--accent)] bg-[var(--accent)]" : d.level === "min" ? "border-[var(--warn)] bg-[var(--warn-light)]" : "border-[var(--control-border)]"}`} />
+      ))}
+    </span>
+  );
+}
+
+/** "12d · best 30d" (days for a daily habit, weeks at the target for the rest). */
+function streakText(h: HabitData): ReturnType<typeof habitStreak> & { text: string; title: string } {
+  const s = habitStreak(h);
+  const unit = s.unit === "d" ? "days in a row" : "weeks in a row at the weekly target";
+  return { ...s, text: `${s.current}${s.unit} · best ${s.best}${s.unit}`, title: `Streak: ${s.current} ${unit}; best ${s.best} in the last 12 weeks` };
 }
 
 /**
@@ -110,6 +132,7 @@ function TodayCheckInStrip({
                 </div>
                 {habits.map((h) => {
                   const off = !countsToday(h);
+                  const streak = streakText(h);
                   return (
                     <div
                       key={h.id}
@@ -148,8 +171,9 @@ function TodayCheckInStrip({
                         )}
                       </div>
 
+                      <DayDots h={h} today={data.today} />
                       {h.stage === "installing" && (
-                        <span className="mono hidden border border-[var(--accent)] px-1.5 py-0.5 text-[var(--accent)] sm:inline">
+                        <span className="mono hidden border border-[var(--accent)] px-1.5 py-0.5 text-[var(--accent)] sm:inline" title={gateExplain(h)} data-gate-label="">
                           {gateLabel(h)}
                         </span>
                       )}
@@ -170,8 +194,8 @@ function TodayCheckInStrip({
                           Min
                         </button>
                       )}
-                      <span className="mono w-10 text-right tabular-nums text-[var(--muted-foreground)]">
-                        {off ? "rest" : h.streak ? `${h.streak}d` : "·"}
+                      <span className="mono w-10 text-right tabular-nums text-[var(--muted-foreground)]" title={streak.title} data-habit-streak="">
+                        {off ? "rest" : streak.current ? `${streak.current}${streak.unit}` : "·"}
                       </span>
                     </div>
                   );
@@ -182,6 +206,35 @@ function TodayCheckInStrip({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * PO-4: the last 12 weeks on the Habits page itself (the grid Progress shows), with each habit's streak, its 4-week target rate and
+ * where it stands against its gate, and one line that says what the gate is.
+ */
+function Consistency({ habits }: { habits: HabitData[] }) {
+  return (
+    <div className="mb-6">
+      <HabitWeeksTable habits={habits} label="Habit consistency" title="Consistency · last 12 weeks" tailWidth="minmax(15rem,auto)"
+        tail={(h) => {
+          const streak = streakText(h);
+          const rate = targetRate(h);
+          return (
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tabular-nums text-[var(--muted-foreground)] md:justify-end">
+              <span title={streak.title} data-habit-streak="">{streak.text}</span>
+              <span title="Share of the weekly target met over the last 4 finished weeks" data-habit-rate="">{rate === null ? "4-wk rate: new" : `4-wk rate: ${rate}%`}</span>
+              <span title={gateExplain(h)} data-gate-label="" className={`mono ${h.stage === "installing" ? "text-[var(--accent)]" : ""}`}>
+                {h.stage === "installing" ? gateLabel(h) : STAGE_LABEL[h.stage]}
+              </span>
+            </span>
+          );
+        }} />
+      <p className="mt-2 text-xs text-[var(--muted-foreground)]" data-testid="habit-gate-note">
+        The gate: a week counts when it reaches the habit&apos;s share of its weekly target (80% unless you set another). An Installing habit
+        moves On Rails after its gate weeks in a row (8 unless set), so &ldquo;Week 3 of 8&rdquo; is three good weeks in a row. Hover a label for the habit&apos;s own numbers.
+      </p>
+    </div>
   );
 }
 
@@ -244,6 +297,7 @@ export default function HabitsPage() {
       {habits ? (
         <>
           <TodayCheckInStrip data={habits} busy={busy} runHabits={runHabits} />
+          {live.length > 0 && <Consistency habits={live} />}
           <section id="habits-board" aria-label="Habits" className="border border-[var(--border)] bg-[var(--surface)]">
             <HabitBoard data={habits} streams={streams} busy={busy} runHabits={runHabits} picked={habitPick} onPick={setHabitPick} />
           </section>
