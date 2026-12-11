@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Pick } from "@/components/planner/pick";
 import { useBlocks } from "@/lib/blocks";
-import { STAGE_LABEL, gateLabel, watching } from "@/lib/habit";
+import { STAGE_LABEL, gateExplain, gateLabel, watching } from "@/lib/habit";
 import { StreamMeta } from "@/lib/streams";
 import { HabitData, HabitFields, HabitStage, HabitsData } from "@/lib/vault-types";
 import { vaultApi } from "@/lib/vault-api";
@@ -145,7 +145,7 @@ function Card({ h, picked, onPick }: { h: HabitData; picked: boolean; onPick: ()
       {h.stage === "installing" && (
         <>
           <span className="block h-1.5 bg-[var(--border)]"><span className="block h-full bg-[var(--accent)]" style={{ width: `${meter}%` }} /></span>
-          <span className="mono text-[var(--accent)]">{gateLabel(h)}</span>
+          <span className="mono text-[var(--accent)]" title={gateExplain(h)}>{gateLabel(h)}</span>
         </>
       )}
       {h.stage === "rails" && h.tripwire && <span className={`mono ${h.tripwire === "fired" ? "text-[var(--destructive)]" : h.tripwire === "close" ? "text-[var(--warn)]" : "text-[var(--muted-foreground)]"}`}>Tripwire {h.tripwire}</span>}

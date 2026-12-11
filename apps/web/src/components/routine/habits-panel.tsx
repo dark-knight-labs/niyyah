@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useBlocks } from "@/lib/blocks";
-import { countsToday, gateLabel, suggestedStars } from "@/lib/habit";
+import { countsToday, gateExplain, gateLabel, suggestedStars } from "@/lib/habit";
 import { vaultApi } from "@/lib/vault-api";
 import { HabitData, HabitLevel, HabitsData, VaultDayData } from "@/lib/vault-types";
 
@@ -131,7 +131,7 @@ export function HabitsPanel({ day: todayKey, current, data, today: todayData, on
                       </span>
                     )}
                   </div>
-                  {h.stage === "installing" && <span className="mono hidden border border-[var(--accent)] px-1.5 py-0.5 text-[var(--accent)] sm:inline">{gateLabel(h)}</span>}
+                  {h.stage === "installing" && <span className="mono hidden border border-[var(--accent)] px-1.5 py-0.5 text-[var(--accent)] sm:inline" title={gateExplain(h)}>{gateLabel(h)}</span>}
                   {h.tripwire === "fired" && <span className="mono border border-[var(--destructive)] px-1.5 py-0.5 text-[var(--destructive)]">Tripwire</span>}
                   {!h.today && h.minimum && (
                     <button type="button" disabled={busy} onClick={() => void check(h, "min")} title="Count the minimum version"
