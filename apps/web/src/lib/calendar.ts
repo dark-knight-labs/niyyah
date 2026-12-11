@@ -22,7 +22,7 @@ export const viewName = (id: ViewId) => { const v = VIEWS.find((x) => x.id === i
 export const RING_VARIANTS = ["base", "A", "B", "C"] as const;
 export type RingVariant = (typeof RING_VARIANTS)[number];
 export const RING_INFO: Record<RingVariant, [string, string]> = {
-  base: ["Today", "What the Overview draws: one thin arc inside the band; overlaps hide each other."],
+  base: ["Today", "What Focus draws: one thin arc inside the band; overlaps hide each other."],
   A: ["Hugging lanes", "Ink arcs against the band; an overlap drops a lane inward. Numbers match the list."],
   B: ["Pins", "Thin lanes with a numbered pin at each start."],
   C: ["Lane per calendar", "One lane and texture per calendar, cross-hatch for your own items; the centre shows what is on now or next."],

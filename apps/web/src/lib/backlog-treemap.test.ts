@@ -19,6 +19,22 @@ it("counts each open task once through stream, product/lane and task levels", ()
   expect(root.children[1].label).toBe("General");
   expect(root.children[1].children[0].label).toBe("This Week");
 });
+it("PO-7: buckets a product tag case-insensitively: #router and #Router make one tile, labelled with the first casing", () => {
+  const rows = [
+    sampleItem(1, { products: ["router"], est_minutes: 30 }),
+    sampleItem(2, { products: ["Router"], est_minutes: 45 }),
+    sampleItem(3, { products: ["ROUTER", "dns"], est_minutes: 15 }),
+    sampleItem(4, { products: ["dns"], est_minutes: 10 }),
+  ];
+  const stream = backlogTree(rows, sampleQuarter, today).children[0];
+  expect(stream.children.map((t) => t.label)).toEqual(["#router", "#dns"]);
+  const router = stream.children[0];
+  expect(router.value).toBe(90);
+  expect(router.children.map((t) => t.key)).toEqual(["task:1", "task:2", "task:3"]);
+  // Another stream's #Router stays its own tile: case folds, streams do not.
+  const other = backlogTree([...rows, sampleItem(5, { stream: null, products: ["Router"] })], sampleQuarter, today);
+  expect(other.children[1].children.map((t) => t.label)).toEqual(["#Router"]);
+});
 it("flags 14d or older (as Plan does) or two rollovers and tolerates unknown age", () => {
   expect(staleBadge(sampleItem(1, { added_on: "2026-11-27" }), today)).toBeNull();
   expect(staleBadge(sampleItem(1, { added_on: "2026-11-26" }), today)).toBe("stale 14d");

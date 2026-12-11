@@ -202,7 +202,6 @@ export function WeeklyLog({ reloadKey, streams, today }: { reloadKey?: unknown; 
                               <button type="button" disabled={busy} aria-label={`Delete ${e.text}`} onClick={() => setConfirming(e.id)} className={`${smallBtn} w-8 justify-center px-0`}><Trash2 size={13} aria-hidden="true" /></button>
                             </>
                           )}
-                          {!e.done && tagHints(e.text, e.stream ?? "", productList, names).length > 0 && <span className="mono basis-full pl-7 text-xs text-[var(--muted-foreground)]">{tagHints(e.text, e.stream ?? "", productList, names).join(" ")}</span>}
                         </li>
                       ))}
                     </ul>

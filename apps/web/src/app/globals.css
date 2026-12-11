@@ -844,6 +844,8 @@ h1, h2, h3 {
 .nm-drop { position: absolute; inset: 8px; z-index: 35; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); display: grid; place-items: center; pointer-events: none; font: 600 0.8125rem var(--font-mono); color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; }
 
 /* Planner visual lenses share the skin's ink, paper and stream palette. */
+/* PO-7: their corners come from the skin's radius scale (unitless --r-*; Damex is square), never fixed px or pills. */
+:root { --vis-r-card: calc(var(--r-xl) * 1px); --vis-r-ctl: calc(var(--r-sm) * 1px); --vis-r-tile: calc(var(--r-md) * 1px); }
 .vis-switch { display:flex; flex-wrap:wrap; gap:.15rem .85rem; margin:.5rem 0 1rem; border-bottom:1px solid var(--border); }
 .vis-switch button { min-height:2.5rem; padding:.35rem .15rem; border-bottom:2px solid transparent; color:var(--muted-foreground); font-size:.85rem; }
 .vis-switch button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); font-weight:650; }
@@ -895,7 +897,9 @@ h1, h2, h3 {
 .vis-flow-row { padding:.45rem 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
 .vis-flow-row strong { color:var(--foreground); }
 /* B-166 part B: full-bleed Orbit with floating pills and inspector; refined panels; Sankey modes; nested treemap. All tokens. */
-.vis-panel { border-radius:14px; overflow:hidden; }
+.vis-panel { border-radius:var(--vis-r-card); overflow:hidden; }
+/* SVG tiles (treemap): rx/ry as CSS so the skin decides; square in Damex. */
+.vis-r-tile { rx:var(--vis-r-tile); ry:var(--vis-r-tile); }
 .vis-orbit { background:var(--paper,var(--background)); }
 .vis-stage { position:relative; min-height:clamp(24rem,52vw,38rem); }
 .vis-stage canvas { position:absolute; inset:0; display:block; width:100%; height:100%; touch-action:none; cursor:grab; }
@@ -904,30 +908,30 @@ h1, h2, h3 {
 .vis-float-title { left:1.1rem; top:.9rem; pointer-events:none; }
 .vis-float-title h2 { font-family:var(--font-serif),Georgia,serif; font-size:clamp(1.3rem,2.4vw,1.75rem); line-height:1.1; }
 .vis-float-tools { right:.8rem; top:.8rem; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.3rem; max-width:calc(100% - 1.6rem); }
-.vis-float-tools input,.vis-float-tools button,.vis-pill { min-height:2rem; padding:.25rem .75rem; border:1px solid var(--border); border-radius:999px; background:color-mix(in srgb,var(--surface) 88%,transparent); backdrop-filter:blur(6px); font:600 .74rem/1.2 var(--font-mono),monospace; color:var(--foreground); }
+.vis-float-tools input,.vis-float-tools button,.vis-pill { min-height:2rem; padding:.25rem .75rem; border:1px solid var(--border); border-radius:var(--vis-r-ctl); background:color-mix(in srgb,var(--surface) 88%,transparent); backdrop-filter:blur(6px); font:600 .74rem/1.2 var(--font-mono),monospace; color:var(--foreground); }
 .vis-float-tools input { width:9.5rem; font-weight:500; }
 .vis-float-tools input:focus { outline:2px solid var(--accent); outline-offset:1px; width:12rem; }
 .vis-float-tools button[aria-pressed=true],.vis-pill[aria-pressed=true] { background:var(--foreground); color:var(--background); border-color:var(--foreground); }
 .vis-panel .vis-pill[aria-pressed=true]:not(:disabled):hover,.vis-panel .vis-seg button[aria-pressed=true]:not(:disabled):hover { background:var(--foreground); color:var(--background); }
-.vis-finder { right:.8rem; top:3.3rem; width:min(17rem,calc(100% - 1.6rem)); max-height:min(19rem,60%); overflow:auto; padding:.35rem; border:1px solid var(--border); border-radius:12px; background:var(--surface); box-shadow:0 12px 30px color-mix(in srgb,var(--foreground) 16%,transparent); }
-.vis-finder button { display:flex; width:100%; align-items:center; gap:.5rem; padding:.4rem .5rem; border-radius:8px; text-align:left; font-size:.82rem; }
+.vis-finder { right:.8rem; top:3.3rem; width:min(17rem,calc(100% - 1.6rem)); max-height:min(19rem,60%); overflow:auto; padding:.35rem; border:1px solid var(--border); border-radius:var(--vis-r-card); background:var(--surface); box-shadow:0 12px 30px color-mix(in srgb,var(--foreground) 16%,transparent); }
+.vis-finder button { display:flex; width:100%; align-items:center; gap:.5rem; padding:.4rem .5rem; border-radius:var(--vis-r-ctl); text-align:left; font-size:.82rem; }
 .vis-finder button[aria-selected=true] { background:var(--accent-light); }
 .vis-finder i { width:.55rem; height:.55rem; flex:none; border-radius:999px; background:var(--muted-foreground); }
 .vis-finder i[data-kind=domino] { border-radius:1px; transform:rotate(45deg); }
 .vis-finder small { color:var(--accent); font:.7rem var(--font-mono),monospace; }
-.vis-float-inspector { right:.8rem; bottom:.8rem; width:min(21rem,calc(100% - 1.6rem)); max-height:calc(100% - 4.6rem); overflow:auto; padding:.9rem 1rem; border:1px solid var(--border); border-radius:14px; background:color-mix(in srgb,var(--surface) 94%,transparent); backdrop-filter:blur(8px); box-shadow:0 12px 30px color-mix(in srgb,var(--foreground) 12%,transparent); font-size:.84rem; overflow-wrap:anywhere; }
+.vis-float-inspector { right:.8rem; bottom:.8rem; width:min(21rem,calc(100% - 1.6rem)); max-height:calc(100% - 4.6rem); overflow:auto; padding:.9rem 1rem; border:1px solid var(--border); border-radius:var(--vis-r-card); background:color-mix(in srgb,var(--surface) 94%,transparent); backdrop-filter:blur(8px); box-shadow:0 12px 30px color-mix(in srgb,var(--foreground) 12%,transparent); font-size:.84rem; overflow-wrap:anywhere; }
 .vis-float-inspector h3 { font-family:var(--font-serif),Georgia,serif; font-size:1.25rem; line-height:1.15; }
 .vis-float-inspector p { margin:.4rem 0; }
-.vis-float-inspector input,.vis-float-inspector select { display:block; width:100%; min-width:0; margin:.35rem 0; background:var(--surface); border:1px solid var(--control-border); border-radius:8px; padding:.35rem .5rem; color:var(--foreground); }
-.vis-float-inspector form button,.vis-quick button { padding:.3rem .65rem; border:1px solid var(--control-border); border-radius:999px; background:var(--surface); font-size:.78rem; }
+.vis-float-inspector input,.vis-float-inspector select { display:block; width:100%; min-width:0; margin:.35rem 0; background:var(--surface); border:1px solid var(--control-border); border-radius:var(--vis-r-ctl); padding:.35rem .5rem; color:var(--foreground); }
+.vis-float-inspector form button,.vis-quick button { padding:.3rem .65rem; border:1px solid var(--control-border); border-radius:var(--vis-r-ctl); background:var(--surface); font-size:.78rem; }
 .vis-float-inspector .vis-link { display:inline-block; margin:.45rem 0 0; }
 .vis-float.vis-legend { left:.8rem; bottom:.8rem; border:0; padding:0; gap:.3rem .8rem; max-width:calc(100% - 23rem); pointer-events:none; }
-.vis-buttons button { border-radius:999px; }
+.vis-buttons button { border-radius:var(--vis-r-ctl); }
 .vis-title { text-align:left; font:inherit; }
 .vis-title:hover { color:var(--accent); background:transparent !important; }
 .vis-item { display:grid; gap:.55rem; }
 .vis-item h3 { margin:0; }
-.vis-seg { display:inline-flex; width:max-content; max-width:100%; border:1px solid var(--control-border); border-radius:999px; overflow:hidden; }
+.vis-seg { display:inline-flex; width:max-content; max-width:100%; border:1px solid var(--control-border); border-radius:var(--vis-r-ctl); overflow:hidden; }
 .vis-seg button { padding:.28rem .7rem; font:600 .72rem var(--font-mono),monospace; border-right:1px solid var(--control-border); }
 .vis-seg button:last-child { border-right:0; }
 .vis-seg button[aria-pressed=true] { background:var(--foreground); color:var(--background); opacity:1 !important; }
@@ -944,7 +948,7 @@ h1, h2, h3 {
 .vis-flow-items { display:grid; gap:.1rem; margin:.4rem 0 .2rem; }
 .vis-flow-item { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .6rem; padding:.35rem 0; border-top:1px dashed var(--border); font-size:.8rem; }
 .vis-flow-item span { flex:1 1 12rem; min-width:0; color:var(--foreground); }
-.vis-flow-item button { padding:.15rem .55rem; border:1px solid var(--control-border); border-radius:999px; font:600 .68rem var(--font-mono),monospace; }
+.vis-flow-item button { padding:.15rem .55rem; border:1px solid var(--control-border); border-radius:var(--vis-r-ctl); font:600 .68rem var(--font-mono),monospace; }
 @media(max-width:720px) {
   .vis-float-inspector { position:relative; right:auto; bottom:auto; width:auto; max-height:none; margin:0; border-radius:0; border-width:1px 0 0; box-shadow:none; backdrop-filter:none; }
   .vis-stage { display:flex; flex-direction:column; justify-content:flex-end; min-height:0; }

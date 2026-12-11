@@ -397,6 +397,8 @@ test("weekly log: add several entries at once, then give each a stream and produ
     await expect(second.getByTitle("Product")).toHaveText(`#${prodB}`);
     await expect(second).toContainText("#nosuchproduct");
     await expect(second).toContainText(`${names[1]} #nosuchproduct`);
+    // PO-7: the parser hint lives in the composer only; a saved entry never prints it.
+    await expect(second).not.toContainText("is not a product");
 
     // server agrees after a reload; entry 3 is still Unfiled and has no product
     await page.reload();

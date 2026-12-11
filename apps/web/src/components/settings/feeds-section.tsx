@@ -6,7 +6,7 @@ import { vaultApi } from "@/lib/vault-api";
 import { FeedData } from "@/lib/vault-types";
 
 
-/** iCal calendars whose events show on the Overview. Addresses are private: the page only ever sees the host. */
+/** iCal calendars whose events show on Focus and Calendar. Addresses are private: the page only ever sees the host. */
 export function FeedsSection() {
   const [feeds, setFeeds] = useState<FeedData[] | null>(null);
   const [name, setName] = useState("");
@@ -43,7 +43,7 @@ export function FeedsSection() {
   }
 
   return (
-    <SettingsSection id="calendars" title="Calendars" aside="Events show on the Overview, with Join links">
+    <SettingsSection id="calendars" title="Calendars" aside="Events show on Focus and Calendar, with Join links">
       {feeds && feeds.length === 0 && <p className="text-sm text-[var(--muted-foreground)]">No calendars yet.</p>}
       <ul>
         {(feeds ?? []).map((f) => (

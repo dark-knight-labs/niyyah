@@ -81,9 +81,9 @@ export function BacklogTreemap({
           <title>
             {m.tile.label} · {formatEstimate(m.tile.value)} · {m.tile.items.length} open{stale ? ` · ${stale} stale` : ""}
           </title>
-          <rect width={mw} height={mh} rx="5" fill="var(--surface)" />
-          <rect width={mw} height={mh} rx="5" fill={stream.color} opacity={0.16} />
-          <rect width={mw} height={mh} rx="5" fill="none" stroke={stale ? "var(--destructive)" : "var(--border)"} strokeDasharray={stale ? "3 2" : undefined} />
+          <rect width={mw} height={mh} className="vis-r-tile" fill="var(--surface)" />
+          <rect width={mw} height={mh} className="vis-r-tile" fill={stream.color} opacity={0.16} />
+          <rect width={mw} height={mh} className="vis-r-tile" fill="none" stroke={stale ? "var(--destructive)" : "var(--border)"} strokeDasharray={stale ? "3 2" : undefined} />
           {mw > 46 && mh > 18 && (
             <text x="6" y="13" fill="var(--foreground)" fontSize="10.5" pointerEvents="none">
               {m.tile.label.length > mw / 6.5 ? m.tile.label.slice(0, Math.max(1, Math.floor(mw / 6.5) - 1)) + "…" : m.tile.label}
@@ -164,18 +164,18 @@ export function BacklogTreemap({
                     <clipPath id={id + i}>
                       <rect x="4" y="2" width={Math.max(0, w - 8)} height={Math.max(0, h - 4)} />
                     </clipPath>
-                    <rect x="1.5" y="1.5" width={Math.max(0, w - 3)} height={Math.max(0, h - 3)} rx="8" fill="var(--surface)" />
-                    <rect x="1.5" y="1.5" width={Math.max(0, w - 3)} height={Math.max(0, h - 3)} rx="8" fill={tile.color} opacity={leaf === tile ? 0.24 : top ? 0.06 : 0.12} />
+                    <rect x="1.5" y="1.5" width={Math.max(0, w - 3)} height={Math.max(0, h - 3)} className="vis-r-tile" fill="var(--surface)" />
+                    <rect x="1.5" y="1.5" width={Math.max(0, w - 3)} height={Math.max(0, h - 3)} className="vis-r-tile" fill={tile.color} opacity={leaf === tile ? 0.24 : top ? 0.06 : 0.12} />
                     <rect
                       x="1.5"
                       y="1.5"
-                      rx="8"
+                      className="vis-r-tile"
                       width={Math.max(0, w - 3)}
                       height={Math.max(0, h - 3)}
                       fill="none"
                       stroke={leaf === tile ? "var(--accent)" : "var(--control-border)"}
                     />
-                    {top && <rect x="1.5" y="1.5" width={Math.min(4, Math.max(0, w - 3))} height={Math.max(0, h - 3)} rx="2" fill={tile.color} />}
+                    {top && <rect x="1.5" y="1.5" width={Math.min(4, Math.max(0, w - 3))} height={Math.max(0, h - 3)} className="vis-r-tile" fill={tile.color} />}
                     {badge && <path d={`M${w - corner} 1 H${w - 1} V${corner} Z`} fill={`url(#${id}hatch)`} />}
                     <g clipPath={`url(#${id + i})`} pointerEvents="none">
                       {h > 25 && w > 32 && (

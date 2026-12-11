@@ -13,12 +13,12 @@ interface Props {
 
 const withIds = (lines: ChecklistLine[]): ChecklistLine[] => lines.map((l) => ({ ...l, id: l.id ?? (Math.random().toString(36) + "00000000").slice(2, 10) }));
 
-/** The cards at the top of the Overview: a title, a value, an optional caption, and either lines to tick or a typed progress number. */
+/** The goal cards on Focus (under This week): a title, a value, an optional caption, and either lines to tick or a typed progress number. */
 export function GoalsSection({ goals, onChange }: Props) {
   const edit = (i: number, patch: Partial<GoalIn>) => onChange(goals.map((g, n) => (n === i ? { ...g, ...patch } : g)));
   return (
     <SettingsSection id="goals" title="Goals" aside={`${goals.length} of ${MAX}`}>
-      {goals.length === 0 && <p className="text-sm text-[var(--muted-foreground)]">No goals yet. They show at the top of the Overview.</p>}
+      {goals.length === 0 && <p className="text-sm text-[var(--muted-foreground)]">No goals yet. They show on Focus, under This week.</p>}
       {goals.map((g, i) => (
         <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 border-t border-[var(--border)] py-2 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_5rem_auto]">
           <input className={FIELD} aria-label="Goal title" placeholder="Title, e.g. Zero debt" maxLength={60} value={g.title} onChange={(e) => edit(i, { title: e.target.value })} />

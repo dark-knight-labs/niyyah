@@ -26,7 +26,7 @@ export function LensPicker<T extends string>({
   return (
     <div role="group" aria-label={label} className="vis-switch">
       {choices.map((c) => (
-        <button key={c} aria-pressed={c === value} onClick={() => onChange(c)}>
+        <button key={c} type="button" aria-pressed={c === value} onClick={() => onChange(c)}>
           {c}
         </button>
       ))}
