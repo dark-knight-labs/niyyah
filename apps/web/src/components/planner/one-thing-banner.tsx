@@ -234,7 +234,7 @@ export function OneThingBanner({ quarter, pipelines, streams, busy, onSaveObject
           {dominoes.length === 0 ? (
             <p className="mt-2 text-sm text-[var(--muted-foreground)]">No small domino yet. Pick the one Now task that makes the rest easier: select it and press S.</p>
           ) : (
-            <ul className="mt-1.5 grid gap-1" aria-label="Small dominoes">
+            <ul className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-1" aria-label="Small dominoes">
               {dominoes.slice(0, 4).map((d) => {
                 const done = d.item.done || d.item.lane === "done";
                 return (

@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { PageSlot } from "@/components/page-slot";
 import { Checkbox } from "@/components/routine/checkbox";
 import { LaneBoard, LaneHandlers, Sel, noteKey } from "@/components/planner/lane-board";
 import { StreamGoals, link, pill } from "@/components/planner/stream-goals";
 import { ItemCard, NoteCard } from "@/components/planner/work-card";
+import { GoalCard } from "@/components/planner/goal-card";
+import { goalQuarters, selKey } from "@/lib/goal-ops";
 import { OneThingMatrix } from "@/components/planner/onething-matrix";
 import {
   COLUMNS, Column, Layout, ProductFilter, boardColumns, dominoFirst, goalProgress, matchesProduct, ordered, productCounts, productOf,
@@ -216,6 +218,7 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
         <div className="mt-4">
           <StreamGoals stream={s} quarter={shownQ} currentQuarter={current} lines={lines} products={products} items={items} product={prod}
             focus={goal} onFocus={(id) => setFocus({ ...focus, [s.id]: id })} showProducts={!!showProducts[s.id]} onShowProducts={(o) => setShowProducts({ ...showProducts, [s.id]: o })}
+            onSelect={(id) => setSel({ kind: "goal", stream: s.id, quarter: shownQ, id })} selected={sel?.kind === "goal" && sel.stream === s.id ? sel.id : null}
             busy={busy} run={run} />
         </div>
 
@@ -293,25 +296,35 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
     if (!meta) return null;
     if (sel.kind === "item") {
       const item = itemsOf(sel.stream).find((i) => i.line === sel.line);
-      return item ? { meta, item, entry: null } : null;
+      return item ? { meta, item, entry: null, goal: null } : null;
+    }
+    if (sel.kind === "goal") {
+      // The quarter it was clicked in, else wherever it lives now (a move lands before the selection follows it).
+      const qs = [sel.quarter, ...goalQuarters(current, pipelines.quarters).filter((q) => q !== sel.quarter)];
+      for (const q of qs) {
+        const goal = linesOf(sel.stream, q).find((g) => g.id === sel.id);
+        if (goal) return { meta, item: null, entry: null, goal: { quarter: q, line: goal } };
+      }
+      return null;
     }
     const entry = notesOf(sel.stream).find((e) => noteKey(e) === sel.key);
-    return entry ? { meta, item: null, entry } : null;
+    return entry ? { meta, item: null, entry, goal: null } : null;
   })();
+  const shownKey = selected?.goal && sel ? selKey({ kind: "goal", stream: selected.meta.id, quarter: selected.goal.quarter, id: selected.goal.line.id }) : selKey(sel);
 
   const labelOptions: [string, string][] = [["all", "All"], ...months.map((m): [string, string] => [m, monthText(m)]), ["none", "No label"], ...(lateN || label === "late" ? [["late", `Late ${lateN}`] as [string, string]] : [])];
   const allProductMode = visible.filter((s) => productsOf(s.id).length).every((s) => layout[s.id] === "product");
   const controls = (
-    <div className="flex min-w-0 items-center gap-2 max-lg:border-b max-lg:border-[var(--border)] max-lg:px-4 max-lg:py-2" data-testid="plan-controls">
+    <div className="flex min-w-0 items-center gap-2 max-xl:border-b max-xl:border-[var(--border)] max-xl:px-4 max-xl:py-2" data-testid="plan-controls">
       {view === "plan" ? (
-        <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-lg:flex-1">
+        <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-xl:flex-1">
           <span className="mono max-md:sr-only">Label</span>
           <select aria-label="Label" value={label} onChange={(e) => setLabel(e.target.value)} className={`${sel_} ${label === "late" ? "text-[var(--destructive)]" : ""}`}>
             {labelOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>
       ) : <span className="mono text-[var(--muted-foreground)]">Done · {doneItems.length}</span>}
-      <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-lg:flex-1">
+      <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-xl:flex-1">
         <span className="mono max-md:sr-only">Stream</span>
         <select aria-label="Block" value={block ?? ""} onChange={(e) => onBlock(e.target.value || null)} className={sel_}>
           <option value="">All streams</option>
@@ -322,7 +335,7 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
         <button type="button" aria-pressed={allProductMode} title="Group every stream's board by product"
           onClick={() => saveLayout(Object.fromEntries(visible.map((s) => [s.id, allProductMode ? "flat" : "product"])))} className={`${pill} min-h-8 shrink-0`}>By product</button>
       )}
-      <button type="button" onClick={onAddBlock} aria-label="Add a block" title="Add a stream" className={`${pill} min-h-8 shrink-0`}><Plus size={11} aria-hidden="true" /><span className="max-lg:sr-only">Stream</span></button>
+      <button type="button" onClick={onAddBlock} aria-label="Add a block" title="Add a stream" className={`${pill} min-h-8 shrink-0`}><Plus size={11} aria-hidden="true" /><span className="max-xl:sr-only">Stream</span></button>
       {anyFocus && view === "plan" && mode === "cards" && <button type="button" aria-pressed="true" onClick={() => setFocus({})} className={`${pill} min-h-8 shrink-0`}>One goal ×</button>}
       <button type="button" aria-pressed={view === "done"} onClick={() => { setView(view === "done" ? "plan" : "done"); setSel(null); requestAnimationFrame(() => document.getElementById("plan-work")?.scrollIntoView({ block: "start" })); }} className={`${pill} min-h-8 shrink-0`}>
         {view === "done" ? "Back to Plan" : `Done ${doneItems.length}`}
@@ -332,7 +345,8 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
 
   return (
     <div>
-      <PageSlot minPx={1024}>{controls}</PageSlot>
+      {/* PO-1: the header holds the controls only from 1280 up; at 1024 the 8 nav tabs leave the selects too little room (clipped values). */}
+      <PageSlot minPx={1280}>{controls}</PageSlot>
       {editor && <div className="border-b border-[var(--border)] p-4">{editor}</div>}
 
       <div className={`grid ${selected ? "lg:grid-cols-[minmax(0,1fr)_23rem]" : ""}`}>
@@ -384,9 +398,17 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
         </div>
 
         {selected && (
-          <aside aria-label="Item" aria-live="polite" className={PANEL}>
+          <aside aria-label={selected.goal ? "Goal" : "Item"} aria-live="polite" className={PANEL} data-inspector={shownKey}>
             <button type="button" onClick={() => setSel(null)} className={`${link} justify-self-end max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:bg-[var(--surface)] max-lg:py-1`}>Close</button>
-            {selected.item ? (
+            {/* Keyed by the selection: a click on another goal, item or note remounts the card, so no draft of the last one stays. */}
+            <Fragment key={shownKey}>
+            {selected.goal ? (
+              <GoalCard meta={selected.meta} goal={selected.goal.line} quarter={selected.goal.quarter} currentQuarter={current}
+                quarters={goalQuarters(current, pipelines.quarters)} linesOf={(q) => linesOf(selected.meta.id, q)} products={productsOf(selected.meta.id)}
+                items={itemsOf(selected.meta.id)} today={today} busy={busy} run={run}
+                onMoved={(q) => setSel({ kind: "goal", stream: selected.meta.id, quarter: q, id: selected.goal!.line.id })}
+                onOpenItem={(line) => setSel({ kind: "item", stream: selected.meta.id, line })} onDeleted={() => setSel(null)} />
+            ) : selected.item ? (
               <ItemCard key={`${selected.item.line}:${selected.item.hash}`} row={{ type: "item", key: String(selected.item.line), stream: selected.meta.id, item: selected.item }} meta={selected.meta}
                 months={months} goals={goalsOf(selected.meta.id).filter((g) => !g.ended || g.id === selected.item.goal_ref)}
                 blockers={notesOf(selected.meta.id).filter((e) => e.kind === "blocker")} week={week} busy={busy} run={run}
@@ -394,6 +416,7 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
             ) : selected.entry && (
               <NoteCard key={selected.entry.id ?? selected.entry.line} row={{ type: "note", key: String(selected.entry.line), stream: selected.meta.id, entry: selected.entry }} meta={selected.meta} busy={busy} run={run} />
             )}
+            </Fragment>
           </aside>
         )}
       </div>

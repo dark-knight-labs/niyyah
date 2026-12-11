@@ -124,7 +124,7 @@ test("ONE Thing Plan: banner, goals by product, product pills, goal focus, inlin
     await expect(card(page, f.t.appNow)).toHaveCount(0);
     await expect(card(page, f.t.fwNext)).toBeVisible();
     // goal focus narrows further; a new task then inherits the stream, the product and the goal
-    await group.getByRole("button", { name: f.goalText }).click();
+    await group.locator(`[data-goal="${f.goal.id}"]`).getByRole("button", { name: "Focus nested work" }).click();   // PO-OWNER-1: the title opens the Goal Inspector
     await expect(card(page, f.t.fwNext)).toHaveCount(0);
     await s.getByRole("button", { name: "Add to Now in Studio" }).click();
     await page.getByLabel("New Now task in Studio").fill(added);

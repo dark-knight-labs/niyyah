@@ -83,12 +83,15 @@ interface Props {
   onFocus: (id: string | null) => void;
   showProducts: boolean;
   onShowProducts: (open: boolean) => void;
+  /** A goal title opens it in the Goal Inspector (PO-OWNER-1); `selected` is the goal shown there. */
+  onSelect: (id: string) => void;
+  selected: string | null;
   busy: boolean;
   run: Run;
 }
 
 /** The stream's quarter goals grouped by product (then stream-level), with tick, focus, inline add, edit and the product editor. */
-export function StreamGoals({ stream, quarter, currentQuarter, lines, products, items, product, focus, onFocus, showProducts, onShowProducts, busy, run }: Props) {
+export function StreamGoals({ stream, quarter, currentQuarter, lines, products, items, product, focus, onFocus, showProducts, onShowProducts, onSelect, selected, busy, run }: Props) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [draftProduct, setDraftProduct] = useState("");
@@ -159,14 +162,17 @@ export function StreamGoals({ stream, quarter, currentQuarter, lines, products, 
                 const on = focus === line.id;
                 const slug = goalProduct(line, products);
                 return (
-                  <div key={line.id} role="listitem" data-goal={line.id}
-                    className={`group flex min-h-8 items-center gap-1.5 rounded-md px-1 ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : ""}`}>
+                  <div key={line.id} role="listitem" data-goal={line.id} data-picked={selected === line.id || undefined}
+                    className={`group flex min-h-8 items-center gap-1.5 rounded-md px-1 ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : ""} ${selected === line.id ? "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]" : ""}`}>
                     <Checkbox checked={line.done} disabled={busy} label={`Goal reached: ${line.text}`} onChange={() => void tick(line.id, !line.done)} />
-                    <button type="button" aria-pressed={on} title="Show only the tasks nested under this goal" onClick={() => onFocus(on ? null : line.id)}
+                    <button type="button" title="Open the goal" onClick={() => onSelect(line.id)}
                       className={`min-w-0 flex-1 text-left text-small font-medium leading-snug hover:text-[var(--accent)] ${line.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{line.text}</button>
                     {slug && g.slug === null && <span className="mono shrink-0 rounded px-1.5 text-[var(--muted-foreground)]">{productName(slug)}</span>}
                     {n.total > 0 && <span className="mono shrink-0 tabular-nums text-[var(--muted-foreground)]" title="tasks done / nested">{n.done}/{n.total}</span>}
-                    <Crosshair size={12} aria-hidden="true" className={`shrink-0 ${on ? "text-[var(--accent)]" : "text-[var(--muted-foreground)] opacity-0 group-hover:opacity-100"}`} />
+                    <button type="button" aria-pressed={on} aria-label="Focus nested work" title="Show only the tasks nested under this goal" onClick={() => onFocus(on ? null : line.id)}
+                      className={`grid h-6 w-6 shrink-0 place-items-center ${on ? "text-[var(--accent)]" : "text-[var(--muted-foreground)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100"}`}>
+                      <Crosshair size={12} aria-hidden="true" />
+                    </button>
                   </div>
                 );
               })}
