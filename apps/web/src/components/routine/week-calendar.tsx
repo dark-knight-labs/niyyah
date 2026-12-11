@@ -12,7 +12,7 @@ import {
   detectWeekSleepSpans,
   formatSpanLabel,
   hiddenBySleepSpan,
-  initialScrollTop,
+  smartScrollTop,
   normalizeSlotRange,
   snapMinutes,
   ZOOM_LEVELS,
@@ -294,14 +294,23 @@ export function WeekCalendar({
     return () => el.removeEventListener("wheel", onWheel);
   }, [onZoomStep, zoomPx]);
 
-  // Auto-scroll smoothly to current time (or Fajr / first active work hour) on mount
+  // PO-5: open at the earlier of an hour before now and today's first timed item (another week: its first timed item), the now
+  // line kept in view; with neither, Fajr or 07:00 as before.
   const scrolled = useRef(false);
   useEffect(() => {
-    if (!days.length || !scroller.current || scrolled.current) return;
+    if (!days.length || !scroller.current || !week.items.loaded || scrolled.current) return;
     scrolled.current = true;
-    const target = !axis.isCollapsedMinute(nowMin) ? nowMin : (prayersFor(days[0])[0]?.min ?? 7 * 60);
-    scroller.current.scrollTop = initialScrollTop(axis, target, scroller.current.clientHeight || 720);
-  }, [days, nowMin, axis, prayersFor]);
+    const thisWeek = !!today && days.includes(today);
+    const starts = (thisWeek ? [today!] : days)
+      .flatMap((d) => [...(data[d]?.events ?? []), ...(data[d]?.tasks ?? [])])
+      .filter(isTimed)
+      .map((i) => i.start_min as number);
+    scroller.current.scrollTop = smartScrollTop(
+      axis,
+      { nowMin: thisWeek ? nowMin : null, firstMin: starts.length ? Math.min(...starts) : null, fallbackMin: prayersFor(days[0])[0]?.min ?? 7 * 60 },
+      scroller.current.clientHeight || 720,
+    );
+  }, [days, today, data, nowMin, axis, prayersFor, week.items.loaded]);
 
   const refresh = useCallback(() => { week.reload(); onChanged(); onEventsChanged(); }, [week, onChanged, onEventsChanged]);
 
