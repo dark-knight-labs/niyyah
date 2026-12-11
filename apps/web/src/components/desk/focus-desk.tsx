@@ -4,7 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowRight, CalendarRange, ChevronDown, ChevronUp, Clock, ExternalLink, Hourglass, Moon, Star, Timer } from "lucide-react";
+import { Archive, ArrowRight, CalendarClock, CalendarRange, ChevronDown, ChevronUp, Clock, ExternalLink, Hourglass, Moon, Star, Timer } from "lucide-react";
 import { CapacityVessel } from "@/components/desk/capacity-vessel";
 import { SweepSheet, type Tomorrow } from "@/components/desk/desk-sheets";
 import { QuickCaptureBar } from "@/components/desk/quick-capture-bar";
@@ -20,7 +20,7 @@ import { useBlocks } from "@/lib/blocks";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { reliefCandidates, vessel } from "@/lib/capacity";
 import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
-import { countdown, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, sortToday, splitDesk } from "@/lib/desk";
 import { addDays, type CaptureStream, dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-capture";
 import { formatMinutes, noonInTz, resolveDay, type ResolvedDay, type VaultScheduleData } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
@@ -549,7 +549,7 @@ export function FocusDesk(p: FocusDeskProps) {
                   : <p className="min-w-0 flex-1 break-words font-serif text-[1.5rem] leading-tight" onDoubleClick={() => setEditing(focusItem.id)}>{focusItem.title}</p>}
               </div>
               <div className="mt-2 pl-7">
-                <Pips item={focusItem} stream={focusItem.stream ? streamInfo.get(focusItem.stream) : undefined} nowMs={timerNowMs} liveTick={liveTick} tz={prefs.tz} />
+                <Pips item={focusItem} stream={focusItem.stream ? streamInfo.get(focusItem.stream) : undefined} today={dayKey} nowMs={timerNowMs} liveTick={liveTick} tz={prefs.tz} />
               </div>
             </section>
           )}
@@ -682,7 +682,7 @@ export function tomorrowStart(schedule: VaultScheduleData, iso: string, tz: stri
   }
 }
 
-function Pips({ item, stream, nowMs, liveTick, tz }: { item: ItemData; stream?: { name: string; color: string }; nowMs: number; liveTick: boolean; tz: string }) {
+function Pips({ item, stream, today, nowMs, liveTick, tz }: { item: ItemData; stream?: { name: string; color: string }; today: string; nowMs: number; liveTick: boolean; tz: string }) {
   const est = item.est_minutes ?? readEstimate(item.description);
   const timed = item.start_min !== null && item.end_min !== null && !item.all_day;
   const safeLink = safeHttpUrl(item.link);
@@ -694,6 +694,7 @@ function Pips({ item, stream, nowMs, liveTick, tz }: { item: ItemData; stream?: 
       ? formatTrackedDuration(tracked.seconds, false)
       : "";
   const deadlineOverdue = Boolean(deadline?.overdue && item.status === "open");
+  const due = dueBadge(item, today);
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro text-[var(--muted-foreground)]">
       {stream && (
@@ -706,6 +707,17 @@ function Pips({ item, stream, nowMs, liveTick, tz }: { item: ItemData; stream?: 
         <span aria-label={`Weight ${item.weight}`} title={`Weight ${item.weight}`} className="tracking-[0.2em] text-[var(--accent)]">
           {"●".repeat(item.weight)}
           <span className="text-[var(--muted-foreground)] opacity-60">{"○".repeat(3 - item.weight)}</span>
+        </span>
+      )}
+      {due && (
+        <span
+          data-testid="item-due"
+          data-overdue={due.overdue ? "true" : undefined}
+          title={due.title}
+          className={`inline-flex items-center gap-1 tabular-nums ${due.overdue ? "font-semibold text-[var(--destructive)]" : "text-[var(--foreground)]"}`}
+        >
+          <CalendarClock size={11} aria-hidden="true" />
+          {due.label}
         </span>
       )}
       {timed && <span>{hhmm(item.start_min!)}–{hhmm(item.end_min!)}</span>}
@@ -794,6 +806,7 @@ function Row({
   relief,
   editing,
   focused,
+  today,
   nowMs,
   liveTick,
   tz,
@@ -854,7 +867,7 @@ function Row({
         {editing
           ? <EditTitle item={item} onDone={onRename} onCancel={onCancelEdit} />
           : <p onDoubleClick={onEdit} className={`break-words text-[0.9375rem] leading-snug ${done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{item.title}{item.status === "skipped" ? " (skipped)" : ""}</p>}
-        <div className="mt-0.5"><Pips item={item} stream={stream} nowMs={nowMs} liveTick={liveTick} tz={tz} /></div>
+        <div className="mt-0.5"><Pips item={item} stream={stream} today={today} nowMs={nowMs} liveTick={liveTick} tz={tz} /></div>
       </div>
       <span className={`flex shrink-0 items-center ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"} max-md:opacity-100`}>
         {!done && (

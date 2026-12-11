@@ -1,5 +1,5 @@
 /** The Overview's Quiet Focus Desk: pure rules for today's list, the rollover, undo bodies and the prayer strip. */
-import { addDays } from "@/lib/quick-capture";
+import { addDays, dayLabel } from "@/lib/quick-capture";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemCreate, ItemData, ItemPatch } from "@/lib/vault-types";
 
@@ -14,6 +14,18 @@ export function splitDesk(items: readonly ItemData[], today: string): { today: I
   const seen = new Set(overdue.map((i) => i.id));
   const todays = own.filter((i) => i.day === today && !seen.has(i.id));
   return { today: dedupe(todays), overdue: dedupe(overdue) };
+}
+
+/**
+ * The due marker an open own item shows (PO-2): past due is overdue, today and later read as a plain date. Null for an item with no
+ * due date, a finished or skipped one, or a calendar event. A rescheduled item keeps its due date, so → Today still says it is late.
+ */
+export function dueBadge(item: Pick<ItemData, "kind" | "due_on" | "done" | "status">, today: string): { label: string; title: string; overdue: boolean } | null {
+  if (item.kind !== "task" || !item.due_on || item.done || item.status !== "open") return null;
+  const when = dayLabel(item.due_on, today);
+  const overdue = item.due_on < today;
+  const label = `Due ${/^[A-Z][a-z]+$/.test(when) ? when.toLowerCase() : when}`;
+  return { label, overdue, title: overdue ? `Overdue: was due ${item.due_on}` : `Due ${item.due_on}` };
 }
 
 function dedupe(list: ItemData[]): ItemData[] {

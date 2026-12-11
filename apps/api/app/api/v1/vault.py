@@ -694,8 +694,8 @@ async def get_items(from_: date = Query(alias="from"), to: date = Query(), overd
     """Own items and calendar events (with the user's annotations) from `from` to `to`, at most 14 days.
 
     Each calendar is read once for the whole range; one that fails is named in `errors` and the rest still show.
-    `overdue_before` (usually today) also returns the unfinished own items scheduled before that day and before `from`, each once on
-    its scheduled date (the Overview's rollover list), in the same read. `week` (2026-W50) also returns `week_items`: that week's
+    `overdue_before` (usually today) also returns the unfinished own items scheduled (or, with no scheduled date, due) before that day
+    and before `from`, each once on that date (the Overview's rollover list), in the same read. `week` (2026-W50) also returns `week_items`: that week's
     unarchived own items, the weekly bucket (no day, stream optional) plus the items scheduled on its days. Archived items never show."""
     cal = await _calendar(db, user)
     try:

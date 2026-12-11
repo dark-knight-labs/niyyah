@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkIds, countdown, isEvening, movePatch, nextPrayer, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { chunkIds, countdown, dueBadge, isEvening, movePatch, nextPrayer, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -21,6 +21,27 @@ describe("desk: today and the rollover", () => {
     const s = splitDesk([a, b, c, e], today);
     expect(s.today.map((i) => i.title)).toEqual(["today"]);
     expect(s.overdue.map((i) => i.title)).toEqual(["old"]);
+  });
+
+  it("PO-2: a past-due item with no scheduled date (as the API sends it, on its due day) is overdue; → Today keeps it on today", () => {
+    const due = task({ title: "pay invoice", day: "2026-12-07", scheduled_on: null, due_on: "2026-12-07" });
+    const moved = task({ title: "moved", day: today, scheduled_on: today, due_on: "2026-12-07" });
+    const s = splitDesk([due, moved], today);
+    expect(s.overdue.map((i) => i.title)).toEqual(["pay invoice"]);
+    expect(s.today.map((i) => i.title)).toEqual(["moved"]);
+    // → Today on a due-only item sets the scheduled day; the undo puts it back on the due day it showed on.
+    expect(movePatch(due, "today", today)).toEqual({ patch: { day: today }, undo: { day: "2026-12-07" } });
+  });
+
+  it("PO-2: dueBadge marks past due as overdue, reads today and later as plain dates, and skips finished items and events", () => {
+    expect(dueBadge(task({ due_on: "2026-12-07" }), today)).toEqual({ label: "Due Mon 7 Dec", title: "Overdue: was due 2026-12-07", overdue: true });
+    expect(dueBadge(task({ due_on: "2026-12-09" }), today)).toMatchObject({ label: "Due yesterday", overdue: true });
+    expect(dueBadge(task({ due_on: today }), today)).toEqual({ label: "Due today", title: `Due ${today}`, overdue: false });
+    expect(dueBadge(task({ due_on: "2026-12-11" }), today)).toMatchObject({ label: "Due tomorrow", overdue: false });
+    expect(dueBadge(task({ due_on: null }), today)).toBeNull();
+    expect(dueBadge(task({ due_on: "2026-12-07", done: true, status: "done" }), today)).toBeNull();
+    expect(dueBadge(task({ due_on: "2026-12-07", status: "skipped" }), today)).toBeNull();
+    expect(dueBadge({ ...task({ due_on: "2026-12-07" }), kind: "event" }, today)).toBeNull();
   });
 
   it("sorts open before done, timed by start, heavier first, and leaves the focus item out", () => {

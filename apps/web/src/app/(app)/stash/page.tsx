@@ -12,7 +12,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
 import { useBlocks } from "@/lib/blocks";
 import { calendarPrefs } from "@/lib/calendar-prefs";
-import { chunkIds, isEvening, Move, MOVE_LABEL, movePatch, splitDesk } from "@/lib/desk";
+import { chunkIds, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, splitDesk } from "@/lib/desk";
 import { suggestedStars } from "@/lib/habit";
 import { addDays, dayLabel } from "@/lib/quick-capture";
 import { currentBlock } from "@/lib/ring";
@@ -551,6 +551,7 @@ function StashContent() {
             <ul className="grid">
               {overdue.map((item) => {
                 const s = item.stream ? streamById.get(item.stream) : undefined;
+                const due = dueBadge(item, dayKey);
                 return (
                   <li
                     key={item.id}
@@ -562,7 +563,14 @@ function StashContent() {
                       <span className="min-w-0 flex-1 break-words text-small text-[var(--foreground)]">{item.title}</span>
                     </span>
                     <span className="font-mono text-micro tabular-nums text-[var(--muted-foreground)]">
-                      {item.day ? dayLabel(item.day, dayKey) : ""}
+                      {item.scheduled_on ? dayLabel(item.scheduled_on, dayKey) : ""}
+                      {due && (
+                        <span data-testid="item-due" data-overdue={due.overdue ? "true" : undefined} title={due.title}
+                          className={due.overdue ? "font-semibold text-[var(--destructive)]" : undefined}>
+                          {item.scheduled_on ? " · " : ""}{due.label}
+                        </span>
+                      )}
+                      {!item.scheduled_on && !due && item.day ? dayLabel(item.day, dayKey) : ""}
                       {(item.rollover_count ?? 0) > 0 ? ` · ↻${item.rollover_count}` : ""}
                     </span>
                     <span className="flex flex-wrap gap-1">

@@ -171,13 +171,16 @@ MAX_OVERDUE = 200
 
 
 async def overdue_tasks(db: AsyncSession, user_id: int, before: date) -> list[dict]:
-    """Unfinished own items scheduled before `before` (the rollover list): open, not done, not in the Done lane, with text, oldest first.
-    Each shows once, on its scheduled date. Week objectives with no item are not items and never show."""
+    """Unfinished own items from before `before` (the rollover list): open, not done, not in the Done lane, with text, oldest first.
+    An item is from its scheduled date, or, with none, from its due date (a dated import such as an Obsidian 📅 task): rescheduling
+    it to today or later takes it off the list and keeps the due date. Each shows once, on that date. Week objectives with no item
+    are not items and never show."""
+    home = func.coalesce(Task.scheduled_on, Task.due_on)
     rows = (await db.execute(select(Task).where(
-        Task.user_id == user_id, Task.archived_at.is_(None), Task.scheduled_on.is_not(None), Task.scheduled_on < before, Task.done.is_(False), Task.status == "open",
+        Task.user_id == user_id, Task.archived_at.is_(None), home.is_not(None), home < before, Task.done.is_(False), Task.status == "open",
         or_(Task.lane.is_(None), Task.lane != "done"), func.trim(Task.text) != "",
-    ).order_by(Task.scheduled_on, Task.position, Task.id).limit(MAX_OVERDUE))).scalars().all()
-    return [task_item(t, t.scheduled_on) for t in rows if not planner_work.is_objective_only(t)]
+    ).order_by(home, Task.position, Task.id).limit(MAX_OVERDUE))).scalars().all()
+    return [task_item(t, t.scheduled_on or t.due_on) for t in rows if not planner_work.is_objective_only(t)]
 
 
 async def week_items(db: AsyncSession, user_id: int, week: str, week_start: int) -> list[dict]:
