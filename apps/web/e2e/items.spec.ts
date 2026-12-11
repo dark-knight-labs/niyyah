@@ -49,8 +49,17 @@ async function menu(page: Page) {
 /** Choose a style from the Style menu, switching Day | Week first when the style is in the other scope. */
 async function pickView(page: Page, v: string) {
   const scope = v.startsWith("day") ? "Day" : "Week";
-  const btn = bar(page).getByRole("group", { name: "Scope" }).getByRole("button", { name: scope, exact: true });
-  if ((await btn.getAttribute("aria-pressed")) !== "true") await btn.click();
+  if ((await bar(page).getAttribute("data-cal-bar-phone")) !== null) {
+    // PO-5 phone bar: Day | Week | Ring | Agenda sit in the View menu.
+    const views = bar(page).getByRole("button", { name: /^View: / });
+    if ((await views.getAttribute("aria-label")) !== `View: ${scope}`) {
+      await views.click();
+      await page.getByRole("group", { name: "Views" }).getByRole("button", { name: scope, exact: true }).click();
+    }
+  } else {
+    const btn = bar(page).getByRole("group", { name: "Scope" }).getByRole("button", { name: scope, exact: true });
+    if ((await btn.getAttribute("aria-pressed")) !== "true") await btn.click();
+  }
   await menu(page);
   await page.locator(`[data-view-button="${v}"]`).click();
 }
@@ -727,19 +736,19 @@ test("public home page without a login: ring and now card, no calendar bar", asy
   await ctx.close();
 });
 
-test("phone 390px: no sideways scroll, the bar wraps, quick add preview sits under the input", async ({ page }) => {
+test("phone 390px: one-row bar, no sideways scroll, quick add (in the … sheet) shows its preview", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem("niy-calendar-view", "week-grid")); // the phone default is the day grid
   await openOverview(page);
   expect(await noPageScrollX(page)).toBeLessThanOrEqual(0);
+  const box = await bar(page).boundingBox();
+  expect(box!.height).toBeLessThan(56); // PO-5: one compact row (‹ date › · view · + · …)
+  await menu(page);
   await page.locator("#quick-add-title").fill("Phone check tomorrow 14:00-15:00 #work");
   await expect(page.locator("#quick-add-preview")).toBeVisible();
   expect(await noPageScrollX(page)).toBeLessThanOrEqual(0);
-  const box = await bar(page).boundingBox();
-  expect(box!.height).toBeGreaterThan(56); // wraps to more than one row
   await page.screenshot({ path: `${OUT}/home-390.png`, fullPage: true });
   await page.locator("#quick-add-title").fill("");
-  await menu(page);
   await page.screenshot({ path: `${OUT}/home-390-style-menu.png` });
   expect(await noPageScrollX(page)).toBeLessThanOrEqual(0);
 });

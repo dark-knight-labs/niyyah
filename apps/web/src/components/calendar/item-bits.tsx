@@ -1,9 +1,11 @@
 "use client";
 
-import { AlignLeft } from "lucide-react";
+import { AlignLeft, ChevronDown, ChevronUp } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { meetingName } from "@/components/routine/calendar-parts";
 import { CalDay, itemState, TEXT_STATE_CLASS, sourceOf, timedItems } from "@/lib/calendar";
 import { isTimed, itemRef, subtaskStat } from "@/lib/items";
+import { hiddenAfterFirstRow } from "@/lib/calendar-layout";
 import { formatMinutes } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -83,10 +85,44 @@ export function ItemChip({ item, cd, h }: { item: ItemData; cd: CalDay; h: ItemH
 /** The All day strip of a day view: items with no time. */
 export function AllDayStrip({ cd, h }: { cd: CalDay; h: ItemHandlers }) {
   const list = cd.items.filter((i) => !isTimed(i));
+  // PO-5: one row of chips; the rest wait behind "+N all-day ▾" so they never take half a phone screen.
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(0);
+  const [row, setRow] = useState(0);
+  const wrap = useRef<HTMLDivElement>(null);
+  const count = list.length;
+  useLayoutEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const measure = () => {
+      const kids = [...el.children] as HTMLElement[];
+      const tops = kids.map((k) => k.offsetTop);
+      const first = tops.length ? Math.min(...tops) : 0;
+      setHidden(hiddenAfterFirstRow(tops));
+      setRow(kids[0]?.offsetHeight ?? 0);
+      kids.forEach((k, n) => { k.inert = !open && tops[n] > first + 2; });   // a clipped chip takes no focus
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [count, open]);
+  const clipped = !open && hidden > 0;
   return (
-    <div data-allday-strip={cd.iso} role="group" aria-label="All day" className="flex min-h-11 flex-wrap items-center gap-1.5 border-y border-[var(--border)] py-2">
-      <span className={`${MICRO} mr-1`}>All day</span>
-      {list.length ? list.map((i) => <ItemChip key={itemRef(i)} item={i} cd={cd} h={h} />) : <span className="text-xs text-[var(--muted-foreground)]">Nothing all day.</span>}
+    <div data-allday-strip={cd.iso} data-allday-hidden={clipped ? hidden : undefined} role="group" aria-label="All day" className="flex min-h-11 items-start gap-1.5 border-y border-[var(--border)] py-2">
+      <span className={`${MICRO} mr-1 shrink-0 leading-7`}>All day</span>
+      {count ? (
+        <div ref={wrap} className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 overflow-hidden" style={clipped && row ? { maxHeight: row } : undefined}>
+          {list.map((i) => <ItemChip key={itemRef(i)} item={i} cd={cd} h={h} />)}
+        </div>
+      ) : <span className="text-xs leading-7 text-[var(--muted-foreground)]">Nothing all day.</span>}
+      {(hidden > 0 || open) && (
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-allday-toggle=""
+          aria-label={open ? "Show one row of all-day items" : `Show ${hidden} more all-day item${hidden === 1 ? "" : "s"}`}
+          className="inline-flex min-h-7 shrink-0 items-center gap-0.5 border border-[var(--control-border)] px-1.5 font-mono text-micro text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]">
+          {open ? <>Less <ChevronUp size={12} aria-hidden="true" /></> : <>+{hidden} all-day <ChevronDown size={12} aria-hidden="true" /></>}
+        </button>
+      )}
     </div>
   );
 }

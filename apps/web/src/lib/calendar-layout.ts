@@ -390,3 +390,63 @@ export function initialScrollTop(axis: TimeAxis, targetMin: number, viewportHeig
   const pad = Math.min(180, Math.max(60, Math.round(viewportHeight * 0.22)));
   return Math.max(0, Math.round(axis.minuteToPx(targetMin) - pad));
 }
+
+/* ---------- PO-5: prayer chips that never sit on an hour label, the smart first scroll, the one-row all-day strip ---------- */
+
+/** A prayer chip's height in the day grid's gutter (two 12px lines and a 1px border), and an hour label's half height. */
+export const PRAYER_CHIP_H = 26;
+export const HOUR_LABEL_HALF = 7;
+
+/**
+ * Where each prayer chip goes in the gutter: as near its prayer line as it can (centred on it), but never over an hour label or
+ * another chip. A chip may move up to `maxShift` px; the line and the diamond in the day column still mark the exact minute. When no
+ * spot that close is free (the Compact zoom has no room between labels), the chip stays on its line and the labels it covers are
+ * returned in `hidden`, so the two never draw over each other.
+ */
+export function placePrayerChips(
+  chips: readonly { key: string; at: number }[],
+  labels: readonly { key: number; top: number }[],
+  { chipH = PRAYER_CHIP_H, half = HOUR_LABEL_HALF, gap = 2, maxShift = 30, floor = 0 } = {},
+): { tops: Record<string, number>; hidden: Set<number> } {
+  const tops: Record<string, number> = {};
+  const hidden = new Set<number>();
+  const taken: [number, number][] = [];
+  const blocks = labels.map((l) => [l.top - half - gap, l.top + half + gap] as [number, number]);
+  const clear = (t: number) => [...blocks, ...taken].every(([a, b]) => t + chipH <= a || t >= b);
+  for (const c of [...chips].sort((a, b) => a.at - b.at)) {
+    const want = Math.max(floor, c.at - chipH / 2);
+    const options = [want, ...[...blocks, ...taken].flatMap(([a, b]) => [b, a - chipH])]
+      .filter((t) => t >= floor && Math.abs(t - want) <= maxShift && clear(t))
+      .sort((a, b) => Math.abs(a - want) - Math.abs(b - want) || a - b);
+    const top = options[0] ?? want;
+    if (options.length === 0) {
+      for (const l of labels) if (top < l.top + half + gap && l.top - half - gap < top + chipH) hidden.add(l.key);
+    }
+    tops[c.key] = top;
+    taken.push([top - gap, top + chipH + gap]);
+  }
+  return { tops, hidden };
+}
+
+/**
+ * The first scroll of a time grid (PO-5): open at the earlier of an hour before now and the first timed item, so the day's first
+ * item is in view, but never so early that the now line falls below the fold. With neither (another day, nothing timed) it opens
+ * on `fallbackMin` as before. Minutes inside a collapsed sleep span are ignored.
+ */
+export function smartScrollTop(axis: TimeAxis, t: { nowMin: number | null; firstMin: number | null; fallbackMin: number }, viewportHeight = 720): number {
+  const seen = (m: number | null) => (m !== null && !axis.isCollapsedMinute(m) ? m : null);
+  const now = seen(t.nowMin);
+  const first = seen(t.firstMin);
+  const wants = [now !== null ? Math.max(0, now - 60) : null, first].filter((m): m is number => m !== null);
+  if (!wants.length) return initialScrollTop(axis, t.fallbackMin, viewportHeight);
+  let top = axis.minuteToPx(Math.min(...wants)) - 16;
+  if (now !== null) top = Math.max(top, axis.minuteToPx(now) - viewportHeight + 48);
+  return Math.max(0, Math.round(top));
+}
+
+/** How many items wrapped past the first row, from each item's offsetTop (the all-day strip shows one row and a "+N" toggle). */
+export function hiddenAfterFirstRow(tops: readonly number[], tolerance = 2): number {
+  if (!tops.length) return 0;
+  const first = Math.min(...tops);
+  return tops.filter((t) => t > first + tolerance).length;
+}

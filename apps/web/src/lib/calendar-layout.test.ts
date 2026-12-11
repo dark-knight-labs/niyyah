@@ -11,8 +11,13 @@ import {
   detectWeekSleepSpans,
   fallbackSleepSpans,
   formatSpanLabel,
+  hiddenAfterFirstRow,
   hiddenBySleepSpan,
+  HOUR_LABEL_HALF,
   initialScrollTop,
+  placePrayerChips,
+  PRAYER_CHIP_H,
+  smartScrollTop,
   normalizeSleepRange,
   normalizeSlotRange,
   parseCollapseSleep,
@@ -254,5 +259,65 @@ describe("calendar-layout: safeFormatDay & popover viewport clamping", () => {
         expect(resolved.blocks.length).toBeGreaterThanOrEqual(4);
       }
     }
+  });
+});
+
+describe("PO-5: prayer chips, first scroll, one-row all-day strip", () => {
+  const hours = (px: number) => Array.from({ length: 24 }, (_, hr) => ({ key: hr, top: hr * px }));
+  const overlaps = (t: number, labels: { top: number }[]) =>
+    labels.some((l) => t < l.top + HOUR_LABEL_HALF && l.top - HOUR_LABEL_HALF < t + PRAYER_CHIP_H);
+
+  it("nudges a chip off the hour label it would cover, keeps every label, and stays near its line", () => {
+    const px = 48;   // Standard zoom
+    const labels = hours(px);
+    const at = (min: number) => (min / 60) * px;
+    // Dhuhr 11:53 would centre on 12:00's label; Asr 15:37, Maghrib 17:12, Isha 18:19 sit near 16:00, 17:00 and 18:00.
+    const chips = [["dhuhr", 713], ["asr", 937], ["maghrib", 1032], ["isha", 1099]].map(([key, min]) => ({ key: key as string, at: at(min as number) }));
+    const { tops, hidden } = placePrayerChips(chips, labels);
+    expect(hidden.size).toBe(0);
+    for (const c of chips) {
+      expect(overlaps(tops[c.key], labels), `${c.key} over a label`).toBe(false);
+      expect(Math.abs(tops[c.key] + PRAYER_CHIP_H / 2 - c.at), `${c.key} drifted`).toBeLessThanOrEqual(30 + PRAYER_CHIP_H / 2);
+    }
+    const sorted = chips.map((c) => tops[c.key]).sort((a, b) => a - b);
+    for (let n = 1; n < sorted.length; n++) expect(sorted[n] - sorted[n - 1]).toBeGreaterThanOrEqual(PRAYER_CHIP_H);   // no two chips touch
+  });
+
+  it("leaves a chip that is already clear exactly on its line", () => {
+    const { tops } = placePrayerChips([{ key: "asr", at: (15.5 * 48) }], hours(48));   // 15:30: midway between labels
+    expect(tops.asr).toBe(15.5 * 48 - PRAYER_CHIP_H / 2);
+  });
+
+  it("hides only the label a chip covers when the zoom leaves no room (Compact)", () => {
+    const px = 32;
+    const { tops, hidden } = placePrayerChips([{ key: "dhuhr", at: (713 / 60) * px }], hours(px));
+    expect([...hidden]).toEqual([12]);
+    expect(overlaps(tops.dhuhr, hours(px).filter((l) => !hidden.has(l.key)))).toBe(false);
+  });
+
+  it("first scroll: an hour before now, or the first timed item when earlier, with the now line kept on screen", () => {
+    const axis = createTimeAxis({ pxPerHour: 48, collapsedSpans: [] });
+    const px = (min: number) => axis.minuteToPx(min);
+    // 11:58 now, first item 09:00: open at 09:00 (minus a 16px lead), not at 10:58.
+    expect(smartScrollTop(axis, { nowMin: 718, firstMin: 540, fallbackMin: 300 }, 600)).toBe(Math.round(px(540) - 16));
+    // First item later than now-1h: open an hour before now.
+    expect(smartScrollTop(axis, { nowMin: 718, firstMin: 900, fallbackMin: 300 }, 600)).toBe(Math.round(px(658) - 16));
+    // An item at 06:00 and now 20:00 in a 400px window: as early as the now line allows (now stays 48px above the bottom).
+    expect(smartScrollTop(axis, { nowMin: 1200, firstMin: 360, fallbackMin: 300 }, 400)).toBe(Math.round(px(1200) - 400 + 48));
+    // Another day (no now): the first item; nothing timed: the old fallback.
+    expect(smartScrollTop(axis, { nowMin: null, firstMin: 540, fallbackMin: 300 }, 600)).toBe(Math.round(px(540) - 16));
+    expect(smartScrollTop(axis, { nowMin: null, firstMin: null, fallbackMin: 300 }, 600)).toBe(initialScrollTop(axis, 300, 600));
+    expect(smartScrollTop(axis, { nowMin: 20, firstMin: null, fallbackMin: 300 }, 600)).toBe(0);   // never above the top
+  });
+
+  it("first scroll ignores minutes inside a collapsed sleep span", () => {
+    const axis = createTimeAxis({ pxPerHour: 48, collapsedSpans: [{ start: 0, end: 300 }] });
+    expect(smartScrollTop(axis, { nowMin: null, firstMin: 120, fallbackMin: 330 }, 600)).toBe(initialScrollTop(axis, 330, 600));
+  });
+
+  it("counts the items that wrapped past the first row", () => {
+    expect(hiddenAfterFirstRow([])).toBe(0);
+    expect(hiddenAfterFirstRow([8, 8, 8])).toBe(0);
+    expect(hiddenAfterFirstRow([8, 8, 9, 44, 44, 80])).toBe(3);   // 1px of sub-pixel jitter is still the first row
   });
 });

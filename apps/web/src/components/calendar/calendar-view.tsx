@@ -459,6 +459,7 @@ export function CalendarView({
         {view === "day-grid" && (
           <DayGrid
             cd={cd}
+            ready={week.items.loaded}
             colours={colours(cd.iso)}
             h={h}
             bands={bandsFor(cd.iso)}

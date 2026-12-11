@@ -13,7 +13,8 @@ import {
   detectDaySleepSpans,
   formatSpanLabel,
   hiddenBySleepSpan,
-  initialScrollTop,
+  placePrayerChips,
+  smartScrollTop,
   normalizeSlotRange,
   snapMinutes,
   ZOOM_LEVELS,
@@ -52,6 +53,7 @@ interface ResizeState {
  */
 export function DayGrid({
   cd,
+  ready = true,
   colours,
   h,
   bands,
@@ -66,6 +68,8 @@ export function DayGrid({
   onResizeItem,
 }: {
   cd: CalDay;
+  /** The day's items have loaded: the first scroll waits for them so it can land on the first timed item. */
+  ready?: boolean;
   colours: string[];
   h: ItemHandlers;
   /** Pre-projected day bands (including previous night's sleep) from `dayBands(schedule, iso, known)`. */
@@ -128,19 +132,28 @@ export function DayGrid({
     [visibleTimed],
   );
 
-  const firstActiveMin = useMemo(() => {
-    if (cd.nowMin !== null && !axis.isCollapsedMinute(cd.nowMin)) return cd.nowMin;
-    if (cd.day?.prayers.fajr !== undefined) return cd.day.prayers.fajr;
-    if (visibleTimed[0]?.start_min !== null && visibleTimed[0]?.start_min !== undefined) return visibleTimed[0].start_min;
-    return 8 * 60;
-  }, [cd.nowMin, cd.day, visibleTimed, axis]);
+  // PO-5: open at the earlier of an hour before now and the day's first timed item (the now line kept in view); else Fajr or 08:00.
+  const firstItemMin = useMemo(() => {
+    const starts = visibleTimed.map((i) => i.start_min as number);
+    return starts.length ? Math.min(...starts) : null;
+  }, [visibleTimed]);
+  const fallbackMin = cd.day?.prayers.fajr ?? 8 * 60;
 
   const scrolledIso = useRef<string | null>(null);
   useEffect(() => {
-    if (!box.current || scrolledIso.current === cd.iso) return;
+    if (!box.current || !ready || scrolledIso.current === cd.iso) return;
     scrolledIso.current = cd.iso;
-    box.current.scrollTop = initialScrollTop(axis, firstActiveMin, box.current.clientHeight || 720);
-  }, [cd.iso, axis, firstActiveMin]);
+    box.current.scrollTop = smartScrollTop(axis, { nowMin: cd.nowMin, firstMin: firstItemMin, fallbackMin }, box.current.clientHeight || 720);
+  }, [cd.iso, cd.nowMin, ready, axis, firstItemMin, fallbackMin]);
+
+  // PO-5: prayer chips in the gutter, nudged off the hour labels (and each other); a label is hidden only when no spot is free.
+  const chipPlan = useMemo(
+    () => placePrayerChips(
+      prayers.filter((p) => !axis.isCollapsedMinute(p.min)).map((p) => ({ key: p.name, at: axis.minuteToPx(p.min) })),
+      axis.visibleHours.map((hr) => ({ key: hr, top: axis.minuteToPx(hr * 60) })),
+    ),
+    [prayers, axis],
+  );
 
   // Ctrl/Cmd + wheel smooth zoom on the day grid (ignores deltaY === 0 and lets events pass at min/max bounds)
   useEffect(() => {
@@ -297,7 +310,6 @@ export function DayGrid({
           {/* Active hour gridlines & time gutter labels */}
           {axis.visibleHours.map((hr) => {
             const top = axis.minuteToPx(hr * 60);
-            const nearPrayer = prayers.some((p) => !axis.isCollapsedMinute(p.min) && Math.abs(axis.minuteToPx(p.min) - top) < 22);
             const hasHalf = !axis.isCollapsedMinute(hr * 60 + 30);
             return (
               <div key={hr} aria-hidden="true" data-hour-row={hr} className="pointer-events-none absolute inset-x-0 z-[3]" style={{ top, height: zoomPx }}>
@@ -308,8 +320,8 @@ export function DayGrid({
                     style={{ top: zoomPx / 2 }}
                   />
                 )}
-                {!nearPrayer && (
-                  <span className="absolute left-0 -top-[7px] w-14 bg-[var(--background)] pr-2 text-right font-mono text-micro tabular-nums text-[var(--muted-foreground)]">
+                {!chipPlan.hidden.has(hr) && (
+                  <span data-hour-label={hr} className="absolute left-0 -top-[7px] w-14 bg-[var(--background)] pr-2 text-right font-mono text-micro tabular-nums text-[var(--muted-foreground)]">
                     {pad2(hr)}:00
                   </span>
                 )}
@@ -324,11 +336,12 @@ export function DayGrid({
               <div
                 key={p.name}
                 aria-hidden="true"
-                className={`pointer-events-none absolute left-0.5 z-[7] w-[3.25rem] border bg-[var(--surface)] py-px text-center leading-tight ${p.next ? "border-[var(--accent)]" : "border-[var(--control-border)]"}`}
-                style={{ top: Math.max(0, axis.minuteToPx(p.min) - 12) }}
+                data-prayer-chip={p.name}
+                className={`pointer-events-none absolute left-0.5 z-[9] h-[26px] w-[3.25rem] overflow-hidden border bg-[var(--surface)] text-center ${p.next ? "border-[var(--accent)]" : "border-[var(--control-border)]"}`}
+                style={{ top: chipPlan.tops[p.name] }}
               >
-                <b className={`block text-[10px] font-bold uppercase tracking-[0.04em] ${p.next ? "text-[var(--accent)]" : "text-[var(--foreground)]"}`}>{p.label}</b>
-                <span className="block font-mono text-[9.5px] tabular-nums text-[var(--muted-foreground)]">{formatMinutes(p.min)}</span>
+                <b className={`block text-[10px] font-bold uppercase leading-3 tracking-[0.04em] ${p.next ? "text-[var(--accent)]" : "text-[var(--foreground)]"}`}>{p.label}</b>
+                <span className="block font-mono text-[9.5px] leading-3 tabular-nums text-[var(--muted-foreground)]">{formatMinutes(p.min)}</span>
               </div>
             ))}
 
@@ -554,10 +567,11 @@ export function DayGrid({
               <div
                 aria-hidden="true"
                 data-testid="day-now-line"
-                className="pointer-events-none absolute -left-14 right-0 z-[8] border-t-2 border-[var(--accent)]"
+                className="pointer-events-none absolute left-0 right-0 z-[8] border-t-2 border-[var(--accent)]"
                 style={{ top: axis.minuteToPx(cd.nowMin) }}
               >
-                <span className="absolute left-[52px] -top-[5px] h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
+                {/* PO-5: the line stays in the day column (never through a gutter label or prayer chip); the dot sits on its edge. */}
+                <span className="absolute -left-[5px] -top-[6px] h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
               </div>
             )}
           </div>
