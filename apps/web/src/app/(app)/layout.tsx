@@ -12,6 +12,7 @@ import {
   Activity,
   Archive,
   CalendarDays,
+  MessageSquareText,
   Crosshair,
   ListChecks,
   LogOut,
@@ -36,6 +37,7 @@ const nav = [
   { href: "/habits", label: "Habits", icon: Repeat, key: "h" },
   { href: "/map", label: "Map", icon: Network, key: "m" },
   { href: "/progress", label: "Progress", icon: Activity, key: "r" },
+  { href: "/advisor", label: "Advisor", icon: MessageSquareText, key: "i" },
   { href: "/stash", label: "Stash", icon: Archive, key: "a" },
 ];
 

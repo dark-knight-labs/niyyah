@@ -60,34 +60,34 @@ const block = (page: Page) => page.locator('[data-block="studio"]');
 const cell = (page: Page, col: "now" | "next" | "someday") => page.locator(`[data-block="studio"] [data-col="${col}"]`);
 const open = async (page: Page) => { await page.goto("/plan"); await expect(page.getByTestId("plan-streams")).toBeVisible(); };
 
-test("compass is one line; Mission & vision opens both texts side by side and the choice is remembered", async ({ page, request }) => {
+test("mission & vision sit in the Super Objectives banner: one line; Mission & vision opens both side by side and the choice is remembered", async ({ page, request }) => {
   const mission = "Serve well in everything I build. A second sentence that only shows when it is open.";
   const vision = "A calm, useful life by the time the children are grown.";
   const put = await request.put(`${API}/api/v1/compass`, { headers: headers(), data: { mission, vision, vision_horizon: "2040" } });
   expect(put.ok()).toBeTruthy();
   await page.goto("/plan");
-  const compass = page.getByRole("region", { name: "Compass" });
-  await expect(compass).toContainText("Serve well in everything I build.");
-  await expect(compass.getByText("A second sentence")).toHaveCount(0);     // collapsed: the first sentence only
-  const closed = (await compass.boundingBox())!.height;
-  expect(closed).toBeLessThan(60);
-  await compass.getByRole("button", { name: "Mission & vision" }).click();
-  const texts = compass.getByTestId("compass-texts");
+  const mv = () => page.getByTestId("one-thing-banner").getByRole("group", { name: "Mission & vision" });
+  await expect(page.getByRole("region", { name: "Compass" })).toHaveCount(0);    // B-167: no separate Compass strip
+  await expect(mv()).toContainText("Serve well in everything I build.");
+  await expect(mv().getByText("A second sentence")).toHaveCount(0);              // collapsed: the first sentence only
+  expect((await mv().boundingBox())!.height).toBeLessThan(60);
+  await mv().getByRole("button", { name: "Mission & vision", exact: true }).click();
+  const texts = mv().getByTestId("compass-texts");
   await expect(texts.getByText(mission)).toBeVisible();
   await expect(texts.getByText(vision)).toBeVisible();
   const [a, b] = [await texts.getByText(mission).boundingBox(), await texts.getByText(vision).boundingBox()];
-  expect(Math.abs(a!.y - b!.y)).toBeLessThan(40);                           // side by side, not stacked
+  expect(Math.abs(a!.y - b!.y)).toBeLessThan(40);                                 // side by side, not stacked
   expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 1);
   await page.reload();
-  await expect(page.getByRole("region", { name: "Compass" }).getByTestId("compass-texts")).toBeVisible();   // remembered
-  await page.getByRole("region", { name: "Compass" }).getByRole("button", { name: "Hide" }).click();
-  await expect(page.getByRole("region", { name: "Compass" }).getByTestId("compass-texts")).toHaveCount(0);
+  await expect(mv().getByTestId("compass-texts")).toBeVisible();                   // remembered
+  await mv().getByRole("button", { name: "Hide" }).click();
+  await expect(mv().getByTestId("compass-texts")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("region", { name: "Compass" }).getByRole("button", { name: "Mission & vision" })).toBeVisible();
+  await expect(mv().getByRole("button", { name: "Mission & vision", exact: true })).toBeVisible();
   // Edit still works
-  await page.getByRole("region", { name: "Compass" }).getByRole("button", { name: "Edit" }).click();
+  await mv().getByRole("button", { name: "Edit mission & vision" }).click();
   await expect(page.getByRole("textbox", { name: "Mission" })).toHaveValue(mission);
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await mv().getByRole("button", { name: "Cancel" }).click();
 });
 
 test("quarter tabs: this and next quarter, a goal added to the next one, + opens the quarter after", async ({ page, request }) => {
