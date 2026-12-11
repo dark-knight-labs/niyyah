@@ -20,7 +20,7 @@ import { useBlocks } from "@/lib/blocks";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { reliefCandidates, vessel } from "@/lib/capacity";
 import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
-import { countdown, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, nextUp, slotPhase, sortToday, splitDesk } from "@/lib/desk";
 import { addDays, type CaptureStream, dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-capture";
 import { formatMinutes, noonInTz, resolveDay, type ResolvedDay, type VaultScheduleData } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
@@ -59,7 +59,7 @@ export interface FocusDeskProps {
 
 /**
  * Ultra-Clean Focus Tab (/):
- * - Left slim calm rail: 24h Prayer Ring (DayPreview) + Next prayer + Mode/Stars + This Week moved forward.
+ * - Left slim calm rail: 24h Prayer Ring (DayPreview) + one Next (prayer or block, the nearer) + Mode/Stars + This Week moved forward.
  * - Main serene Focus sheet: Date + quiet Sweep/Orbit/Stash links, 1-line Quick Capture, quiet 1-line overdue link to /stash,
  *   Capacity Vessel, Active Focus Card, and Today's clean task list with Linear-speed triage & 5-second Undo.
  * - Zero bottom drawer clutter (Overdue, Archive, Daily Log & Evening Votes live on /stash; Habits live on /habits).
@@ -375,7 +375,7 @@ export function FocusDesk(p: FocusDeskProps) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const prayer = nextPrayer(p.day, p.nowMin);
+  const next = nextUp(p.day, p.nowMin);
   const voteBlocks = blocks.list.filter((b) => b.counts_for_stars && !b.archived);
   const evening = isEvening(p.day, p.nowMin);
   const uncast = evening && voteBlocks.length > 0 && Object.keys(p.today?.blocks ?? {}).length === 0;
@@ -397,15 +397,16 @@ export function FocusDesk(p: FocusDeskProps) {
   return (
     <div ref={root} data-desk="" data-zen={zen && focusItem ? "on" : "off"} className="mx-auto w-full max-w-[74rem]">
       <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-        {/* Left slim calm rail: full DayPreview clock (stepper, ring + fullscreen, NowCard), next prayer, Mode/Stars, and This Week moved forward. */}
+        {/* Left slim calm rail: full DayPreview clock (stepper, ring + fullscreen, NowCard), one Next, Mode/Stars, and This Week moved forward. */}
         <aside aria-label="Today's clock and this week" className={`order-2 space-y-4 lg:order-1 ${dim}`} data-zen-dim="">
           <div className="mx-auto w-full max-w-[18rem] lg:max-w-none">
-            <DayPreview schedule={p.schedule} known={knownBlocks} today={dayKey} todayDay={p.day} nowMin={p.nowMin} todayEvents={p.events} canEdit />
-            {prayer && (
-              <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-[var(--border)] pt-2 text-small" data-testid="next-prayer">
+            <DayPreview schedule={p.schedule} known={knownBlocks} today={dayKey} todayDay={p.day} nowMin={p.nowMin} todayEvents={p.events} canEdit hideNext />
+            {/* One NEXT (PO-3): the nearer of the next prayer and the next block; the Now card under the ring shows none. */}
+            {next && (
+              <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-[var(--border)] pt-2 text-small" data-testid="next-up" data-next-kind={next.kind}>
                 <span className="mono text-[var(--muted-foreground)]">Next</span>
-                <span className="min-w-0 truncate"><b className="font-semibold">{prayer.name}</b> <span className="font-mono tabular-nums">{formatMinutes(prayer.at)}</span></span>
-                <span className="font-mono text-xs tabular-nums text-[var(--muted-foreground)]">{countdown(prayer.inMin)}</span>
+                <span className="min-w-0 truncate"><b className="font-semibold">{next.kind === "block" ? blocks.label(next.name) : next.name}</b> <span className="font-mono tabular-nums">{formatMinutes(next.at)}</span></span>
+                <span className="font-mono text-xs tabular-nums text-[var(--muted-foreground)]">{countdown(next.inMin)}</span>
               </p>
             )}
             <div className="mt-2">
@@ -610,6 +611,7 @@ export function FocusDesk(p: FocusDeskProps) {
                     editing={editing === item.id}
                     focused={focusId === item.id}
                     today={dayKey}
+                    nowMin={p.nowMin}
                     nowMs={timerNowMs}
                     liveTick={liveTick}
                     tz={prefs.tz}
@@ -807,6 +809,7 @@ function Row({
   editing,
   focused,
   today,
+  nowMin,
   nowMs,
   liveTick,
   tz,
@@ -829,6 +832,8 @@ function Row({
   editing: boolean;
   focused: boolean;
   today: string;
+  /** Minutes since midnight: a timed row whose slot has ended dims, the one in progress gets an accent rule. */
+  nowMin: number;
   nowMs: number;
   liveTick: boolean;
   tz: string;
@@ -845,9 +850,11 @@ function Row({
   onReorder: (by: -1 | 1) => void;
 }) {
   const done = item.status !== "open";
+  const slot = slotPhase(item, nowMin);
   return (
     <li
       id={`desk-row-${item.id}`}
+      data-slot={slot ?? undefined}
       role="option"
       aria-selected={selected || picked}
       data-desk-row={item.id}
@@ -858,7 +865,7 @@ function Row({
       onClick={(e) => onSelect(e.shiftKey)}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={`group relative flex items-start gap-3 border-b border-[var(--border)] px-2 py-2.5 ${selected || picked ? "bg-[var(--surface)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? "outline outline-1 -outline-offset-1 outline-[var(--accent)]" : ""}`}
+      className={`group relative flex items-start gap-3 border-b border-[var(--border)] px-2 py-2.5 ${selected || picked ? "bg-[var(--surface)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? "outline outline-1 -outline-offset-1 outline-[var(--accent)]" : ""} ${slot === "past" && !selected && !picked ? "opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none" : ""} ${slot === "now" ? "before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:bg-[var(--accent)]" : ""}`}
     >
       <span className="pt-1">
         <Checkbox checked={item.done} label={`Done: ${item.title}`} onChange={onToggle} />

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Plus, Sun } from "lucide-react";
 import { useState } from "react";
+import { goalNumber } from "@/lib/desk";
 import { formatEstimate } from "@/lib/quick-capture";
 import { vaultApi } from "@/lib/vault-api";
 import { colorVar } from "@/lib/streams";
@@ -237,7 +238,9 @@ export function ThisWeek({
         <div className="border-t border-[var(--border)] px-3 py-2.5 text-small">
           <p className={`${MICRO} mb-1 uppercase tracking-[0.07em]`}>Goals</p>
           <ul className="grid gap-1">
-            {goals.map((g) => (
+            {goals.map((g) => {
+              const n = goalNumber(g);   // PO-3: one number per goal line, never "62% paid 50%"
+              return (
               <li key={g.title}>
                 <button
                   type="button"
@@ -248,10 +251,11 @@ export function ThisWeek({
                 >
                   <span className="min-w-0 flex-1 truncate font-semibold">{g.title}</span>
                   <span className="truncate text-xs text-[var(--muted-foreground)]">{g.value}</span>
-                  {g.progress !== null && <span className="font-mono text-xs tabular-nums text-[var(--muted-foreground)]">{g.progress}%</span>}
+                  {n && <span className="font-mono text-xs tabular-nums text-[var(--muted-foreground)]" title={n.title} data-goal-number="">{n.text}</span>}
                 </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
           {opened && (
             <div className="mt-2 border-t border-[var(--border)] pt-2">

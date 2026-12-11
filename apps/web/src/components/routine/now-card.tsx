@@ -3,10 +3,10 @@ import { ResolvedDay, formatMinutes } from "@/lib/routine";
 import { currentBlock, duration, formatDuration, nextBlock } from "@/lib/ring";
 
 /** Sits under the ring, one row: how far through the current block you are and what comes next (the ring's centre has the time left). Public. */
-export function NowCard({ day, nowMin, preview }: { day: ResolvedDay; nowMin: number; /** Another date than today: its name instead of now and next (there is no now on it). */ preview?: string }) {
+export function NowCard({ day, nowMin, preview, hideNext = false }: { day: ResolvedDay; nowMin: number; /** Another date than today: its name instead of now and next (there is no now on it). */ preview?: string; /** The page shows its own single NEXT (Focus: the nearer of prayer and block), so this card leaves its out. */ hideNext?: boolean }) {
   const blocks = useBlocks();
   const current = currentBlock(day, nowMin);
-  const next = nextBlock(day, nowMin);
+  const next = hideNext ? undefined : nextBlock(day, nowMin);
   const color = current ? blocks.color(current.block) : "var(--muted-foreground)";
   const elapsed = current ? (((nowMin - current.startMin) % 1440) + 1440) % 1440 : 0;
   const total = current ? duration(current) : 1;

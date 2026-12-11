@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkIds, countdown, dueBadge, isEvening, movePatch, nextPrayer, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { chunkIds, countdown, dueBadge, goalNumber, isEvening, movePatch, nextPrayer, nextUp, slotPhase, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -149,6 +149,42 @@ describe("desk: triage moves and their undo", () => {
       expect(movePatch(task({ status: "done", done: true, stream: "ops", day: "2026-12-05", scheduled_on: "2026-12-05" }), m, today)).toBeNull();
       expect(movePatch(task({ status: "skipped", stream: "ops" }), m, today)).toBeNull();
     }
+  });
+});
+
+describe("PO-3: Focus truth", () => {
+  const prayers = { fajr: 300, dhuhr: 720, asr: 930, maghrib: 1050, isha: 1140 };
+  const blocks = (list: [number, number, string][]) => list.map(([startMin, endMin, block]) => ({ block, startMin, endMin, what: "", stream: null }));
+  const rd = (list: [number, number, string][]) => ({ dayType: "weekend", sunrise: 360, warnings: [], prayers, blocks: blocks(list) }) as unknown as ResolvedDay;
+
+  it("shows one NEXT: the nearer of the next prayer and the next block", () => {
+    // 13:37 on a weekend, no block until tomorrow's Soul 05:24: Asr 15:30 is nearer.
+    expect(nextUp(rd([[324, 420, "soul"], [540, 630, "work"]]), 817)).toEqual({ kind: "prayer", name: "Asr", at: 930, inMin: 113 });
+    // A block that starts before the prayer wins.
+    expect(nextUp(rd([[840, 900, "deep"]]), 817)).toEqual({ kind: "block", name: "deep", at: 840, inMin: 23 });
+    // A tie goes to the prayer; no blocks at all still gives the prayer.
+    expect(nextUp(rd([[930, 960, "deep"]]), 817)?.kind).toBe("prayer");
+    expect(nextUp(rd([]), 1200)).toEqual({ kind: "prayer", name: "Fajr", at: 300, inMin: 540 });
+  });
+
+  it("places a timed row against the clock: past, now, later; untimed rows have no phase", () => {
+    const timed = { all_day: false, start_min: 540, end_min: 600 };
+    expect(slotPhase(timed, 718)).toBe("past");
+    expect(slotPhase(timed, 600)).toBe("past");
+    expect(slotPhase(timed, 540)).toBe("now");
+    expect(slotPhase(timed, 539)).toBe("later");
+    expect(slotPhase({ all_day: true, start_min: null, end_min: null }, 718)).toBeNull();
+  });
+
+  it("gives a goal line one number, never two percentages", () => {
+    const half = [{ done: true }, { done: false }];
+    // "62% paid" with a 1-of-2 checklist: the typed % stays, the checklist reads as steps.
+    expect(goalNumber({ value: "62% paid", progress: 50, checklist: half })).toEqual({ text: "1/2", title: "Checklist: 1 of 2 done" });
+    expect(goalNumber({ value: "Fewer things", progress: 50, checklist: half })).toEqual({ text: "50%", title: "Checklist: 1 of 2 done" });
+    // No checklist: the typed number is already on the line, so no second copy; a value without one shows the progress.
+    expect(goalNumber({ value: "62% paid", progress: 62, checklist: [] })).toBeNull();
+    expect(goalNumber({ value: "Ship it", progress: 40, checklist: [] })).toEqual({ text: "40%", title: "Progress" });
+    expect(goalNumber({ value: "", progress: null, checklist: [] })).toBeNull();
   });
 });
 
