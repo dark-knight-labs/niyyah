@@ -4,7 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowRight, CalendarClock, CalendarRange, ChevronDown, ChevronUp, Clock, ExternalLink, Hourglass, Moon, Star, Timer } from "lucide-react";
+import { Archive, ArrowRight, CalendarClock, CalendarRange, ChevronDown, ChevronUp, Clock, ClockPlus, ExternalLink, Hourglass, Moon, Star, Timer } from "lucide-react";
 import { CapacityVessel } from "@/components/desk/capacity-vessel";
 import { SweepSheet, type Tomorrow } from "@/components/desk/desk-sheets";
 import { QuickCaptureBar } from "@/components/desk/quick-capture-bar";
@@ -18,11 +18,12 @@ import { CAPTURED_EVENT, useDeskFocus } from "@/hooks/use-desk-focus";
 import { useLiveTimer } from "@/hooks/use-live-timer";
 import { useBlocks } from "@/lib/blocks";
 import { calendarPrefs } from "@/lib/calendar-prefs";
-import { reliefCandidates, vessel } from "@/lib/capacity";
+import { itemMinutes, nextFreeSlot, reliefCandidates, vessel } from "@/lib/capacity";
 import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
-import { countdown, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, nextUp, slotPhase, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, nextUp, slotPhase, sortToday, splitDesk, timeboxPatch } from "@/lib/desk";
 import { addDays, type CaptureStream, dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-capture";
 import { formatMinutes, noonInTz, resolveDay, type ResolvedDay, type VaultScheduleData } from "@/lib/routine";
+import { isTimed } from "@/lib/items";
 import { colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import type { ItemData, ItemPatch, PipelineItemData, PipelinesData, QuarterData, VaultDayData, VaultEvent, VaultGoal, VaultObjectivesData } from "@/lib/vault-types";
@@ -79,6 +80,8 @@ export function FocusDesk(p: FocusDeskProps) {
   const [zen, setZen] = useState(false);
   const [relief, setRelief] = useState(false);
   const [hoverId, setHoverId] = useState<number | null>(null);
+  /** A calm one-line note (PO-6: no free slot left); not an error, gone after 5 s. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [focusId, setFocusId] = useDeskFocus(dayKey);
   const undo = useUndo();
   const root = useRef<HTMLDivElement>(null);
@@ -196,6 +199,40 @@ export function FocusDesk(p: FocusDeskProps) {
     [act, dayKey, week, p],
   );
 
+  // PO-6: today's timed tasks hold time like events do: they block a slot and show on the rail ring.
+  const timedTasks = useMemo(() => rows.filter((i) => i.status === "open" && isTimed(i)), [rows]);
+  const ringEvents = useMemo<VaultEvent[]>(
+    () => [...(p.events ?? []), ...timedTasks.map((i) => ({ title: i.title, calendar: "Niyyah", color: "var(--accent)", all_day: false, location: null, start_min: i.start_min, end_min: i.end_min }))],
+    [p.events, timedTasks],
+  );
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  /** PO-6 timebox (Shift+T, the row's clock): an open untimed row goes into the next free slot today for its estimate; Undo takes the time off. */
+  const timebox = useCallback(
+    async (item: ItemData) => {
+      if (item.status !== "open" || isTimed(item)) return false;
+      const need = itemMinutes(item);
+      const slot = nextFreeSlot(p.day, p.nowMin, [...(p.events ?? []), ...timedTasks.filter((i) => i.id !== item.id)], need);
+      const plan = slot && timeboxPatch(item, slot, dayKey);
+      if (!slot || !plan) {
+        setNotice(`No free slot left today for ${need} min: “${item.title}” stays untimed.`);
+        return false;
+      }
+      setNotice(null);
+      return act(
+        (l) => l.map((i) => (i.id === item.id ? { ...i, scheduled_on: dayKey, start_min: slot.start_min, end_min: slot.end_min, all_day: false } : i)),
+        () => vaultApi.patchItem(item.id!, plan.patch),
+        `Timeboxed ${formatMinutes(slot.start_min)}–${formatMinutes(slot.end_min)}: ${item.title}`,
+        () => vaultApi.patchItem(item.id!, plan.undo),
+      );
+    },
+    [act, dayKey, p.day, p.nowMin, p.events, timedTasks],
+  );
+
   const archive = useCallback(
     async (item: ItemData) => {
       const wasFocus = focusId === item.id;
@@ -309,9 +346,9 @@ export function FocusDesk(p: FocusDeskProps) {
   const openStashArchive = useCallback(() => router.push("/stash?tab=archive"), [router]);
 
   // Bubble-phase keys so the layout's g-chords always claim their second key first.
-  const latest = useRef({ rows, selected, toggleDone, move, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet });
+  const latest = useRef({ rows, selected, toggleDone, move, timebox, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet });
   useEffect(() => {
-    latest.current = { rows, selected, toggleDone, move, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet };
+    latest.current = { rows, selected, toggleDone, move, timebox, archive, reorder, toggleFocus, onCalendar: p.onCalendar, openStashArchive, zen, undo, picked, sheet };
   });
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -342,6 +379,7 @@ export function FocusDesk(p: FocusDeskProps) {
       const open = it?.status === "open";
       const handled = (() => {
         if (e.shiftKey && (e.key === "A" || e.key === "a")) { setSheet("sweep"); return true; }
+        if (e.shiftKey && (e.key === "T" || e.key === "t")) { if (it) { if (open) void L.timebox(it); return true; } return false; }
         // Archive (never hard-delete) from Focus Desk so Task.id and Mac DeviceCapture client_id stay intact across Undo.
         if (e.shiftKey && (e.key === "Backspace" || e.key === "Delete")) { if (it) { void L.archive(it); return true; } return false; }
         switch (e.key) {
@@ -400,7 +438,7 @@ export function FocusDesk(p: FocusDeskProps) {
         {/* Left slim calm rail: full DayPreview clock (stepper, ring + fullscreen, NowCard), one Next, Mode/Stars, and This Week moved forward. */}
         <aside aria-label="Today's clock and this week" className={`order-2 space-y-4 lg:order-1 ${dim}`} data-zen-dim="">
           <div className="mx-auto w-full max-w-[18rem] lg:max-w-none">
-            <DayPreview schedule={p.schedule} known={knownBlocks} today={dayKey} todayDay={p.day} nowMin={p.nowMin} todayEvents={p.events} canEdit hideNext />
+            <DayPreview schedule={p.schedule} known={knownBlocks} today={dayKey} todayDay={p.day} nowMin={p.nowMin} todayEvents={ringEvents} canEdit hideNext />
             {/* One NEXT (PO-3): the nearer of the next prayer and the next block; the Now card under the ring shows none. */}
             {next && (
               <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-[var(--border)] pt-2 text-small" data-testid="next-up" data-next-kind={next.kind}>
@@ -498,6 +536,11 @@ export function FocusDesk(p: FocusDeskProps) {
             <QuickCaptureBar streams={streams} today={dayKey} weekStart={prefs.weekStart} inputId="desk-capture" />
           </div>
 
+          {notice && (
+            <p role="status" data-testid="timebox-notice" className="mt-3 border-l-2 border-[var(--control-border)] pl-3 text-small text-[var(--muted-foreground)]">
+              {notice}
+            </p>
+          )}
           {(error || loadError) && (
             <p role="alert" className="mt-3 border-l-2 border-[var(--destructive)] pl-3 text-small text-[var(--destructive)]">
               {error ?? loadError}
@@ -624,6 +667,7 @@ export function FocusDesk(p: FocusDeskProps) {
                     onCancelEdit={() => setEditing(null)}
                     onFocus={() => toggleFocus(item)}
                     onMove={(m) => void move(item, m)}
+                    onTimebox={() => void timebox(item)}
                     onArchive={() => void archive(item)}
                     onReorder={(by) => reorder(item, by)}
                   />
@@ -822,6 +866,7 @@ function Row({
   onCancelEdit,
   onFocus,
   onMove,
+  onTimebox,
   onArchive,
   onReorder,
 }: {
@@ -846,6 +891,8 @@ function Row({
   onCancelEdit: () => void;
   onFocus: () => void;
   onMove: (m: Move) => void;
+  /** PO-6: into the next free slot today (Shift+T). */
+  onTimebox: () => void;
   onArchive: () => void;
   onReorder: (by: -1 | 1) => void;
 }) {
@@ -881,6 +928,9 @@ function Row({
           <>
             <button type="button" className={`${ICON_BTN} max-sm:hidden`} aria-label={`Move up: ${item.title}`} title="Move up (Alt+↑)" onClick={(e) => { e.stopPropagation(); onReorder(-1); }}><ChevronUp size={14} aria-hidden="true" /></button>
             <button type="button" className={`${ICON_BTN} max-sm:hidden`} aria-label={`Move down: ${item.title}`} title="Move down (Alt+↓)" onClick={(e) => { e.stopPropagation(); onReorder(1); }}><ChevronDown size={14} aria-hidden="true" /></button>
+            {!isTimed(item) && (
+              <button type="button" className={ICON_BTN} data-timebox={item.id} aria-label={`Timebox: ${item.title}`} title="Timebox into the next free slot today (Shift+T)" onClick={(e) => { e.stopPropagation(); onTimebox(); }}><ClockPlus size={14} aria-hidden="true" /></button>
+            )}
             <button type="button" className={ICON_BTN} aria-label={focused ? `Clear focus: ${item.title}` : `Focus: ${item.title}`} aria-pressed={focused} title="Focus (f)" onClick={(e) => { e.stopPropagation(); onFocus(); }}><Star size={14} aria-hidden="true" /></button>
             <button type="button" className={`${ICON_BTN} max-sm:hidden`} aria-label={`Tomorrow: ${item.title}`} title="Tomorrow (1)" onClick={(e) => { e.stopPropagation(); onMove("tomorrow"); }}><ArrowRight size={14} aria-hidden="true" /></button>
             <button type="button" className={`${ICON_BTN} max-sm:hidden`} aria-label={`This week: ${item.title}`} title="This week (w)" onClick={(e) => { e.stopPropagation(); onMove("week"); }}><CalendarRange size={14} aria-hidden="true" /></button>
