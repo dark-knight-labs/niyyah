@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkIds, countdown, isEvening, movePatch, nextPrayer, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
+import { chunkIds, countdown, dueBadge, goalNumber, isEvening, movePatch, nextPrayer, nextUp, slotPhase, planCalendarDayMove, restoreBody, restoreFollowUp, sortToday, splitDesk } from "@/lib/desk";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemData } from "@/lib/vault-types";
 
@@ -21,6 +21,27 @@ describe("desk: today and the rollover", () => {
     const s = splitDesk([a, b, c, e], today);
     expect(s.today.map((i) => i.title)).toEqual(["today"]);
     expect(s.overdue.map((i) => i.title)).toEqual(["old"]);
+  });
+
+  it("PO-2: a past-due item with no scheduled date (as the API sends it, on its due day) is overdue; → Today keeps it on today", () => {
+    const due = task({ title: "pay invoice", day: "2026-12-07", scheduled_on: null, due_on: "2026-12-07" });
+    const moved = task({ title: "moved", day: today, scheduled_on: today, due_on: "2026-12-07" });
+    const s = splitDesk([due, moved], today);
+    expect(s.overdue.map((i) => i.title)).toEqual(["pay invoice"]);
+    expect(s.today.map((i) => i.title)).toEqual(["moved"]);
+    // → Today on a due-only item sets the scheduled day; the undo puts it back on the due day it showed on.
+    expect(movePatch(due, "today", today)).toEqual({ patch: { day: today }, undo: { day: "2026-12-07" } });
+  });
+
+  it("PO-2: dueBadge marks past due as overdue, reads today and later as plain dates, and skips finished items and events", () => {
+    expect(dueBadge(task({ due_on: "2026-12-07" }), today)).toEqual({ label: "Due Mon 7 Dec", title: "Overdue: was due 2026-12-07", overdue: true });
+    expect(dueBadge(task({ due_on: "2026-12-09" }), today)).toMatchObject({ label: "Due yesterday", overdue: true });
+    expect(dueBadge(task({ due_on: today }), today)).toEqual({ label: "Due today", title: `Due ${today}`, overdue: false });
+    expect(dueBadge(task({ due_on: "2026-12-11" }), today)).toMatchObject({ label: "Due tomorrow", overdue: false });
+    expect(dueBadge(task({ due_on: null }), today)).toBeNull();
+    expect(dueBadge(task({ due_on: "2026-12-07", done: true, status: "done" }), today)).toBeNull();
+    expect(dueBadge(task({ due_on: "2026-12-07", status: "skipped" }), today)).toBeNull();
+    expect(dueBadge({ ...task({ due_on: "2026-12-07" }), kind: "event" }, today)).toBeNull();
   });
 
   it("sorts open before done, timed by start, heavier first, and leaves the focus item out", () => {
@@ -128,6 +149,42 @@ describe("desk: triage moves and their undo", () => {
       expect(movePatch(task({ status: "done", done: true, stream: "ops", day: "2026-12-05", scheduled_on: "2026-12-05" }), m, today)).toBeNull();
       expect(movePatch(task({ status: "skipped", stream: "ops" }), m, today)).toBeNull();
     }
+  });
+});
+
+describe("PO-3: Focus truth", () => {
+  const prayers = { fajr: 300, dhuhr: 720, asr: 930, maghrib: 1050, isha: 1140 };
+  const blocks = (list: [number, number, string][]) => list.map(([startMin, endMin, block]) => ({ block, startMin, endMin, what: "", stream: null }));
+  const rd = (list: [number, number, string][]) => ({ dayType: "weekend", sunrise: 360, warnings: [], prayers, blocks: blocks(list) }) as unknown as ResolvedDay;
+
+  it("shows one NEXT: the nearer of the next prayer and the next block", () => {
+    // 13:37 on a weekend, no block until tomorrow's Soul 05:24: Asr 15:30 is nearer.
+    expect(nextUp(rd([[324, 420, "soul"], [540, 630, "work"]]), 817)).toEqual({ kind: "prayer", name: "Asr", at: 930, inMin: 113 });
+    // A block that starts before the prayer wins.
+    expect(nextUp(rd([[840, 900, "deep"]]), 817)).toEqual({ kind: "block", name: "deep", at: 840, inMin: 23 });
+    // A tie goes to the prayer; no blocks at all still gives the prayer.
+    expect(nextUp(rd([[930, 960, "deep"]]), 817)?.kind).toBe("prayer");
+    expect(nextUp(rd([]), 1200)).toEqual({ kind: "prayer", name: "Fajr", at: 300, inMin: 540 });
+  });
+
+  it("places a timed row against the clock: past, now, later; untimed rows have no phase", () => {
+    const timed = { all_day: false, start_min: 540, end_min: 600 };
+    expect(slotPhase(timed, 718)).toBe("past");
+    expect(slotPhase(timed, 600)).toBe("past");
+    expect(slotPhase(timed, 540)).toBe("now");
+    expect(slotPhase(timed, 539)).toBe("later");
+    expect(slotPhase({ all_day: true, start_min: null, end_min: null }, 718)).toBeNull();
+  });
+
+  it("gives a goal line one number, never two percentages", () => {
+    const half = [{ done: true }, { done: false }];
+    // "62% paid" with a 1-of-2 checklist: the typed % stays, the checklist reads as steps.
+    expect(goalNumber({ value: "62% paid", progress: 50, checklist: half })).toEqual({ text: "1/2", title: "Checklist: 1 of 2 done" });
+    expect(goalNumber({ value: "Fewer things", progress: 50, checklist: half })).toEqual({ text: "50%", title: "Checklist: 1 of 2 done" });
+    // No checklist: the typed number is already on the line, so no second copy; a value without one shows the progress.
+    expect(goalNumber({ value: "62% paid", progress: 62, checklist: [] })).toBeNull();
+    expect(goalNumber({ value: "Ship it", progress: 40, checklist: [] })).toEqual({ text: "40%", title: "Progress" });
+    expect(goalNumber({ value: "", progress: null, checklist: [] })).toBeNull();
   });
 });
 

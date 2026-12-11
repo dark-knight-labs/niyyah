@@ -17,8 +17,10 @@ import { addDays, fmtDay } from "@/lib/week";
  * for the owner, its calendar events. A preview only: it has no now marker and does not move the calendar. Today is the
  * resting place (`today` and `todayDay` come from the page, which keeps them fresh).
  */
-export function DayPreview({ schedule, known, today, todayDay, nowMin, todayEvents, canEdit }: {
+export function DayPreview({ schedule, known, today, todayDay, nowMin, todayEvents, canEdit, hideNext }: {
   schedule: VaultScheduleData; known: ReadonlySet<string>; today: string; todayDay: ResolvedDay; nowMin: number;
+  /** The page shows its own NEXT row (Focus), so the Now card under the ring leaves its out. */
+  hideNext?: boolean;
   /** Today's timed events (owner only). */
   todayEvents?: VaultEvent[]; canEdit: boolean;
 }) {
@@ -57,7 +59,7 @@ export function DayPreview({ schedule, known, today, todayDay, nowMin, todayEven
             <RoutineRing day={day} nowMin={nowMin} dateLabel={label} events={events}
               preview={shown ? { big: fmtDay(iso, { weekday: "short" }), lines: [fmtDay(iso, { day: "numeric", month: "short" }), day.dayType] } : undefined} />
           </div>
-          <div className="font-clock"><NowCard day={day} nowMin={nowMin} preview={shown ? label : undefined} /></div>
+          <div className="font-clock"><NowCard day={day} nowMin={nowMin} preview={shown ? label : undefined} hideNext={hideNext} /></div>
         </>
       ) : <p role="status" className="py-10 text-center text-sm text-[var(--muted-foreground)]">The schedule could not be read for {label}.</p>}
     </div>

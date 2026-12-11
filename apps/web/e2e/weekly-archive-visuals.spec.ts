@@ -366,6 +366,8 @@ for (const skin of ["paper", "oled"]) {
     const heavy = uniq("Skin overflow");
     await addItem(request, { day: isoIn(0), text: heavy, est_minutes: 1440 });
     const empty = ["", "none", "rgba(0, 0, 0, 0)", "transparent"];
+    // A Dhaka morning, so a work block is left to overflow (after hours the vessel rests instead: PO-3).
+    await page.clock.setFixedTime(new Date(`${isoIn(0)}T09:00:00+06:00`));
     try {
       await page.goto("/progress");
       if (skin === "paper") await expect(page.locator("html")).not.toHaveAttribute("data-skin", "damex");   // the base set: no attribute

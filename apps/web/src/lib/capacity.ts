@@ -53,7 +53,16 @@ export function itemMinutes(item: Pick<ItemData, "est_minutes" | "description">)
   return item.est_minutes ?? readEstimate(item.description) ?? DEFAULT_ESTIMATE;
 }
 
-export type VesselState = "calm" | "deep" | "over";
+export type VesselState = "calm" | "deep" | "over" | "rest";
+
+/** Why a scheduled day has no work time to measure against (PO-3): then the vessel is a calm note, never an overflow alarm. */
+export type VesselRest = "none-today" | "none-left" | "off";
+
+export const REST_LABEL: Record<VesselRest, string> = {
+  "none-today": "No work block today",
+  "none-left": "No work block left today",
+  off: "Off day",
+};
 
 export interface VesselSlice { id: number; title: string; amount: number; start: number }
 
@@ -65,8 +74,10 @@ export interface Vessel {
   /** load / capacity (Infinity when nothing fits: an off day). */
   ratio: number;
   state: VesselState;
-  /** How far past the ceiling (minutes or items); 0 when under. */
+  /** How far past the ceiling (minutes or items); 0 when under, and 0 at rest. */
   over: number;
+  /** Set when a scheduled day has no work time left to fill (weekend, after hours, an Off mode): state is "rest", nothing is over. */
+  rest: VesselRest | null;
   slices: VesselSlice[];
 }
 
@@ -75,7 +86,8 @@ export function vessel(open: readonly ItemData[], opts: { day: ResolvedDay | nul
   const kind = scheduled ? "minutes" : "units";
   const factor = MODE_FACTOR[opts.mode ?? "full"] ?? 1;
   // The mode shrinks both: minutes on a scheduled day, the five-item fallback without one (an off day holds nothing).
-  const capacity = Math.round((scheduled ? freeMinutes(opts.day!, opts.nowMin, opts.events) : UNIT_CAPACITY) * factor);
+  const free = scheduled ? freeMinutes(opts.day!, opts.nowMin, opts.events) : UNIT_CAPACITY;
+  const capacity = Math.round(free * factor);
   let at = 0;
   const slices = open.filter((i) => i.id !== null).map((i) => {
     const amount = kind === "minutes" ? itemMinutes(i) : 1;
@@ -85,8 +97,12 @@ export function vessel(open: readonly ItemData[], opts: { day: ResolvedDay | nul
   });
   const load = at;
   const ratio = capacity > 0 ? load / capacity : load > 0 ? Infinity : 0;
+  // Nothing to overflow when no work time is left: an errand list on a weekend afternoon is not a crisis. A real block overflows.
+  const rest: VesselRest | null = !scheduled || capacity > 0 ? null
+    : free > 0 ? "off" : freeMinutes(opts.day!, 0) > 0 ? "none-left" : "none-today";
+  if (rest) return { kind, capacity, load, ratio, state: "rest", over: 0, rest, slices };
   const state: VesselState = ratio > 1 ? "over" : ratio > CALM_MAX ? "deep" : "calm";
-  return { kind, capacity, load, ratio, state, over: Math.max(0, load - capacity), slices };
+  return { kind, capacity, load, ratio, state, over: Math.max(0, load - capacity), rest: null, slices };
 }
 
 /** The open items to move off today to bring the vessel back under its ceiling: lightest weight first, then the longest. */

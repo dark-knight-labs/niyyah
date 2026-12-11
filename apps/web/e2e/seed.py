@@ -6,6 +6,7 @@ Usage: python ../web/e2e/seed.py <email> <password>
 """
 import asyncio
 import sys
+from datetime import timedelta
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -34,6 +35,11 @@ async def main(email: str, password: str) -> None:
         snap = sample_snapshot(_local_now().date())
         # A goal with a checklist, so the browser run can tick one from the home page's Goals section.
         snap["goals"][0]["checklist"] = [{"text": "Pay the card", "done": False}, {"text": "Pay the loan", "done": False}]
+        # PO-2: dated imports (Obsidian 📅) past their due date with no scheduled date, for the overdue rollover in Focus and Stash.
+        today = _local_now().date()
+        for text, back in (("Renew passport (imported)", 3), ("File quarterly taxes (imported)", 5)):
+            snap["tasks"].append({"text": text, "done": False, "due_on": (today - timedelta(days=back)).isoformat(), "scheduled_on": None,
+                                  "start_on": None, "done_on": None, "source_path": "Efforts/todo.md"})
         await import_snapshot(db, user_id, Snapshot.model_validate(snap))
         await db.commit()
     print(f"seeded {email} (user {user_id}) for {_local_now().date()}")

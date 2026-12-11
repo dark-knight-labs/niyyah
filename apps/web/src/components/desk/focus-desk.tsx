@@ -4,7 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArrowRight, CalendarRange, ChevronDown, ChevronUp, Clock, ExternalLink, Hourglass, Moon, Star, Timer } from "lucide-react";
+import { Archive, ArrowRight, CalendarClock, CalendarRange, ChevronDown, ChevronUp, Clock, ExternalLink, Hourglass, Moon, Star, Timer } from "lucide-react";
 import { CapacityVessel } from "@/components/desk/capacity-vessel";
 import { SweepSheet, type Tomorrow } from "@/components/desk/desk-sheets";
 import { QuickCaptureBar } from "@/components/desk/quick-capture-bar";
@@ -20,7 +20,7 @@ import { useBlocks } from "@/lib/blocks";
 import { calendarPrefs } from "@/lib/calendar-prefs";
 import { reliefCandidates, vessel } from "@/lib/capacity";
 import { formatDeadline, formatTrackedDuration, linkHost, liveTrackedSeconds, safeHttpUrl } from "@/lib/capture-meta";
-import { countdown, isEvening, Move, MOVE_LABEL, movePatch, nextPrayer, sortToday, splitDesk } from "@/lib/desk";
+import { countdown, dueBadge, isEvening, Move, MOVE_LABEL, movePatch, nextUp, slotPhase, sortToday, splitDesk } from "@/lib/desk";
 import { addDays, type CaptureStream, dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-capture";
 import { formatMinutes, noonInTz, resolveDay, type ResolvedDay, type VaultScheduleData } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
@@ -59,7 +59,7 @@ export interface FocusDeskProps {
 
 /**
  * Ultra-Clean Focus Tab (/):
- * - Left slim calm rail: 24h Prayer Ring (DayPreview) + Next prayer + Mode/Stars + This Week moved forward.
+ * - Left slim calm rail: 24h Prayer Ring (DayPreview) + one Next (prayer or block, the nearer) + Mode/Stars + This Week moved forward.
  * - Main serene Focus sheet: Date + quiet Sweep/Orbit/Stash links, 1-line Quick Capture, quiet 1-line overdue link to /stash,
  *   Capacity Vessel, Active Focus Card, and Today's clean task list with Linear-speed triage & 5-second Undo.
  * - Zero bottom drawer clutter (Overdue, Archive, Daily Log & Evening Votes live on /stash; Habits live on /habits).
@@ -375,7 +375,7 @@ export function FocusDesk(p: FocusDeskProps) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const prayer = nextPrayer(p.day, p.nowMin);
+  const next = nextUp(p.day, p.nowMin);
   const voteBlocks = blocks.list.filter((b) => b.counts_for_stars && !b.archived);
   const evening = isEvening(p.day, p.nowMin);
   const uncast = evening && voteBlocks.length > 0 && Object.keys(p.today?.blocks ?? {}).length === 0;
@@ -397,15 +397,16 @@ export function FocusDesk(p: FocusDeskProps) {
   return (
     <div ref={root} data-desk="" data-zen={zen && focusItem ? "on" : "off"} className="mx-auto w-full max-w-[74rem]">
       <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-        {/* Left slim calm rail: full DayPreview clock (stepper, ring + fullscreen, NowCard), next prayer, Mode/Stars, and This Week moved forward. */}
+        {/* Left slim calm rail: full DayPreview clock (stepper, ring + fullscreen, NowCard), one Next, Mode/Stars, and This Week moved forward. */}
         <aside aria-label="Today's clock and this week" className={`order-2 space-y-4 lg:order-1 ${dim}`} data-zen-dim="">
           <div className="mx-auto w-full max-w-[18rem] lg:max-w-none">
-            <DayPreview schedule={p.schedule} known={knownBlocks} today={dayKey} todayDay={p.day} nowMin={p.nowMin} todayEvents={p.events} canEdit />
-            {prayer && (
-              <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-[var(--border)] pt-2 text-small" data-testid="next-prayer">
+            <DayPreview schedule={p.schedule} known={knownBlocks} today={dayKey} todayDay={p.day} nowMin={p.nowMin} todayEvents={p.events} canEdit hideNext />
+            {/* One NEXT (PO-3): the nearer of the next prayer and the next block; the Now card under the ring shows none. */}
+            {next && (
+              <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-[var(--border)] pt-2 text-small" data-testid="next-up" data-next-kind={next.kind}>
                 <span className="mono text-[var(--muted-foreground)]">Next</span>
-                <span className="min-w-0 truncate"><b className="font-semibold">{prayer.name}</b> <span className="font-mono tabular-nums">{formatMinutes(prayer.at)}</span></span>
-                <span className="font-mono text-xs tabular-nums text-[var(--muted-foreground)]">{countdown(prayer.inMin)}</span>
+                <span className="min-w-0 truncate"><b className="font-semibold">{next.kind === "block" ? blocks.label(next.name) : next.name}</b> <span className="font-mono tabular-nums">{formatMinutes(next.at)}</span></span>
+                <span className="font-mono text-xs tabular-nums text-[var(--muted-foreground)]">{countdown(next.inMin)}</span>
               </p>
             )}
             <div className="mt-2">
@@ -549,7 +550,7 @@ export function FocusDesk(p: FocusDeskProps) {
                   : <p className="min-w-0 flex-1 break-words font-serif text-[1.5rem] leading-tight" onDoubleClick={() => setEditing(focusItem.id)}>{focusItem.title}</p>}
               </div>
               <div className="mt-2 pl-7">
-                <Pips item={focusItem} stream={focusItem.stream ? streamInfo.get(focusItem.stream) : undefined} nowMs={timerNowMs} liveTick={liveTick} tz={prefs.tz} />
+                <Pips item={focusItem} stream={focusItem.stream ? streamInfo.get(focusItem.stream) : undefined} today={dayKey} nowMs={timerNowMs} liveTick={liveTick} tz={prefs.tz} />
               </div>
             </section>
           )}
@@ -610,6 +611,7 @@ export function FocusDesk(p: FocusDeskProps) {
                     editing={editing === item.id}
                     focused={focusId === item.id}
                     today={dayKey}
+                    nowMin={p.nowMin}
                     nowMs={timerNowMs}
                     liveTick={liveTick}
                     tz={prefs.tz}
@@ -682,7 +684,7 @@ export function tomorrowStart(schedule: VaultScheduleData, iso: string, tz: stri
   }
 }
 
-function Pips({ item, stream, nowMs, liveTick, tz }: { item: ItemData; stream?: { name: string; color: string }; nowMs: number; liveTick: boolean; tz: string }) {
+function Pips({ item, stream, today, nowMs, liveTick, tz }: { item: ItemData; stream?: { name: string; color: string }; today: string; nowMs: number; liveTick: boolean; tz: string }) {
   const est = item.est_minutes ?? readEstimate(item.description);
   const timed = item.start_min !== null && item.end_min !== null && !item.all_day;
   const safeLink = safeHttpUrl(item.link);
@@ -694,6 +696,7 @@ function Pips({ item, stream, nowMs, liveTick, tz }: { item: ItemData; stream?: 
       ? formatTrackedDuration(tracked.seconds, false)
       : "";
   const deadlineOverdue = Boolean(deadline?.overdue && item.status === "open");
+  const due = dueBadge(item, today);
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro text-[var(--muted-foreground)]">
       {stream && (
@@ -706,6 +709,17 @@ function Pips({ item, stream, nowMs, liveTick, tz }: { item: ItemData; stream?: 
         <span aria-label={`Weight ${item.weight}`} title={`Weight ${item.weight}`} className="tracking-[0.2em] text-[var(--accent)]">
           {"●".repeat(item.weight)}
           <span className="text-[var(--muted-foreground)] opacity-60">{"○".repeat(3 - item.weight)}</span>
+        </span>
+      )}
+      {due && (
+        <span
+          data-testid="item-due"
+          data-overdue={due.overdue ? "true" : undefined}
+          title={due.title}
+          className={`inline-flex items-center gap-1 tabular-nums ${due.overdue ? "font-semibold text-[var(--destructive)]" : "text-[var(--foreground)]"}`}
+        >
+          <CalendarClock size={11} aria-hidden="true" />
+          {due.label}
         </span>
       )}
       {timed && <span>{hhmm(item.start_min!)}–{hhmm(item.end_min!)}</span>}
@@ -794,6 +808,8 @@ function Row({
   relief,
   editing,
   focused,
+  today,
+  nowMin,
   nowMs,
   liveTick,
   tz,
@@ -816,6 +832,8 @@ function Row({
   editing: boolean;
   focused: boolean;
   today: string;
+  /** Minutes since midnight: a timed row whose slot has ended dims, the one in progress gets an accent rule. */
+  nowMin: number;
   nowMs: number;
   liveTick: boolean;
   tz: string;
@@ -832,9 +850,11 @@ function Row({
   onReorder: (by: -1 | 1) => void;
 }) {
   const done = item.status !== "open";
+  const slot = slotPhase(item, nowMin);
   return (
     <li
       id={`desk-row-${item.id}`}
+      data-slot={slot ?? undefined}
       role="option"
       aria-selected={selected || picked}
       data-desk-row={item.id}
@@ -845,7 +865,7 @@ function Row({
       onClick={(e) => onSelect(e.shiftKey)}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={`group relative flex items-start gap-3 border-b border-[var(--border)] px-2 py-2.5 ${selected || picked ? "bg-[var(--surface)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? "outline outline-1 -outline-offset-1 outline-[var(--accent)]" : ""}`}
+      className={`group relative flex items-start gap-3 border-b border-[var(--border)] px-2 py-2.5 ${selected || picked ? "bg-[var(--surface)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? "outline outline-1 -outline-offset-1 outline-[var(--accent)]" : ""} ${slot === "past" && !selected && !picked ? "opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none" : ""} ${slot === "now" ? "before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:bg-[var(--accent)]" : ""}`}
     >
       <span className="pt-1">
         <Checkbox checked={item.done} label={`Done: ${item.title}`} onChange={onToggle} />
@@ -854,7 +874,7 @@ function Row({
         {editing
           ? <EditTitle item={item} onDone={onRename} onCancel={onCancelEdit} />
           : <p onDoubleClick={onEdit} className={`break-words text-[0.9375rem] leading-snug ${done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{item.title}{item.status === "skipped" ? " (skipped)" : ""}</p>}
-        <div className="mt-0.5"><Pips item={item} stream={stream} nowMs={nowMs} liveTick={liveTick} tz={tz} /></div>
+        <div className="mt-0.5"><Pips item={item} stream={stream} today={today} nowMs={nowMs} liveTick={liveTick} tz={tz} /></div>
       </div>
       <span className={`flex shrink-0 items-center ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"} max-md:opacity-100`}>
         {!done && (

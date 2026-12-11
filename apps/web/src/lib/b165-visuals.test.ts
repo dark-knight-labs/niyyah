@@ -63,6 +63,21 @@ describe("capacity vessel", () => {
     expect(off.ratio).toBe(Infinity);
   });
 
+  it("PO-3: rests (calm, nothing over, no relief) when a scheduled day has no work time left, and still overflows inside a block", () => {
+    const items = [task({ est_minutes: 120 }), task({ est_minutes: 120 })];      // 4h planned
+    // Weekend afternoon: the only work block (09:00-10:30) is over.
+    const left = vessel(items, { day: day([[540, 630], [0, 300, "sleep"]]), nowMin: 13 * 60 });
+    expect(left).toMatchObject({ kind: "minutes", capacity: 0, load: 240, state: "rest", rest: "none-left", over: 0 });
+    expect(reliefCandidates(items, left)).toEqual([]);
+    // A template with no work block at all, and an Off mode on a day that still has blocks.
+    expect(vessel(items, { day: day([[0, 300, "sleep"]]), nowMin: 600 })).toMatchObject({ state: "rest", rest: "none-today", over: 0 });
+    expect(vessel(items, { day: day([[600, 720]]), nowMin: 600, mode: "off" })).toMatchObject({ state: "rest", rest: "off", over: 0 });
+    // Partial: one hour of block left against 4h is a real overflow, red as before.
+    expect(vessel(items, { day: day([[540, 840]]), nowMin: 780 })).toMatchObject({ capacity: 60, state: "over", over: 180, rest: null });
+    // Nothing planned and no block left: rest with nothing in it.
+    expect(vessel([], { day: day([[540, 630]]), nowMin: 700 })).toMatchObject({ state: "rest", load: 0, over: 0 });
+  });
+
   it("falls back to a five-item unit vessel without a schedule", () => {
     const v = vessel(Array.from({ length: 6 }, () => task()), { day: null, nowMin: 600 });
     expect(v).toMatchObject({ kind: "units", capacity: 5, load: 6, state: "over", over: 1 });

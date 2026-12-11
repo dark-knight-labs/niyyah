@@ -22,6 +22,8 @@
   "plan-v3.spec.ts": 10.8,
   "po-owner1-goal-inspector.spec.ts": 6,
   "po1-zero-clip.spec.ts": 9.1,
+  "po2-overdue-due.spec.ts": 5,
+  "po3-focus-truth.spec.ts": 6,
   "this-week.spec.ts": 3.7,
   "visuals-orbit-sankey-treemap.spec.ts": 10,
   "weekly-archive-visuals.spec.ts": 55.2,

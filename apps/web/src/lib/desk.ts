@@ -1,5 +1,6 @@
 /** The Overview's Quiet Focus Desk: pure rules for today's list, the rollover, undo bodies and the prayer strip. */
-import { addDays } from "@/lib/quick-capture";
+import { addDays, dayLabel } from "@/lib/quick-capture";
+import { nextBlock } from "@/lib/ring";
 import type { ResolvedDay } from "@/lib/routine";
 import type { ItemCreate, ItemData, ItemPatch } from "@/lib/vault-types";
 
@@ -14,6 +15,18 @@ export function splitDesk(items: readonly ItemData[], today: string): { today: I
   const seen = new Set(overdue.map((i) => i.id));
   const todays = own.filter((i) => i.day === today && !seen.has(i.id));
   return { today: dedupe(todays), overdue: dedupe(overdue) };
+}
+
+/**
+ * The due marker an open own item shows (PO-2): past due is overdue, today and later read as a plain date. Null for an item with no
+ * due date, a finished or skipped one, or a calendar event. A rescheduled item keeps its due date, so → Today still says it is late.
+ */
+export function dueBadge(item: Pick<ItemData, "kind" | "due_on" | "done" | "status">, today: string): { label: string; title: string; overdue: boolean } | null {
+  if (item.kind !== "task" || !item.due_on || item.done || item.status !== "open") return null;
+  const when = dayLabel(item.due_on, today);
+  const overdue = item.due_on < today;
+  const label = `Due ${/^[A-Z][a-z]+$/.test(when) ? when.toLowerCase() : when}`;
+  return { label, overdue, title: overdue ? `Overdue: was due ${item.due_on}` : `Due ${item.due_on}` };
 }
 
 function dedupe(list: ItemData[]): ItemData[] {
@@ -166,6 +179,39 @@ export function nextPrayer(day: ResolvedDay, nowMin: number): { name: string; at
   if (!list.length) return null;
   const next = list.find((p) => p.at > nowMin) ?? { ...list[0], at: list[0].at + 1440 };
   return { name: next.name[0].toUpperCase() + next.name.slice(1), at: next.at % 1440, inMin: next.at - nowMin };
+}
+
+/**
+ * The one NEXT the Focus rail shows (PO-3): the nearer of the next prayer and the next block, so the rail never shows two NEXT rows
+ * that disagree (tomorrow's first block against this afternoon's prayer). A tie goes to the prayer. `block` is the block's id.
+ */
+export function nextUp(day: ResolvedDay, nowMin: number): { kind: "prayer" | "block"; name: string; at: number; inMin: number } | null {
+  const prayer = nextPrayer(day, nowMin);
+  const b = nextBlock(day, nowMin);
+  const block = b ? { kind: "block" as const, name: b.block, at: b.startMin % 1440, inMin: (((b.startMin - nowMin) % 1440) + 1440) % 1440 } : null;
+  if (prayer && (!block || prayer.inMin <= block.inMin)) return { kind: "prayer", ...prayer };
+  return block;
+}
+
+/** Where a timed item on today's list sits against the clock: past (its slot ended), now (inside it), later; null when untimed. */
+export function slotPhase(item: Pick<ItemData, "all_day" | "start_min" | "end_min">, nowMin: number): "past" | "now" | "later" | null {
+  if (item.all_day || item.start_min === null || item.end_min === null) return null;
+  return nowMin >= item.end_min ? "past" : nowMin >= item.start_min ? "now" : "later";
+}
+
+/**
+ * The one number a goal line shows (PO-3). A typed value that already carries a percentage ("62% paid") keeps it, and the checklist
+ * shows as steps ("1/2"); otherwise the progress % (the checklist's, else the typed number). Never two percentages side by side.
+ */
+export function goalNumber(g: { value: string; progress: number | null; checklist: readonly { done: boolean }[] }): { text: string; title: string } | null {
+  const ownPct = /\d\s*%/.test(g.value);
+  const done = g.checklist.filter((c) => c.done).length;
+  const steps = g.checklist.length;
+  if (steps) {
+    const title = `Checklist: ${done} of ${steps} done`;
+    return ownPct ? { text: `${done}/${steps}`, title } : { text: `${g.progress ?? Math.round((100 * done) / steps)}%`, title };
+  }
+  return ownPct || g.progress === null ? null : { text: `${g.progress}%`, title: "Progress" };
 }
 
 /** "in 1h 05m" / "in 12m". */

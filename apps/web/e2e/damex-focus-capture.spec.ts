@@ -166,7 +166,7 @@ test("Focus desk is ultra-clean on / with This Week forward; Calendar is on /cal
   await openDesk(page);
   await expect(page.locator("[data-cal-view]")).toHaveCount(0);
   await expect(page.locator("#desk-capture")).toHaveAttribute("placeholder", /e\.g\. Ship DNS probe @burak #ops tmr !2 ~30m/);
-  await expect(page.getByTestId("next-prayer")).toBeVisible();
+  await expect(page.getByTestId("next-up")).toBeVisible();
   await expect(page.getByTestId("focus-this-week")).toBeVisible();
   for (const id of ["week", "log", "votes"]) await expect(page.getByTestId(`drawer-${id}`)).toHaveCount(0);
   await blur(page);
