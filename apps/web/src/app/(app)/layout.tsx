@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useAdvisor } from "@/hooks/use-advisor";
 import { useAuth } from "@/hooks/use-auth";
 import { useHotkeys } from "@/hooks/use-hotkeys";
 import { useTheme } from "@/hooks/use-theme";
@@ -113,6 +114,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const [capture, setCapture] = useState(false);
   /** Quick capture opens from anywhere except over another dialog (the "?" sheet, an item panel, a menu). */
   const openCapture = () => { if (!document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) setCapture(true); };
+  // PO-8: the Advisor tab shows unless the plugin clearly says off for this account (missing or denied); g i and /advisor still explain it.
+  const advisor = useAdvisor(user ? String(user.id) : null);
+  const tabs = advisor.tabShown ? nav : nav.filter((item) => item.href !== "/advisor");
   const onMap = pathname === "/map";
   const onCalendar = pathname === "/calendar";
   // "?" lists the keys, except on the Map, which has its own sheet on the same key.
@@ -155,7 +159,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         {/* Phones: the page title in place of the nav, which is at the bottom there. */}
         <p className="mono flex min-w-0 flex-1 items-center truncate px-3 text-[var(--foreground)] md:hidden" data-testid="page-title">{title}</p>
         <nav aria-label="Main" className="hidden shrink-0 md:flex">
-          {nav.map((item) => {
+          {tabs.map((item) => {
             const active = pathname === item.href;
             return (
               <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} title={`${item.label} (g ${item.key})`} aria-keyshortcuts={`g ${item.key}`}
@@ -177,7 +181,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-[var(--rule)] bg-[var(--background)] pb-[max(env(safe-area-inset-bottom),0px)] md:hidden">
-        {nav.map((item) => {
+        {tabs.map((item) => {
           const active = pathname === item.href;
           return (
             <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}

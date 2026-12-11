@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 /**
  * Habits page, votes in the habit headers, and the re-arranged top bar, in a browser against the real seeded API.
@@ -26,6 +26,13 @@ test.beforeEach(async ({ context, request, page }) => {
 });
 test.afterEach(() => { expect(errors, "browser console errors").toEqual([]); });
 
+/** PO-8: the top nav's tabs on this server: Advisor only when the advisor plugin is installed (its routes are stubbed to answer). */
+async function mainTabs(request: APIRequestContext): Promise<string[]> {
+  const r = await request.get(`${API}/api/v1/plugins`, { headers: headers() });
+  const advisor = r.ok() && ((await r.json()) as { name: string }[]).some((p) => p.name === "advisor");
+  return ["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", ...(advisor ? ["Advisor"] : []), "Stash"];
+}
+
 const headers = () => ({ Authorization: `Bearer ${tokens!.access_token}` });
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const headerBox = (page: Page) => page.locator("header").first().boundingBox();
@@ -42,7 +49,7 @@ test("Habits page: reachable from the nav and by g h; the board works; Plan no l
   await expect(page.locator("#plan-habits")).toHaveCount(0);
   await expect(page.locator("[data-habit]").filter({ hasText: name })).toHaveCount(0);   // B-166: Plan is goals and Now · Next · Someday only
   const main = page.getByRole("navigation", { name: "Main" }).first();
-  await expect(main.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Advisor", "Stash"]);
+  await expect(main.getByRole("link")).toHaveText(await mainTabs(request));
 
   await main.getByRole("link", { name: "Habits" }).click();
   await expect(page).toHaveURL(/\/habits$/);

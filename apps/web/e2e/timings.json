@@ -28,6 +28,7 @@
   "po5-calendar-mobile.spec.ts": 6,
   "po6-timebox.spec.ts": 6,
   "po7-copy-consistency.spec.ts": 8,
+  "po8-weekly-log-advisor.spec.ts": 8,
   "this-week.spec.ts": 3.7,
   "visuals-orbit-sankey-treemap.spec.ts": 10,
   "weekly-archive-visuals.spec.ts": 55.2,

@@ -1,21 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Proposal } from "@/lib/advisor-api";
-import { askErrorMessage, askWithTimeout, decide, decisionErrorMessage, filteredNote, probeAdvisor } from "@/lib/advisor";
+import { advisorStatus, advisorTabShown, askErrorMessage, askWithTimeout, decide, decisionErrorMessage, filteredNote } from "@/lib/advisor";
 
 const prop = (id: number, status = "pending"): Proposal => ({ id, kind: "note_add", payload: {}, text: "t", summary: "t", reason: null, status, created_at: null, decided_at: null });
 const fail = (status: number | undefined, message = "x") => Object.assign(new Error(message), { status });
-
-describe("probeAdvisor", () => {
-  it("returns the list on 200", async () => {
-    expect(await probeAdvisor({ proposals: async () => [prop(1)] })).toEqual([prop(1)]);
-  });
-  it.each([401, 403, 404, 500, 502, undefined])("is null (panel hidden) on %s", async (status) => {
-    expect(await probeAdvisor({ proposals: async () => { throw fail(status); } })).toBeNull();
-  });
-  it("is null when the body is not a list", async () => {
-    expect(await probeAdvisor({ proposals: async () => ({}) as unknown as Proposal[] })).toBeNull();
-  });
-});
 
 describe("error mapping", () => {
   it("ask: cap, timeout, down, network", () => {
@@ -109,5 +97,38 @@ describe("askWithTimeout", () => {
     const p = askWithTimeout(hang, outer.signal, 100_000);
     outer.abort();
     await expect(p).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("PO-8 advisorStatus and the nav tab", () => {
+  const listed = async () => [{ name: "advisor" }];
+  const list = [prop(1)];
+  it("is on when the plugin is listed and the list answers", async () => {
+    await expect(advisorStatus({ plugins: listed, proposals: async () => list })).resolves.toEqual({ state: "on", list });
+  });
+  it("is missing on a core-only server, and never asks for proposals there", async () => {
+    let asked = 0;
+    const r = await advisorStatus({ plugins: async () => [{ name: "other" }], proposals: async () => { asked++; return list; } });
+    expect(r).toEqual({ state: "missing", list: null });
+    expect(asked).toBe(0);
+    await expect(advisorStatus({ plugins: listed, proposals: () => Promise.reject(fail(404)) })).resolves.toMatchObject({ state: "missing" });
+  });
+  it("is denied for an account the plugin refuses (401, 403)", async () => {
+    for (const code of [401, 403]) await expect(advisorStatus({ plugins: listed, proposals: () => Promise.reject(fail(code)) })).resolves.toMatchObject({ state: "denied" });
+  });
+  it("is unknown on a 5xx, a network failure, a failed discovery or a strange body", async () => {
+    await expect(advisorStatus({ plugins: listed, proposals: () => Promise.reject(fail(502)) })).resolves.toMatchObject({ state: "unknown" });
+    await expect(advisorStatus({ plugins: listed, proposals: () => Promise.reject(new TypeError("Failed to fetch")) })).resolves.toMatchObject({ state: "unknown" });
+    await expect(advisorStatus({ plugins: () => Promise.reject(fail(500)), proposals: async () => list })).resolves.toMatchObject({ state: "unknown" });
+    await expect(advisorStatus({ plugins: listed, proposals: async () => ({}) as never })).resolves.toMatchObject({ state: "unknown" });
+  });
+  it("hides the tab only on a clear off; unknown or pending keeps the last answer (shown when there is none)", () => {
+    expect(advisorTabShown("on", null)).toBe(true);
+    expect(advisorTabShown("missing", "on")).toBe(false);
+    expect(advisorTabShown("denied", null)).toBe(false);
+    expect(advisorTabShown("unknown", null)).toBe(true);
+    expect(advisorTabShown("unknown", "missing")).toBe(false);
+    expect(advisorTabShown("pending", "denied")).toBe(false);
+    expect(advisorTabShown("pending", "on")).toBe(true);
   });
 });
