@@ -62,6 +62,23 @@ function timeOf(item: Pick<ItemData, "start_min" | "end_min" | "all_day">): { st
 }
 
 /**
+ * PO-6 timeboxing: the PATCH that puts an open, untimed item into `slot` on `today`, and the one that takes it back out (no time again,
+ * on the day, lane or weekly bucket it came from). Null for a closed or already timed item: nothing to timebox.
+ */
+export function timeboxPatch(
+  item: Pick<ItemData, "status" | "scheduled_on" | "day" | "lane" | "target_week" | "start_min" | "end_min" | "all_day">,
+  slot: { start_min: number; end_min: number },
+  today: string,
+): { patch: ItemPatch; undo: ItemPatch } | null {
+  if (item.status !== "open" || timeOf(item)) return null;
+  const from = item.scheduled_on ?? item.day;
+  const lane = openLane(item.lane);
+  const untimed: ItemPatch = { start_min: null, end_min: null };
+  const undo: ItemPatch = from ? { day: from, ...untimed } : lane ? { lane } : { target_week: item.target_week ?? null };
+  return { patch: { day: today, start_min: slot.start_min, end_min: slot.end_min }, undo };
+}
+
+/**
  * The POST body that brings a deleted item back as it was: text, stream, tags, notes, sub-tasks, weight, status, link and deadline,
  * its day and time or its lane. A dated pipeline item comes back in its lane first; restoreFollowUp puts its day and time back.
  */

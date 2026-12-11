@@ -39,13 +39,37 @@ function subtract(spans: Span[], cut: Span[]): Span[] {
   return left;
 }
 
-/** Minutes of block time left today after `nowMin`, before the mode factor. */
-export function freeMinutes(day: ResolvedDay, nowMin: number, events: readonly { start_min: number | null; end_min: number | null; all_day: boolean }[] = []): number {
+type TimedLike = { start_min: number | null; end_min: number | null; all_day: boolean };
+
+/** Today's free spans after `nowMin`: working blocks (no sleep/rest) minus prayer gaps and timed events, merged and in order. */
+export function freeSpans(day: ResolvedDay, nowMin: number, events: readonly TimedLike[] = []): [number, number][] {
   const blocks = merge(day.blocks.filter((b) => !REST_BLOCK.test(b.block)).map((b) => [Math.max(b.startMin, nowMin), Math.min(b.endMin, 1440)] as Span).filter(([s, e]) => e > s));
   const prayers = Object.values(day.prayers).map((p) => [p, p + PRAYER_GAP] as Span);
   // A malformed event (end at or before start) cuts nothing: an inverted span would double-count in subtract().
   const timed = events.filter((e) => !e.all_day && e.start_min !== null && e.end_min !== null && e.end_min > e.start_min).map((e) => [e.start_min!, e.end_min!] as Span);
-  return subtract(blocks, [...prayers, ...timed]).reduce((sum, [s, e]) => sum + (e - s), 0);
+  return merge(subtract(blocks, [...prayers, ...timed]));
+}
+
+/** Minutes of block time left today after `nowMin`, before the mode factor. */
+export function freeMinutes(day: ResolvedDay, nowMin: number, events: readonly TimedLike[] = []): number {
+  return freeSpans(day, nowMin, events).reduce((sum, [s, e]) => sum + (e - s), 0);
+}
+
+/** Slot starts land on this grid (minutes): 13:07 becomes 13:10. */
+export const SLOT_STEP = 5;
+
+/**
+ * PO-6 timeboxing: the first free stretch today, from `nowMin` on, long enough for `durationMin` (30 when unset or not positive), its
+ * start rounded up to the 5-minute grid. Free = the working blocks minus prayer gaps and timed events (see freeSpans). Null when no
+ * stretch that long is left today.
+ */
+export function nextFreeSlot(day: ResolvedDay, nowMin: number, events: readonly TimedLike[] = [], durationMin: number = DEFAULT_ESTIMATE): { start_min: number; end_min: number } | null {
+  const need = Number.isFinite(durationMin) && durationMin > 0 ? Math.round(durationMin) : DEFAULT_ESTIMATE;
+  for (const [s, e] of freeSpans(day, nowMin, events)) {
+    const start = Math.ceil(s / SLOT_STEP) * SLOT_STEP;
+    if (start + need <= e) return { start_min: start, end_min: start + need };
+  }
+  return null;
 }
 
 /** An open item's weight on the vessel, in minutes. */

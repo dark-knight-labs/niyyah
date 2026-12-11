@@ -40,6 +40,7 @@ export const SHORTCUTS: Shortcut[] = [
   { scope: "Focus", combo: "e", show: "E / Enter", label: "Edit the picked title (Enter saves, Esc cancels)", via: "bubble" },
   { scope: "Focus", combo: "f", show: "F", label: "Make the picked row the focus item, or clear it", via: "bubble" },
   { scope: "Focus", combo: "t", show: "T", label: "Move the picked row to today", via: "bubble" },
+  { scope: "Focus", combo: "shift+t", show: "Shift+T", label: "Timebox the picked row into the next free slot today (Undo for 5 s)", via: "bubble" },
   { scope: "Focus", combo: "1", show: "1", label: "Defer the picked row to tomorrow", via: "bubble" },
   { scope: "Focus", combo: "w", show: "W", label: "Move the picked row to This week", via: "bubble" },
   { scope: "Focus", combo: "s", show: "S", label: "Move the picked row to Someday", via: "bubble" },
