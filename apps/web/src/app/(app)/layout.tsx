@@ -159,7 +159,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
             const active = pathname === item.href;
             return (
               <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} title={`${item.label} (g ${item.key})`} aria-keyshortcuts={`g ${item.key}`}
-                className={`mono flex items-center px-2 xl:px-3 ${active ? "text-[var(--foreground)] shadow-[inset_0_-2px_0_var(--accent)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"}`}>
+                className={`mono flex items-center px-1.5 xl:px-3 ${active ? "text-[var(--foreground)] shadow-[inset_0_-2px_0_var(--accent)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"}`}>
                 {item.label}
               </Link>
             );

@@ -1,7 +1,6 @@
 "use client";
 
 import { LensPicker, VisualStudio } from "@/components/visuals/visual-studio";
-import { WeekMatrixPanel } from "@/components/desk/domino-matrix";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { usePlanner } from "@/hooks/use-planner";
@@ -22,7 +21,6 @@ import { HabitsData, PipelineItemData, QuarterStreamData, StreamChange } from "@
 import { quarterText } from "@/lib/plan-v2";
 
 const VIEW_KEY = "niy-plan-view";
-const WEEK_KEY = "niy-plan-week-open";
 const LENSES = ["Matrix", "Cards", "Orbit", "Treemap"] as const;
 type PlanLens = (typeof LENSES)[number];
 
@@ -70,7 +68,7 @@ export default function PlanPage() {
 
 function PlanSheet() {
   const { user } = useAuth(false);
-  const { loading, owner, quarter, quarterError, pipelines, objectives, notebooks, schedule, streams, error, reload } = usePlanner();
+  const { loading, owner, quarter, quarterError, pipelines, notebooks, schedule, streams, error, reload } = usePlanner();
   const picked = useSearchParams().get("stream");
   // Matrix is the default lens; Matrix or Cards is remembered on this device (Orbit and Treemap are visits, not a home).
   const [lens, setLens] = useState<PlanLens>("Matrix");
@@ -79,8 +77,6 @@ function PlanSheet() {
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  // This week by stream: folded by default under the Matrix (so the Matrix is first), open under Cards; a choice is remembered.
-  const [weekOpen, setWeekOpen] = useState<boolean | null>(null);
   const [intent, setIntent] = useState<AddIntent | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [pickDomino, setPickDomino] = useState<{ stream: string; line: number; seq: number } | null>(null);
@@ -90,14 +86,8 @@ function PlanSheet() {
     try {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from storage after mount (no SSR mismatch)
       if (localStorage.getItem(VIEW_KEY) === "cards") { setLens("Cards"); setHome("Cards"); }
-      const week = localStorage.getItem(WEEK_KEY);
-      if (week === "1" || week === "0") setWeekOpen(week === "1");
     } catch { /* default Matrix */ }
   }, []);
-  function toggleWeek(open: boolean) {
-    setWeekOpen(open);
-    try { localStorage.setItem(WEEK_KEY, open ? "1" : "0"); } catch { /* this visit only */ }
-  }
   function chooseLens(next: PlanLens) {
     setLens(next);
     if (next === "Matrix" || next === "Cards") {
@@ -196,15 +186,8 @@ function PlanSheet() {
         onPick={(s, line) => { setLens(home); setPickDomino({ stream: s, line, seq: (pickDomino?.seq ?? 0) + 1 }); }} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <LensPicker choices={LENSES} value={lens} onChange={chooseLens} label="Plan lens"/>
-        {streams.length > 0 && (lens === "Matrix" || lens === "Cards") && (
-          <button type="button" aria-expanded={weekOpen ?? lens !== "Matrix"} onClick={() => toggleWeek(!(weekOpen ?? lens !== "Matrix"))}
-            className="mono ml-auto inline-flex min-h-8 items-center gap-1.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
-            <span aria-hidden="true">{weekOpen ?? lens !== "Matrix" ? "▾" : "▸"}</span>This week · {pipelines.week.replace(/^\d{4}-/, "")}
-          </button>
-        )}
       </div>
       {lens === "Orbit" || lens === "Treemap" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens(home);}}/> : <>
-      {streams.length > 0 && (weekOpen ?? lens !== "Matrix") && <WeekMatrixPanel quarter={quarter} objectives={objectives} schedule={schedule} today={today} version={pipelines} />}
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
       <CaptureBar streams={streams} stream={stream} busy={busy} run={run}

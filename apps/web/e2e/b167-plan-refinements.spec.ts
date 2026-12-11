@@ -151,10 +151,10 @@ test("lean ONE Thing Matrix: empty quarters hidden, one quiet + per cell, single
     await page.goto("/plan");
     const matrix = page.getByRole("table", { name: "ONE Thing Matrix" });
     await expect(matrix).toBeVisible();
-    // lean chrome: no "01 / ONE Thing Matrix" strip, the week panel folded, the Matrix starts within the first screen
+    // lean chrome: no "01 / ONE Thing Matrix" strip, no This week grid or toggle (the week lives on /calendar), the Matrix starts within the first screen
     await expect(page.getByText("01 / ONE Thing Matrix")).toHaveCount(0);
     await expect(page.getByTestId("plan-week-matrix")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^This week · W\d+/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("button", { name: /^This week · W\d+/ })).toHaveCount(0);
     expect((await matrix.boundingBox())!.y).toBeLessThan(1000);
     // no permanent inputs or "+ goal" spam
     await expect(matrix.locator("input:not([type=checkbox])")).toHaveCount(0);
@@ -209,11 +209,14 @@ test("lean ONE Thing Matrix: empty quarters hidden, one quiet + per cell, single
     await expect(s2.locator("[data-quarter]")).toHaveCount(5);
     await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Active quarters only" }).click();
 
-    // the week panel opens on demand
-    await page.getByRole("button", { name: /^This week · W\d+/ }).click();
-    await expect(page.getByTestId("plan-week-matrix")).toBeVisible();
-    await page.getByRole("button", { name: /^This week · W\d+/ }).click();
+    // no This week grid under Cards either
+    const lensPicker = page.getByRole("group", { name: "Plan lens" });
+    await lensPicker.getByRole("button", { name: "Cards", exact: true }).click();
+    await expect(page.getByTestId("plan-streams")).toBeVisible();
     await expect(page.getByTestId("plan-week-matrix")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^This week · W\d+/ })).toHaveCount(0);
+    await lensPicker.getByRole("button", { name: "Matrix", exact: true }).click();
+    await expect(matrix).toBeVisible();
 
     const bottom = await page.locator("#plan-work").evaluate((el) => el.getBoundingClientRect().bottom + scrollY + 16);
     await shot(page, "b167-plan-lean-matrix.png", Math.min(bottom, 2400));

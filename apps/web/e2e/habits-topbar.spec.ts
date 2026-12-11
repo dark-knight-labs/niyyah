@@ -42,7 +42,7 @@ test("Habits page: reachable from the nav and by g h; the board works; Plan no l
   await expect(page.locator("#plan-habits")).toHaveCount(0);
   await expect(page.locator("[data-habit]").filter({ hasText: name })).toHaveCount(0);   // B-166: Plan is goals and Now · Next · Someday only
   const main = page.getByRole("navigation", { name: "Main" }).first();
-  await expect(main.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Stash"]);
+  await expect(main.getByRole("link")).toHaveText(["Focus", "Calendar", "Plan", "Habits", "Map", "Progress", "Advisor", "Stash"]);
 
   await main.getByRole("link", { name: "Habits" }).click();
   await expect(page).toHaveURL(/\/habits$/);
