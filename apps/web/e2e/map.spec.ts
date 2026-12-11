@@ -388,7 +388,9 @@ test("two tabs keep separate pending queues; a closed tab's unsent work is adopt
   expect(await keys()).toHaveLength(1);                                   // A's queue is still there
   expect(await page.evaluate((k) => localStorage.getItem(k), (await keys())[0])).toContain("From tab A");
   await page.unroute("**/api/v1/boards/*/ops");
-  await page.getByRole("button", { name: "Retry" }).first().click();
+  // The queue's own Offline retry (every 10 s) can save first and take the Retry button away; only a button that stays is a failure.
+  const retry = page.getByRole("button", { name: "Retry" }).first();
+  await retry.click({ timeout: 5_000 }).catch(async (e) => { if (await retry.count()) throw e; });
   await settled(page);
   expect((await serverBoard(request, id)).nodes.map((n) => n.text).sort()).toEqual(["From tab A", "From tab B"]);
   await b.close();
