@@ -1,7 +1,8 @@
 const desktop = window.__TAURI__?.core;
 const {webLink, formatStamp, creditDelta, isDueSoon, moveTask, moveBy, visibleTasks, cycleTarget, namesFrom, captureFor,
   newSession, focusState, focusPause, setPrimary, toggleAllowed, windowRows, presentFor, readFocusOptions,
-  focusFinished, focusRecord, trayTitle, creditTick, clockShown, clockLabel, controlFor, normalize} = window.NiyyahTasks;
+  focusFinished, focusRecord, trayTitle, creditTick, clockShown, clockLabel, controlFor, normalize,
+  syncView, changeFor, mergeRemote, insertAt, scheduleNow, scheduleLines, localDay, isDomino, dominoOf, pinDomino} = window.NiyyahTasks;
 function native(command, args) {
   return desktop?.invoke(command, args).catch(error => console.warn(command, error));
 }
@@ -130,7 +131,8 @@ function render() {
   const active = tasks.filter(task => !task.done);
   const completed = tasks.filter(task => task.done);
   get('remaining').textContent = active.length + ' remaining';
-  const glanceTask = focusedTask() ?? currentTask() ?? active[0];
+  const today = localDay(Date.now());
+  const glanceTask = focusedTask() ?? currentTask() ?? dominoOf(tasks, today) ?? active[0];
   get('glance-focus').dataset.id = glanceTask?.id ?? '';
   get('glance-name').textContent = glanceTask?.name ?? 'No upcoming tasks';
   const glanceDescription = get('glance-description');
@@ -202,13 +204,22 @@ function render() {
     }
     description.append(name);
     appendDeadline(description, task);
+    const star = isDomino(task, today) ? document.createElement('span') : null;
+    if (star) {
+      row.classList.add('domino');
+      star.className = 'domino-badge';
+      star.textContent = '★';
+      star.title = 'Today’s Small Domino';
+      star.setAttribute('aria-hidden', 'true');
+      description.prepend(Object.assign(document.createElement('span'), {className: 'sr', textContent: 'Today’s Small Domino. '}));
+    }
     const time = document.createElement('span');
     time.className = 'task-time';
     time.title = 'Tracked time';
     const focused = Boolean(focus && focus.taskId === task.id);
     if (focused) row.classList.add('focused');
     if (focused && focus.paused) row.classList.add('paused');
-    row.append(handle, box, description, time);
+    row.append(...[handle, box, star, description, time].filter(Boolean));
     row.oncontextmenu = event => openTaskMenu(event, task, name);
     row.onkeydown = event => {
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -221,6 +232,7 @@ function render() {
       if (task.done && focused) stopFocus(); // ends the session and stops the task
       else if (task.done && running) stopTask(task);
       if (task.done) tasks = tasks.filter(item => item !== task).concat(task);
+      else if (isDomino(task, localDay(Date.now()))) tasks = [task, ...tasks.filter(item => item !== task)]; // back on top
       if (pickerTaskId === task.id) pickerTaskId = null;
       update();
       findRow(task.id)?.querySelector('input').focus();
@@ -263,6 +275,7 @@ function render() {
   const at = rows.findIndex(row => row.dataset?.id === pickerTaskId);
   if (pickerTaskId && at >= 0) rows.splice(at + 1, 0, pickerEls.block);
   list.replaceChildren(...rows);
+  renderPlan();
   paintClocks();
   sizeDesktop();
   if (previousGlance.size && glanceFocus.getClientRects().length) {
@@ -295,6 +308,7 @@ function render() {
 function editTask(task, button) {
   const editor = document.createElement('input');
   editor.className = 'task-editor';
+  editor.maxLength = 300; // Niyyah's limit
   editor.value = task.name;
   editor.setAttribute('aria-label', 'Edit task description');
   button.replaceWith(editor);
@@ -456,6 +470,7 @@ function mirrorTasks() {
 
 function persist() {
   if (!taskStoreReady) return;
+  syncChanges();
   mirrorTasks();
   if (!desktop) return;
   pendingTasks = structuredClone(tasks);
@@ -667,6 +682,8 @@ function checkIn(now = Date.now()) {
 function tick(millis) {
   const now = Date.now();
   onClock(desktop ? millis : now);
+  if (desktop) syncTick(now);
+  if (Math.floor(now / 60000) !== planMinute) renderPlan();
   if (focus) renderFocus();
   if (desktop) void flushTasks();
   paintClocks();
@@ -688,7 +705,8 @@ function openTaskMenu(event, task, trigger) {
   taskMenu.style.left = `${Math.max(6, Math.min(x, widget.width / scale - taskMenu.offsetWidth - 6))}px`;
   taskMenu.style.top = `${Math.max(6, Math.min(y, widget.height / scale - taskMenu.offsetHeight - 6))}px`;
   const open = tasks.filter(item => !item.done);
-  get('move-up').hidden = get('move-down').hidden = task.done;
+  get('move-up').hidden = get('move-down').hidden = get('pin-domino').hidden = task.done;
+  get('pin-domino').textContent = isDomino(task, localDay(Date.now())) ? 'Unstar Small Domino' : '★ Make today’s Small Domino';
   get('move-up').disabled = open[0] === task;
   get('move-down').disabled = open.at(-1) === task;
   (taskMenu.querySelector('button:not([hidden]):not(:disabled)') ?? get('edit-task')).focus();
@@ -712,14 +730,18 @@ function deadlineInputValue(timestamp) {
 let niyyahOptions;
 const picker = window.NiyyahPicker.mount(get('composer-niyyah'));
 
-async function loadNiyyahOptions(refresh = false) {
+async function loadNiyyahOptions(refresh = false, quiet = false) {
   const status = get('niyyah-status');
   try {
     const reply = await desktop.invoke('load_options', {refresh});
     niyyahOptions = reply;
     picker.setOptions(reply);
+    schedule = Array.isArray(reply?.schedule) ? reply.schedule : [];
+    optionsLoadedAt = Date.now();
+    renderPlan();
     return true;
   } catch (error) {
+    if (quiet) return false; // a background refresh: the strip keeps the last schedule, nothing is shown
     niyyahOptions = undefined;
     picker.clear();
     status.textContent = 'Niyyah is not reachable yet: ' + error + ' Tasks stay local until it is.';
@@ -735,14 +757,27 @@ async function fileInNiyyah(items) {
   if (!desktop || !block) return;
   let queued = 0;
   const problems = [];
-  for (const {name, id} of items) {
+  for (const item of items) {
+    // The task as it is now (it may have started its timer): link, deadline, tracked time and timer go along.
+    const task = tasks.find(t => t.id === item.id) ?? item;
+    const now = Date.now();
+    // The baseline is what this capture says, taken now: anything changed while it is being queued is a change.
+    const capture = captureFor(task.name, block, products, task.id, task, now);
+    const view = syncView(task);
     try {
-      await desktop.invoke('submit_capture', {capture: captureFor(name, block, products, id)});
+      await desktop.invoke('submit_capture', {capture});
       queued++;
+      // From now on its edits, completion and timer are sent as changes (see syncChanges).
+      const current = tasks.find(t => t.id === task.id);
+      if (current) {
+        current.filed = true;
+        current.sync = view;
+      }
     } catch (error) {
       problems.push(String(error));
     }
   }
+  if (queued) persist();
   status.classList.toggle('error', problems.length > 0);
   status.textContent = problems.length
     ? `Not filed in Niyyah (${problems.length}): ${problems[0]}`
@@ -919,6 +954,7 @@ get('save-connection').onclick = async () => {
     status.textContent = 'Stored.';
     await refreshConnection();
     await loadNiyyahOptions(true);
+    void pullNiyyah();
   } catch (error) {
     get('token').value = '';
     status.textContent = String(error);
@@ -941,6 +977,11 @@ window.addEventListener(desktop ? 'desktop-blur' : 'blur', () => {
 get('capture').onclick = () => openVoice(false);
 get('different').onclick = () => openVoice(true);
 get('edit-task').onclick = () => openVoice(true, menuTask);
+get('pin-domino').onclick = () => {
+  const task = menuTask;
+  closeTaskMenu();
+  if (task) toggleDomino(task);
+};
 for (const [id, delta] of [['move-up', -1], ['move-down', 1]]) {
   get(id).onclick = () => {
     const task = menuTask;
@@ -1164,14 +1205,14 @@ get('voice-form').onsubmit = event => {
     get('voice-status').textContent = 'Pick a main window, or turn Focus off.';
     return;
   }
-  tasks.splice(0, 0, ...added);
+  tasks.splice(insertAt(tasks, localDay(Date.now())), 0, ...added);
   // One step: the task is created, filed in Niyyah, and (with Focus on) its focus starts on that same task.
   // Without Focus a single new task starts its timer, unless a focus session is running: that session keeps
   // the clock, and the new task simply joins the list.
   if (focusChoice) startFocus(added[0], focusChoice);
   else if (captureCurrent && !focus) startTask(added[0]);
   else update();
-  void fileInNiyyah(added.map(task => ({name: task.name, id: task.id})));
+  void fileInNiyyah(added);
   voice.close();
   show();
   get('announcement').textContent = names.length + ' priorities added.';
@@ -1667,6 +1708,211 @@ function openSwitch(task) {
   get('announcement').textContent = 'Switch focus to ' + task.name + '?';
 }
 
+// ---- Two-way sync with Niyyah (docs/capture-api.md). ------------------------------------------------------
+// Every task this app filed (`filed`, set when its capture is queued, or when Niyyah lists it) is kept in step:
+//   - out: an edit of its name, link or deadline, done/undone, and every timer start, pause and stop is queued as
+//     a change (`queue_task_change`, kept on disk and sent in the background, offline-safe). The tracked time and
+//     the timer start go with every timer change, so Niyyah Web's Orbit pulse and Sankey Actual mix follow.
+//   - in: `pull_tasks` (at start, when the panel opens, after a wake, every 5 minutes) merges what was changed
+//     on the web (tasklogic.js `mergeRemote`): never a value that is still on its way from here, never the clock
+//     of a running or focused task.
+// Window names, apps, allowed windows, focus sessions and the Small Domino pin never leave this Mac: the change
+// and capture types have no field for them (core/src/sync.rs, core/src/payload.rs; both tested).
+const PULL_EVERY_MS = 5 * 60000;
+const OPTIONS_EVERY_MS = 15 * 60000;
+const syncInFlight = new Set();
+const syncFailed = new Map(); // task id -> the state that could not be queued (not retried until it changes)
+const refusalResent = new Set(); // task ids whose full state was resent once after Niyyah refused a change
+const touchedAt = new Map(); // task id -> when its last change was queued
+let pulling = false;
+let lastPullAt = 0;
+let optionsLoadedAt = 0;
+let lastWallTick = 0;
+let schedule = [];
+let planMinute = -1;
+let planKey = '';
+
+function syncChanges() {
+  if (!desktop) return;
+  const now = Date.now();
+  for (const task of tasks) {
+    if (!task.filed || syncInFlight.has(task.id)) continue;
+    if (!task.sync) { task.sync = syncView(task); continue; }
+    const change = changeFor(task.sync, task, now);
+    if (!change) continue;
+    const view = syncView(task);
+    const viewKey = JSON.stringify(view);
+    if (syncFailed.get(task.id) === viewKey) continue; // refused as it is: tried again once the task changes
+    syncInFlight.add(task.id);
+    touchedAt.set(task.id, now);
+    desktop.invoke('queue_task_change', {clientId: task.id, change})
+      .then(() => {
+        syncFailed.delete(task.id);
+        // Queued: this is now what Niyyah was told. (Refused before the queue: the baseline stays, so nothing in
+        // this change is marked as sent; it is retried as soon as the task changes again.)
+        const current = tasks.find(t => t.id === task.id);
+        if (current) current.sync = view;
+        if (get('sync-status').dataset.kind === 'change') showSync('');
+      }, error => {
+        syncFailed.set(task.id, viewKey);
+        showSync('Not sent to Niyyah: ' + error, false);
+      })
+      .finally(() => {
+        syncInFlight.delete(task.id);
+        persist(); // saves the new baseline and sends anything that changed meanwhile
+        void refreshSyncState();
+      });
+  }
+}
+
+function busyEditing() {
+  return voice.open || pickerTaskId != null || Boolean(document.querySelector('.task-editor, .task.dragging')) || !taskStoreReady;
+}
+
+async function pullNiyyah() {
+  if (!desktop || pulling || busyEditing()) return;
+  pulling = true;
+  const started = Date.now();
+  lastPullAt = started;
+  try {
+    const reply = await desktop.invoke('pull_tasks');
+    if (!reply || busyEditing()) return; // the next pull merges it
+    const skip = new Set(Array.isArray(reply.pending) ? reply.pending : []);
+    for (const id of syncInFlight) skip.add(id);
+    for (const [id, at] of touchedAt) if (at >= started - 1000) skip.add(id);
+    settle(); // credit the running task up to now before its object is replaced
+    const out = mergeRemote(tasks, reply.tasks, {skip, focusId: focus?.taskId ?? null, now: Date.now()});
+    for (const fix of out.fixes) {
+      touchedAt.set(fix.id, Date.now());
+      native('queue_task_change', {clientId: fix.id, change: fix.change});
+    }
+    if (out.changed) {
+      tasks = out.tasks;
+      update();
+      get('announcement').textContent = 'Tasks updated from Niyyah.';
+    }
+    if (get('sync-status').dataset.kind === 'pull') showSync('');
+  } catch (error) {
+    const text = String(error);
+    // Not set up yet, offline, or a server without the sync routes: quiet, the next pull tries again. A refused
+    // token is said plainly.
+    if (/refused|HTTP 40[13]/.test(text)) showSync(text, false, 'pull');
+  } finally {
+    pulling = false;
+    void refreshSyncState();
+  }
+}
+
+// Changes Niyyah refused for good (a 422), or a token it refused: shown under the list with Dismiss.
+async function refreshSyncState() {
+  if (!desktop) return;
+  let state;
+  try { state = await desktop.invoke('sync_state'); } catch { return; }
+  if (!state) return;
+  const status = get('sync-status');
+  const refusedIds = new Set((state.refused ?? []).map(r => r.client_id));
+  for (const id of refusalResent) if (!refusedIds.has(id)) refusalResent.delete(id);
+  let resend = false;
+  for (const id of refusedIds) {
+    const task = tasks.find(t => t.id === id);
+    if (!task || refusalResent.has(id)) continue;
+    // A refused change is replaced by the next one, so its good values would be lost: resend the task's whole
+    // state once (an empty baseline makes every field a change). If that is refused too, it is shown.
+    refusalResent.add(id);
+    task.sync = {};
+    resend = true;
+  }
+  if (resend) { persist(); return; }
+  if (state.refused?.length) {
+    const first = state.refused[0];
+    const name = tasks.find(t => t.id === first.client_id)?.name ?? 'a task';
+    showSync('Niyyah refused a change to “' + name + '”' + (state.refused.length > 1 ? ' and ' + (state.refused.length - 1) + ' more' : '') + ': ' + first.error, true, 'refused');
+    status.dataset.ids = JSON.stringify(state.refused.map(r => r.client_id));
+  } else if (state.last_error && /token was refused/.test(state.last_error)) {
+    showSync('Task changes wait: ' + state.last_error, false, 'token');
+  } else if (status.dataset.kind === 'refused' || status.dataset.kind === 'token') {
+    showSync('');
+  }
+}
+
+function showSync(message, dismissable = false, kind = 'change') {
+  const status = get('sync-status');
+  const before = status.hidden + '|' + get('sync-text').textContent;
+  get('sync-text').textContent = message;
+  get('sync-dismiss').hidden = !dismissable;
+  status.dataset.kind = message ? kind : '';
+  status.hidden = !message;
+  if (before !== status.hidden + '|' + message) sizeDesktop();
+}
+
+get('sync-dismiss').onclick = async () => {
+  let ids = [];
+  try { ids = JSON.parse(get('sync-status').dataset.ids || '[]'); } catch {}
+  for (const id of ids) {
+    await desktop.invoke('discard_change', {clientId: id}).catch(error => console.warn('discard_change', error));
+    refusalResent.delete(id);
+  }
+  showSync('');
+  void refreshSyncState();
+};
+
+// Once a second, from the tick: a pull every 5 minutes, the schedule every 15, and both right after a wake
+// (the wall clock jumped while the awake clock did not tick).
+function syncTick(now) {
+  const woke = lastWallTick && now - lastWallTick > 90000;
+  lastWallTick = now;
+  if (woke || now - lastPullAt > PULL_EVERY_MS) void pullNiyyah();
+  if (woke || now - optionsLoadedAt > OPTIONS_EVERY_MS) {
+    optionsLoadedAt = now; // one try per period, even when it fails
+    void loadNiyyahOptions(true, true);
+  }
+}
+
+// ---- Stay on track: the schedule block now / next, and today's Small Domino. ------------------------------
+function renderPlan() {
+  const now = new Date();
+  planMinute = Math.floor(now.getTime() / 60000);
+  const lines = scheduleLines(scheduleNow(schedule, now.getHours() * 60 + now.getMinutes()));
+  const domino = dominoOf(tasks, localDay(now.getTime()));
+  // The domino line is a nudge: hidden while it is already the task being timed or focused.
+  const showDomino = Boolean(domino) && domino.startedAt == null && focus?.taskId !== domino.id;
+  const key = [lines.now, lines.next, showDomino && domino.name].join('|');
+  if (key === planKey) return;
+  planKey = key;
+  get('plan-now').textContent = lines.now;
+  get('plan-now').hidden = !lines.now;
+  get('plan-next').textContent = lines.next;
+  get('plan-next').hidden = !lines.next;
+  get('domino-line').hidden = !showDomino;
+  get('domino-name').textContent = showDomino ? domino.name : '';
+  get('domino-name').title = showDomino ? 'Today’s Small Domino: ' + domino.name : '';
+  get('domino-start').setAttribute('aria-label', showDomino ? 'Start focus on today’s Small Domino, ' + domino.name : 'Start focus');
+  get('plan-strip').hidden = !lines.now && !lines.next && !showDomino;
+  sizeDesktop();
+}
+
+function toggleDomino(task) {
+  const today = localDay(Date.now());
+  const was = isDomino(task, today);
+  tasks = pinDomino(tasks, task.id, today);
+  shortcutOrder = undefined;
+  update();
+  get('announcement').textContent = was ? task.name + ' is no longer today’s Small Domino.' : task.name + ' is today’s Small Domino. It stays first.';
+  findRow(task.id)?.querySelector('.drag-handle')?.focus();
+}
+
+// One click: focus on the Small Domino. With a focus on another task it asks to switch (as a row does); with a
+// main window used before, it starts on that window at once; otherwise the row's window picker opens.
+get('domino-start').onclick = () => {
+  const domino = dominoOf(tasks, localDay(Date.now()));
+  if (!domino || modalOpen()) return;
+  show(true);
+  if (focus && focus.taskId !== domino.id) openSwitch(domino);
+  else if (focus) pauseFocus(false);
+  else if (focusTarget?.app) startFocus(domino, {primary: focusTarget, allowed: [], mode: 'up', minutes: 0});
+  else void togglePicker(domino);
+};
+
 // First run: say what each permission is for, once, before it is asked for.
 function showWelcome() {
   let seen = false;
@@ -1695,7 +1941,12 @@ async function initialize() {
         if (!registered) get('shortcut-status').textContent = 'Some shortcuts are only available while Niyyah Capture is focused.';
       });
     }
-    window.addEventListener('desktop-show', () => { show(true); showWelcome(); sizeDesktop(); });
+    window.addEventListener('desktop-show', () => {
+      show(true);
+      showWelcome();
+      sizeDesktop();
+      if (Date.now() - lastPullAt > 15000) void pullNiyyah();
+    });
     window.addEventListener('desktop-hidden', () => { panelOpen = false; collapse(); });
     const observer = new ResizeObserver(() => { sizeDesktop(); });
     observer.observe(get('widget'));
@@ -1706,5 +1957,10 @@ async function initialize() {
     Promise.all([initialPin, sizeDesktop()]);
   }
   scheduleCheckIn();
+  if (desktop) {
+    optionsLoadedAt = Date.now(); // the 15-minute refresh counts from this first try, even if it fails offline
+    void loadNiyyahOptions(false, true);
+    void pullNiyyah();
+  }
 }
 void initialize();

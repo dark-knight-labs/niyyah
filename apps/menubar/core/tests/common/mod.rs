@@ -26,6 +26,8 @@ pub enum Resp {
 
 pub const OPTIONS_JSON: &str = r#"{"streams":[{"slug":"OT","name":"One Thing","color":"violet","products":[{"slug":"alisha","name":"Alisha Noor"}]}]}"#;
 
+pub const TASKS_JSON: &str = r#"{"tasks":[{"client_id":"3f2b8c1e-6a0d-4a5e-9d57-1c2f0b7a9e11","id":7,"text":"Edited on the web","status":"done","done":true,"link":"https://example.com/w","deadline_at":"2026-12-01T11:30:00Z","tracked_seconds":90,"timer_started_at":null,"due_on":null,"scheduled_on":"2026-11-28","lane":null,"stream":"OT","products":[]}]}"#;
+
 pub struct Mock {
     pub url: String,
     pub seen: Arc<Mutex<Vec<Seen>>>,
@@ -36,7 +38,7 @@ pub struct Mock {
 
 impl Mock {
     /// Start on a free port. Responses are taken from the script in order; once it is empty
-    /// POST /api/v1/vault/items answers 201 and GET /api/v1/capture/options answers 200.
+    /// POST /api/v1/vault/items answers 201, GET /api/v1/capture/options and /capture/tasks and PATCH answer 200.
     pub fn start(script: Vec<Resp>) -> Self {
         let server = Server::http("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", server.server_addr().to_ip().expect("ip"));
@@ -62,6 +64,8 @@ impl Mock {
                 let resp = sc2.lock().unwrap().pop_front().unwrap_or_else(|| {
                     if path.starts_with("/api/v1/capture/options") {
                         Resp::Json(200, OPTIONS_JSON)
+                    } else if path.starts_with("/api/v1/capture/tasks") {
+                        Resp::Json(200, TASKS_JSON)
                     } else {
                         Resp::Json(201, r#"{"kind":"task","id":1}"#)
                     }
@@ -104,7 +108,7 @@ pub fn capture(text: &str) -> niyyah_capture_core::Capture {
         text: text.into(),
         stream: "OT".into(),
         products: vec!["alisha".into()],
-        client_id: None,
+        ..Default::default()
     }
 }
 

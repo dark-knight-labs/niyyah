@@ -89,6 +89,40 @@ def tasks_lifecycle(c):
     check(a.data_file("tasks.json") == after, "tasks.json holds the same list")
 
 
+@test("sync.done_rename_and_timer_reach_niyyah_and_web_edits_come_back", "nsevent")
+def sync_two_way(c):
+    """A filed task: ticking it, renaming it and its timer go out as PATCH /capture/tasks/{client_id} with no window
+    or app data; a rename made in Niyyah comes back on the next pull, without touching a running timer."""
+    seeded = dict(task(TA), filed=True,
+                  sync={"name": NAMES[TA], "done": False, "link": None, "deadlineAt": None, "running": False})
+    c.api.items[TA] = {"id": 1, "text": NAMES[TA], "stream": "alpha", "client_id": TA}
+    second = dict(task(TB), filed=True, sync={"name": NAMES[TB], "done": False, "link": None, "deadlineAt": None, "running": False})
+    c.api.items[TB] = {"id": 2, "text": NAMES[TB], "stream": "alpha", "client_id": TB}
+    a = launch(c, [seeded, second])
+    a.js("startTask(tasks.find(t=>t.id===%s))" % json.dumps(TB))
+    a.wait("tasks.find(t=>t.id===%s).startedAt!=null" % json.dumps(TB), 3, message="the timer starts")
+    a.js("(()=>{const box=findRow(%s).querySelector('input'); box.checked=true; box.dispatchEvent(new Event('change'))})()" % json.dumps(TA))
+    deadline = time.time() + 10
+    while time.time() < deadline and len(c.api.patches()) < 2:
+        time.sleep(0.2)
+    patches = c.api.patches()
+    c.note(patches=[{k: p[k] for k in ("path", "body")} for p in patches])
+    by_path = {p["path"].rsplit("/", 1)[-1]: p["body"] for p in patches}
+    check(by_path.get(TA, {}).get("done") is True and by_path[TA].get("timer_started_at", "x") is None, "done goes out with the timer stopped", body=by_path.get(TA))
+    check(isinstance(by_path.get(TB, {}).get("timer_started_at"), str), "the started timer goes out with its start", body=by_path.get(TB))
+    wire = json.dumps([p["body"] for p in patches])
+    for secret in ["bundle", "window", "title", "Safari", "app", "allowed", "primary", "session", "domino"]:
+        check(secret not in wire, "no focus data in a PATCH: " + secret, wire=wire)
+    # A rename in Niyyah Web comes back; the running task keeps its clock.
+    c.api.items[TB]["text"] = "Renamed on the web"
+    c.api.items[TB]["tracked_seconds"] = 1
+    before = a.js("tasks.find(t=>t.id===%s).trackedMs" % json.dumps(TB))
+    a.js("lastPullAt=0; pullNiyyah()")
+    a.wait("tasks.find(t=>t.id===%s).name==='Renamed on the web'" % json.dumps(TB), 6, message="the web rename is merged")
+    after = a.js("tasks.find(t=>t.id===%s)" % json.dumps(TB))
+    check(after["startedAt"] is not None and after["trackedMs"] >= before, "a running timer is never clobbered by a pull", before=before, after=after)
+
+
 @test("tasks.stream_and_products_reach_niyyah", "nsevent")
 def tasks_stream_products(c):
     a = launch(c, [])
@@ -114,7 +148,11 @@ def tasks_stream_products(c):
     check(len(posts) == 1, "one POST to Niyyah", n=len(posts))
     body = posts[0]["body"]
     ident = a.js("tasks[0].id")
-    check(body == {"client_id": ident, "text": "Ship the cart fix", "stream": "beta", "products": ["cart", "search"]}, "the payload is exactly text, stream, products, client_id", body=body)
+    # A new single task starts its timer, so the capture says so (Niyyah's Orbit pulse picks it up); no link or
+    # deadline was given, and no window, app or focus data ever goes out.
+    started = body.pop("timer_started_at", None)
+    check(isinstance(started, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", started) is not None, "a running timer is sent as an ISO instant", started=started)
+    check(body == {"client_id": ident, "text": "Ship the cart fix", "stream": "beta", "products": ["cart", "search"]}, "the rest of the payload is exactly text, stream, products, client_id", body=body)
     check(posts[0]["auth"] == "Bearer " + lib.FAKE_TOKEN, "sent with the device token")
     a.wait("get('niyyah-status').textContent.includes('Filed in Niyyah')", 4)
 
@@ -573,7 +611,7 @@ def capture_popover(c):
     posts = wait_posts(c.api, 1, 8)
     c.note(posts=[p["body"] for p in posts], console=a.console("popover"))
     check(len(posts) == 1 and posts[0]["body"]["text"] == "Quick thought" and posts[0]["body"]["stream"] == "alpha", "one POST with the text and the stream", posts=[p["body"] for p in posts])
-    check(set(posts[0]["body"]) <= {"client_id", "text", "stream", "products"}, "payload keys", keys=sorted(posts[0]["body"]))
+    check(set(posts[0]["body"]) <= {"client_id", "text", "stream", "products"}, "payload keys (the quick popover has no task extras)", keys=sorted(posts[0]["body"]))
     check(re.fullmatch(r"[0-9a-f-]{36}", posts[0]["body"]["client_id"]) is not None, "client_id is a UUID")
     check(not a.state()["windows"]["popover"]["visible"], "the popover hides after Save")
     time.sleep(1.0)

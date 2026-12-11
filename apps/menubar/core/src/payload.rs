@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::link::validate_web_link;
+use crate::sync::{iso_from_ms, MAX_TRACKED_SECONDS};
 
 pub const MAX_TEXT_CHARS: usize = 300;
 
 /// What the user typed in the popover. Filed under a stream; no lane (the server's default applies).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capture {
     pub text: String,
     /// The stream slug to file under. A capture always has one.
@@ -15,6 +17,20 @@ pub struct Capture {
     pub products: Vec<String>,
     /// The panel task's UUID: the retry key. Sent as `client_id` when it is a valid UUID.
     pub client_id: Option<String>,
+    /// Optional task extras (`docs/capture-api.md`), in the panel's units. A queue file from an older build has
+    /// none of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_at_ms: Option<i64>,
+    /// Banked time as of `timer_started_at_ms` (or as of the capture, when no timer runs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracked_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer_started_at_ms: Option<i64>,
+    /// Already done when it is filed (ticked before its capture went out): sent as `status: "done"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
 }
 
 /// A product is a slug string; an old queue entry may hold one string (or null) instead of a list.
@@ -59,6 +75,21 @@ impl Capture {
         if self.stream.is_empty() {
             return Err(Error::NoBlock);
         }
+        self.link = self.link.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+        if let Some(link) = self.link.take() {
+            // Sent as parsed (spaces and the like percent-encoded): the server refuses raw spaces and control characters.
+            let url = validate_web_link(&link)?;
+            if url.as_str().len() > 2048 {
+                return Err(Error::BadLink);
+            }
+            self.link = Some(url.to_string());
+        }
+        for ms in [self.deadline_at_ms, self.timer_started_at_ms].into_iter().flatten() {
+            iso_from_ms(ms).ok_or(Error::BadTime)?;
+        }
+        if self.tracked_ms.is_some_and(|ms| ms / 1000 > MAX_TRACKED_SECONDS) {
+            return Err(Error::BadTime);
+        }
         Ok(self)
     }
 
@@ -70,12 +101,19 @@ impl Capture {
             text: self.text.clone(),
             stream: self.stream.clone(),
             products: (!self.products.is_empty()).then(|| self.products.clone()),
+            link: self.link.clone(),
+            deadline_at: self.deadline_at_ms.and_then(iso_from_ms),
+            // Zero is the server's default: not sent, so a plain capture stays a plain body.
+            tracked_seconds: self.tracked_ms.map(|ms| (ms / 1000).min(MAX_TRACKED_SECONDS)).filter(|s| *s > 0),
+            timer_started_at: self.timer_started_at_ms.and_then(iso_from_ms),
+            status: self.done.then(|| "done".to_string()),
         }
     }
 }
 
-/// The JSON body of `POST /api/v1/vault/items`: text, stream, optional product. No `lane`, no `day`: the
-/// server files a device-token task on today, under the stream.
+/// The JSON body of `POST /api/v1/vault/items`: text, stream, optional products and task extras (link, exact
+/// deadline, tracked time, running timer). No `lane`, no `day`: the server files a device-token task on today,
+/// under the stream. Nothing about windows, apps or focus sessions has a field here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ItemPayload {
     pub text: String,
@@ -85,6 +123,19 @@ pub struct ItemPayload {
     /// The retry key (a UUID), when the capture has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// ISO 8601 UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracked_seconds: Option<u64>,
+    /// ISO 8601 UTC; absent = no timer running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timer_started_at: Option<String>,
+    /// `"done"` for a task born done; absent = open (the server default).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 /// 8-4-4-4-12 hex, as the server's UUID field expects.
@@ -100,7 +151,12 @@ mod tests {
     use serde_json::json;
 
     fn cap(product: Option<&str>) -> Capture {
-        Capture { text: "  Call the bank #errand ".into(), stream: "kahf".into(), products: product.map(String::from).into_iter().collect(), client_id: None }
+        Capture {
+            text: "  Call the bank #errand ".into(),
+            stream: "kahf".into(),
+            products: product.map(String::from).into_iter().collect(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -184,24 +240,58 @@ mod tests {
         assert!(cap(Some("  ")).validated().unwrap().products.is_empty());
     }
 
-    /// The focus panel sends the task's name, a stream and maybe a product. Link, timer, deadline and the
-    /// focus window (app, title) stay on the Mac: even if the web layer passes them along, they must not
-    /// reach the server.
+    #[test]
+    fn task_extras_are_sent_in_server_units() {
+        let mut c = cap(None);
+        c.client_id = Some(ID.into());
+        c.link = Some(" https://example.com/a ".into());
+        c.deadline_at_ms = Some(1_764_610_200_000);
+        c.tracked_ms = Some(90_999);
+        c.timer_started_at_ms = Some(1_764_610_200_000);
+        assert_eq!(
+            serde_json::to_value(c.validated().unwrap().to_item()).unwrap(),
+            json!({"text": "Call the bank #errand", "stream": "kahf", "client_id": ID, "link": "https://example.com/a",
+                   "deadline_at": "2025-12-01T17:30:00Z", "tracked_seconds": 90, "timer_started_at": "2025-12-01T17:30:00Z"})
+        );
+        let mut zero = cap(None);
+        zero.tracked_ms = Some(400);
+        zero.link = Some("".into());
+        assert_eq!(serde_json::to_value(zero.validated().unwrap().to_item()).unwrap(), json!({"text": "Call the bank #errand", "stream": "kahf"}),
+                   "no time banked and an empty link: the plain body");
+        let mut spaced = cap(None);
+        spaced.link = Some("https://example.com/a b".into());
+        assert_eq!(spaced.validated().unwrap().link.as_deref(), Some("https://example.com/a%20b"), "sent encoded, never raw");
+        let mut bad = cap(None);
+        bad.link = Some("javascript:alert(1)".into());
+        assert!(matches!(bad.validated(), Err(Error::BadLink)));
+        let mut done = cap(None);
+        done.done = true;
+        assert_eq!(serde_json::to_value(done.validated().unwrap().to_item()).unwrap()["status"], "done", "born done");
+        let mut bad = cap(None);
+        bad.deadline_at_ms = Some(-1);
+        assert!(matches!(bad.validated(), Err(Error::BadTime)));
+    }
+
+    /// Window titles, app names, bundle ids, allowed windows and focus session logs never leave the Mac. The
+    /// panel's own field names (`deadlineAt`, `trackedMs`, `startedAt`, `domino`) are not wire fields either:
+    /// only the explicit extras are, mapped in `to_item`.
     #[test]
     fn local_only_fields_never_reach_the_wire() {
         let from_panel = json!({
             "text": "Call the bank", "stream": "kahf", "products": ["dns"], "client_id": "3f2b8c1e-6a0d-4a5e-9d57-1c2f0b7a9e11",
-            "lane": "now", "link": "https://example.com", "deadlineAt": 1, "window": "Quarterly report",
-            "title": "Quarterly report", "app": "Safari", "bundle_id": "com.apple.Safari",
-            "trackedMs": 5, "startedAt": 2, "done": false,
-            "primary": {"app": "Safari", "title": "Quarterly report"}, "allowed": [{"app": "Notes", "title": "Outline"}]
+            "lane": "now", "deadlineAt": 1, "window": "Quarterly report",
+            "title": "Quarterly report", "app": "Safari", "bundle_id": "com.apple.Safari", "bundleId": "com.apple.Safari",
+            "trackedMs": 5, "startedAt": 2, "done": false, "domino": "2026-12-11", "sync": {"name": "x"},
+            "primary": {"app": "Safari", "title": "Quarterly report"}, "allowed": [{"app": "Notes", "title": "Outline"}],
+            "session": {"app": "Safari", "away_ms": 3}, "away_ms": 3
         });
         let capture: Capture = serde_json::from_value(from_panel).unwrap();
         let wire = serde_json::to_string(&capture.validated().unwrap().to_item()).unwrap();
-        for key in ["link", "deadline", "tracked", "started", "done", "example.com", "window", "title", "app", "bundle", "Safari", "lane", "now", "Notes", "Outline", "primary", "allowed"] {
+        for key in ["deadline", "tracked", "started", "done", "window", "title", "app", "bundle", "Safari", "lane", "now", "Notes",
+                    "Outline", "primary", "allowed", "domino", "sync", "session", "away", "Quarterly"] {
             assert!(!wire.contains(key), "{key} leaked into {wire}");
         }
         assert!(wire.contains("Call the bank") && wire.contains("kahf") && wire.contains("dns"));
-        assert!(wire.contains("3f2b8c1e-6a0d-4a5e-9d57-1c2f0b7a9e11"), "the retry key is the one id that goes out");
+        assert!(wire.contains("3f2b8c1e-6a0d-4a5e-9d57-1c2f0b7a9e11"), "the retry key goes out");
     }
 }

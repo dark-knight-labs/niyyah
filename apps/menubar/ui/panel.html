@@ -29,6 +29,11 @@
       <ul id="glance-next" aria-label="Upcoming priorities"></ul>
     </div>
     <header class="widget-top"><div class="checkin"><span class="dot"></span><span id="status">FOCUS CHECK-IN</span></div><div class="window-actions"><button class="icon" id="expand" aria-controls="tasks" aria-label="Keep task list expanded" aria-pressed="false" title="Keep task list expanded"><span class="ic ic-chevron-up" aria-hidden="true"></span></button><button class="icon" id="open-settings" aria-label="Settings" title="Settings"><span class="ic ic-settings" aria-hidden="true"></span></button><button class="icon" id="pin" aria-label="Stay open" aria-pressed="true" title="Stay open when I click elsewhere"><span class="ic ic-pin" aria-hidden="true"></span></button><button class="icon" id="close" aria-label="Close reminder" title="Close reminder"><span class="ic ic-x" aria-hidden="true"></span></button></div></header>
+    <div id="plan-strip" class="plan-strip" aria-label="Schedule and Small Domino" hidden>
+      <p id="plan-now" class="plan-line now" hidden></p>
+      <p id="plan-next" class="plan-line next" hidden></p>
+      <div id="domino-line" class="domino-line" hidden><span class="domino-star" aria-hidden="true">★</span><span id="domino-name"></span><button type="button" id="domino-start">Start focus</button></div>
+    </div>
     <div id="focus-banner" class="focus-banner" hidden></div>
     <div class="widget-body">
       <div class="list-head"><h3 id="focus-question">Which task are you working on?</h3><span id="remaining"></span></div>
@@ -37,8 +42,9 @@
     <div class="check-question"><a id="task-link-open" target="_blank" rel="noopener noreferrer" hidden><span class="link-label">Open link <span class="ic ic-external" aria-hidden="true"></span></span><span class="link-spinner" aria-hidden="true"></span></a><button id="different">New Task</button></div>
     <p id="task-storage-status" role="status" hidden></p>
     <p id="niyyah-status" role="status" hidden></p>
+    <p id="sync-status" role="status" hidden><span id="sync-text"></span> <button type="button" id="sync-dismiss" hidden>Dismiss</button></p>
     <ul id="shortcut-guide" aria-label="Keyboard shortcuts"></ul>
-    <div id="task-menu" hidden><button type="button" id="move-up">Move up</button><button type="button" id="move-down">Move down</button><button type="button" id="edit-task">Edit task, deadline or link</button></div>
+    <div id="task-menu" hidden><button type="button" id="move-up">Move up</button><button type="button" id="move-down">Move down</button><button type="button" id="pin-domino">Make today’s Small Domino</button><button type="button" id="edit-task">Edit task, deadline or link</button></div>
   </section>
 </main>
 <dialog id="settings" aria-labelledby="settings-title">
@@ -100,12 +106,12 @@
 <dialog id="voice" aria-label="New task">
   <form id="voice-form" novalidate>
     <div class="composer-field">
-      <input class="transcript" id="transcript" type="text" aria-label="Task" placeholder="What are you working on?">
+      <input class="transcript" id="transcript" type="text" maxlength="300" aria-label="Task" placeholder="What are you working on?">
       <textarea class="transcript" id="bulk-transcript" rows="3" aria-label="Priorities" placeholder="One priority per line" hidden></textarea>
       <button type="button" id="mic" aria-label="Start dictation" aria-pressed="false" title="Dictate"><span aria-hidden="true" class="ic ic-mic"></span></button>
     </div>
     <p id="voice-status" role="status"></p>
-    <label class="composer-link" for="task-link">Link <small>(optional)</small><input id="task-link" type="url" placeholder="https://example.com"></label>
+    <label class="composer-link" for="task-link">Link <small>(optional)</small><input id="task-link" type="url" maxlength="2048" placeholder="https://example.com"></label>
     <div class="composer-niyyah" id="composer-niyyah"></div>
     <label class="composer-focus" id="composer-focus"><input type="checkbox" id="focus-toggle"> Focus on this task <small>(pick its main window)</small></label>
     <div id="composer-focus-options" hidden></div>

@@ -1,4 +1,5 @@
-//! The one object the app shell talks to: settings, token, options cache, queue, flush.
+//! The one object the app shell talks to: settings, token, options cache, capture queue, change queue, flush,
+//! and the task list read back from Niyyah.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,8 @@ use crate::client::{Client, SendOutcome};
 use crate::error::Error;
 use crate::options::Options;
 use crate::payload::Capture;
-use crate::queue::{create_private_dir, write_private_atomic, Entry, Queue};
+use crate::queue::{create_private_dir, write_private_atomic, Entry, EntryState, Queue};
+use crate::sync::{checked_client_id, PatchQueue, RemoteTask, TaskChange};
 use crate::token::{Token, TokenStore};
 use crate::url_guard::parse_base_url;
 
@@ -36,6 +38,37 @@ pub struct FlushReport {
     pub busy: bool,
     /// No server URL or no token yet: captures wait in the queue.
     pub not_configured: bool,
+    /// Task changes the server confirmed.
+    pub patched: usize,
+    /// Task changes for a task the server does not have (never filed, or deleted in Niyyah): dropped, the local
+    /// task keeps every value.
+    pub missing: usize,
+}
+
+/// `GET /api/v1/capture/tasks`, plus which of those tasks still have local changes on their way, so the panel
+/// never overwrites a value it has not sent yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PullReply {
+    pub tasks: Vec<RemoteTask>,
+    /// Task ids with a capture or a change still queued here (waiting or refused).
+    pub pending: Vec<String>,
+}
+
+/// What the panel shows about the change queue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SyncState {
+    /// Changes waiting to be sent (or retried).
+    pub waiting: usize,
+    /// Changes the server refused for good, with its reason. Replaced by a newer change for the same task.
+    pub refused: Vec<RefusedChange>,
+    /// The last error of a waiting change, if any (network, token).
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RefusedChange {
+    pub client_id: String,
+    pub error: String,
 }
 
 pub struct Capturer {
@@ -43,6 +76,7 @@ pub struct Capturer {
     store: Box<dyn TokenStore>,
     settings: Mutex<Settings>,
     queue: Mutex<Queue>,
+    patches: Mutex<PatchQueue>,
     /// Session cache of the options reply.
     options: Mutex<Option<Options>>,
     flush_lock: Mutex<()>,
@@ -65,6 +99,7 @@ impl Capturer {
             store,
             settings: Mutex::new(settings),
             queue: Mutex::new(Queue::open(dir)?),
+            patches: Mutex::new(PatchQueue::open(dir)?),
             options: Mutex::new(None),
             flush_lock: Mutex::new(()),
         })
@@ -158,8 +193,21 @@ impl Capturer {
         lock(&self.queue).entries().to_vec()
     }
 
+    /// The earliest time a capture or a task change is due.
     pub fn next_due_at(&self) -> Option<u64> {
-        lock(&self.queue).next_due_at()
+        let (captures, unfiled) = {
+            let q = lock(&self.queue);
+            (q.next_due_at(), q.entries().iter().filter_map(|e| e.capture.client_id.clone()).collect::<Vec<_>>())
+        };
+        // A change waiting behind its own capture is due when the capture is (or never, if the capture was refused):
+        // counting it here would wake the sender every 5 s for nothing.
+        let changes = lock(&self.patches)
+            .entries()
+            .iter()
+            .filter(|e| e.state == EntryState::Pending && !unfiled.contains(&e.client_id))
+            .map(|e| e.next_attempt_at)
+            .min();
+        captures.into_iter().chain(changes).min()
     }
 
     pub fn requeue(&self, id: &str, now: u64) -> Result<(), Error> {
@@ -192,6 +240,7 @@ impl Capturer {
         };
 
         let due = lock(&self.queue).due(now);
+        let mut stopped = false;
         for entry in due {
             let outcome = client.post_item(&token, &entry.capture.to_item());
             let mut q = lock(&self.queue);
@@ -216,16 +265,124 @@ impl Capturer {
                     log::warn!("capture {} rejected: {why}", entry.id);
                     q.mark_rejected(&entry.id, why)
                 }
+                // A POST never answers Missing (only a PATCH does); keep the capture if a server ever did.
+                SendOutcome::Missing => q.mark_retry(&entry.id, now, "HTTP 404; check the server URL"),
             };
             if let Err(e) = saved {
                 // The in-memory state is ahead of the disk; the next flush resends rather than loses.
                 log::error!("could not save queue state: {e}");
             }
+            if matches!(outcome, SendOutcome::Retry(_) | SendOutcome::AuthFailed(_) | SendOutcome::Missing) {
+                stopped = true;
+                break;
+            }
+        }
+        if !stopped {
+            self.flush_changes(&client, &token, now, &mut report);
+        }
+        report
+    }
+
+    /// Send due task changes, after the captures (a change to a task the server has not got yet would be a 404).
+    /// A change waits while its task's capture is still queued here.
+    fn flush_changes(&self, client: &Client, token: &Token, now: u64, report: &mut FlushReport) {
+        // Changes first, captures second: the panel queues a task's capture before any change to it, so every
+        // change in this snapshot has its capture either already sent or in the capture snapshot below.
+        let due = lock(&self.patches).due(now);
+        let unfiled: Vec<String> = lock(&self.queue).entries().iter().filter_map(|e| e.capture.client_id.clone()).collect();
+        for entry in due.into_iter().filter(|e| !unfiled.contains(&e.client_id)) {
+            let outcome = client.patch_task(token, &entry.client_id, &entry.change.to_wire());
+            let mut q = lock(&self.patches);
+            let saved = match &outcome {
+                SendOutcome::Created => {
+                    report.patched += 1;
+                    q.mark_done(&entry)
+                }
+                SendOutcome::Missing => {
+                    report.missing += 1;
+                    log::info!("a task change was dropped: the server has no such task");
+                    q.mark_done(&entry)
+                }
+                SendOutcome::Retry(why) => {
+                    report.retrying += 1;
+                    log::warn!("a task change will be retried: {why}");
+                    q.mark_retry(&entry.client_id, now, why)
+                }
+                SendOutcome::AuthFailed(code) => {
+                    report.auth_failed = true;
+                    log::warn!("a task change was not accepted: token refused (HTTP {code})");
+                    q.mark_retry(&entry.client_id, now, &format!("the token was refused (HTTP {code}); check Settings"))
+                }
+                SendOutcome::Rejected(why) => {
+                    report.rejected += 1;
+                    log::warn!("a task change was refused: {why}");
+                    q.mark_rejected(&entry, &why.replace("capture", "change"))
+                }
+            };
+            if let Err(e) = saved {
+                log::error!("could not save the change queue: {e}");
+            }
             if matches!(outcome, SendOutcome::Retry(_) | SendOutcome::AuthFailed(_)) {
                 break;
             }
         }
-        report
+    }
+
+    // ---- task sync ------------------------------------------------------------------------------------------
+
+    /// Queue a change to a task this app filed (by its client id). Validated first; returns once it is on disk.
+    /// No network I/O. An empty change is a no-op.
+    pub fn queue_change(&self, client_id: &str, change: TaskChange, now: u64) -> Result<(), Error> {
+        let id = checked_client_id(client_id)?;
+        let change = change.validated()?;
+        if change.is_empty() {
+            return Ok(());
+        }
+        lock(&self.patches).push(id, change, now)
+    }
+
+    pub fn sync_state(&self) -> SyncState {
+        let q = lock(&self.patches);
+        let waiting: Vec<_> = q.entries().iter().filter(|e| e.state == EntryState::Pending).collect();
+        SyncState {
+            waiting: waiting.len(),
+            last_error: waiting.iter().find_map(|e| e.last_error.clone()),
+            refused: q
+                .entries()
+                .iter()
+                .filter(|e| e.state == EntryState::Rejected)
+                .map(|e| RefusedChange { client_id: e.client_id.clone(), error: e.last_error.clone().unwrap_or_default() })
+                .collect(),
+        }
+    }
+
+    /// Explicit user action: forget a refused (or waiting) change. The local task keeps its values.
+    pub fn discard_change(&self, client_id: &str) -> Result<(), Error> {
+        lock(&self.patches).discard(client_id)
+    }
+
+    /// Read this device's tasks from Niyyah, with the ids that still have local changes on their way.
+    pub fn pull_tasks(&self) -> Result<PullReply, Error> {
+        // URL and token read together under the settings lock, so a host change in progress can never pair the new
+        // token with the old host.
+        let (url, token) = {
+            let _settings = lock(&self.flush_lock);
+            (self.server_url().ok_or(Error::NoServer)?, self.store.get()?.ok_or(Error::NoToken)?)
+        };
+        // Pending ids before AND after the request: a change sent (and so removed) while the list was on its way
+        // may not be in the reply yet, and must not be overwritten by it.
+        let mut pending = self.pending_ids();
+        let tasks = Client::new(&url)?.list_tasks(&token)?;
+        pending.extend(self.pending_ids());
+        pending.sort();
+        pending.dedup();
+        Ok(PullReply { tasks, pending })
+    }
+
+    fn pending_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = lock(&self.queue).entries().iter().filter_map(|e| e.capture.client_id.clone()).collect();
+        ids.extend(lock(&self.patches).entries().iter().map(|e| e.client_id.clone()));
+        ids
     }
 
     // ---- options --------------------------------------------------------------------------------------------

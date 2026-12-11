@@ -1,7 +1,9 @@
-//! HTTP client for the two routes a device token may use.
+//! HTTP client for the four routes a device token may use (`docs/capture-api.md`).
 //!
-//! - `POST /api/v1/vault/items`
-//! - `GET  /api/v1/capture/options`
+//! - `POST  /api/v1/vault/items`
+//! - `GET   /api/v1/capture/options`
+//! - `GET   /api/v1/capture/tasks`
+//! - `PATCH /api/v1/capture/tasks/{client_id}`
 //!
 //! The token goes only in the `Authorization` header to the configured host.
 //! Redirects are never followed, so a redirect cannot carry it to another host.
@@ -14,6 +16,7 @@ use url::Url;
 use crate::error::Error;
 use crate::options::Options;
 use crate::payload::ItemPayload;
+use crate::sync::{checked_client_id, RemoteTask, RemoteTasks};
 use crate::token::Token;
 use crate::url_guard::{endpoint, parse_base_url};
 
@@ -21,6 +24,9 @@ pub const ITEMS_PATH: &str = "/api/v1/vault/items";
 /// Upper bound for the options reply body.
 const MAX_OPTIONS_BYTES: u64 = 1 << 20;
 pub const OPTIONS_PATH: &str = "/api/v1/capture/options";
+pub const TASKS_PATH: &str = "/api/v1/capture/tasks";
+/// Upper bound for the task list reply (500 tasks of at most a few KB each).
+const MAX_TASKS_BYTES: u64 = 4 << 20;
 
 /// How one POST ended, in the terms the queue acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +39,8 @@ pub enum SendOutcome {
     AuthFailed(u16),
     /// Another 4xx: the server will never accept this capture as is.
     Rejected(String),
+    /// PATCH only, 404: the server has no task for this id on this device (never filed, or deleted in Niyyah).
+    Missing,
 }
 
 pub struct Client {
@@ -63,6 +71,45 @@ impl Client {
             .set("Accept", "application/json")
             .send_json(item);
         classify(res)
+    }
+
+    /// PATCH the fields of one task this device filed. 404 is [`SendOutcome::Missing`], not a retry: the route
+    /// exists on every server that has the sync routes, and a server without them cannot store the change anyway.
+    pub fn patch_task(&self, token: &Token, client_id: &str, body: &serde_json::Map<String, serde_json::Value>) -> SendOutcome {
+        let Ok(id) = checked_client_id(client_id) else {
+            return SendOutcome::Rejected("that task has no Niyyah id".into());
+        };
+        let res = self
+            .agent
+            .request("PATCH", &endpoint(&self.base, &format!("{TASKS_PATH}/{id}")))
+            .set("Authorization", &format!("Bearer {}", token.expose()))
+            .set("Accept", "application/json")
+            .send_json(body);
+        match res {
+            Err(ureq::Error::Status(404, _)) => SendOutcome::Missing,
+            other => classify(other),
+        }
+    }
+
+    /// The tasks this device filed, open and done, newest first.
+    pub fn list_tasks(&self, token: &Token) -> Result<Vec<RemoteTask>, Error> {
+        let url = endpoint(&self.base, &format!("{TASKS_PATH}?include_done=true&limit=500"));
+        let res = self
+            .agent
+            .get(&url)
+            .set("Authorization", &format!("Bearer {}", token.expose()))
+            .set("Accept", "application/json")
+            .call();
+        match res {
+            Ok(resp) if (200..300).contains(&resp.status()) => serde_json::from_reader::<_, RemoteTasks>(resp.into_reader().take(MAX_TASKS_BYTES))
+                .map(|r| r.tasks)
+                .map_err(|_| Error::Sync("the task list reply was not understood".into())),
+            Ok(resp) => Err(Error::Sync(format!("HTTP {}", resp.status()))),
+            Err(ureq::Error::Status(code @ (401 | 403), _)) => Err(Error::Sync(format!("the token was refused (HTTP {code}); check Settings"))),
+            Err(ureq::Error::Status(404, _)) => Err(Error::SyncUnsupported),
+            Err(ureq::Error::Status(code, _)) => Err(Error::Sync(format!("HTTP {code}"))),
+            Err(ureq::Error::Transport(t)) => Err(Error::Sync(transport_kind(&t))),
+        }
     }
 
     pub fn get_options(&self, token: &Token) -> Result<Options, Error> {

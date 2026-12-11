@@ -9,9 +9,10 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Duration;
 
-use niyyah_capture_core::options::PickerStream;
+use niyyah_capture_core::capturer::{PullReply, SyncState};
+use niyyah_capture_core::options::{PickerStream, ScheduleBlock};
 use niyyah_capture_core::queue::Entry;
-use niyyah_capture_core::{now_secs, Capture, Capturer, FocusStore, TaskStore};
+use niyyah_capture_core::{now_secs, Capture, Capturer, FocusStore, TaskChange, TaskStore};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -41,6 +42,8 @@ type Shared = Arc<Capturer>;
 struct OptionsReply {
     /// The user's streams for the picker, each with its optional products.
     picker: Vec<PickerStream>,
+    /// Today's schedule rows, for the panel's NOW / NEXT strip.
+    schedule: Vec<ScheduleBlock>,
 }
 
 #[derive(Serialize)]
@@ -106,7 +109,33 @@ async fn load_options(state: State<'_, Shared>, refresh: bool) -> Result<Options
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
-    Ok(OptionsReply { picker: options.picker() })
+    Ok(OptionsReply { picker: options.picker(), schedule: options.schedule() })
+}
+
+/// Queue a change to a task this app filed (text, done, link, deadline, tracked time, timer) and send it in the
+/// background. The change type has no field for windows, apps or focus sessions.
+#[tauri::command]
+fn queue_task_change(state: State<'_, Shared>, client_id: String, change: TaskChange) -> Result<(), String> {
+    state.queue_change(&client_id, change, now_secs()).map_err(|e| e.to_string())?;
+    flush_in_background(state.inner());
+    Ok(())
+}
+
+/// Read this device's tasks from Niyyah (off the UI thread: it is a network call).
+#[tauri::command]
+async fn pull_tasks(state: State<'_, Shared>) -> Result<PullReply, String> {
+    let c = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || c.pull_tasks()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sync_state(state: State<'_, Shared>) -> SyncState {
+    state.sync_state()
+}
+
+#[tauri::command]
+fn discard_change(state: State<'_, Shared>, client_id: String) -> Result<(), String> {
+    state.discard_change(&client_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -274,6 +303,10 @@ fn main() {
             get_settings,
             save_settings,
             hide_popover,
+            queue_task_change,
+            pull_tasks,
+            sync_state,
+            discard_change,
             widget::load_tasks,
             widget::save_tasks,
             widget::open_task_link,

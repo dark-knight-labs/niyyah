@@ -21,6 +21,7 @@ pub mod link;
 pub mod options;
 pub mod payload;
 pub mod queue;
+pub mod sync;
 pub mod taskstore;
 pub mod token;
 pub mod url_guard;
@@ -31,6 +32,7 @@ pub use options::{Options, PickerStream, ProductOption, StreamOption};
 pub use payload::{Capture, ItemPayload};
 pub use queue::{Entry, EntryState, Queue};
 pub use focusstore::FocusStore;
+pub use sync::{PatchQueue, RemoteTask, TaskChange};
 pub use taskstore::TaskStore;
 pub use token::{MemoryStore, Token, TokenStore};
 
