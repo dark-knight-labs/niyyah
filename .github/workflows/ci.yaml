@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -16,10 +20,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: apps/api/requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/requirements*.txt
+      - run: uv pip install --system -r requirements-dev.txt
+      # One worker per core, each on its own SQLite file in /dev/shm (tests/conftest.py).
+      - run: python -m pytest -n auto -q
         env:
           APP_ENV: development
 
@@ -34,7 +41,7 @@ jobs:
           POSTGRES_PASSWORD: niyyah
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U niyyah" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U niyyah" --health-interval 2s --health-timeout 5s --health-retries 30
     defaults:
       run:
         working-directory: apps/api
@@ -43,7 +50,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/requirements*.txt
+      - run: uv pip install --system -r requirements.txt
       # Up, back one step and up again: the newest migration must also reverse cleanly.
       - run: alembic upgrade head && alembic downgrade -1 && alembic upgrade head && alembic current
         env:
@@ -61,37 +72,91 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci
-      - run: npx tsc --noEmit -p .
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
+      - id: modules
+        uses: actions/cache@v4
+        with:
+          path: apps/web/node_modules
+          key: web-modules-${{ runner.os }}-node22-${{ hashFiles('apps/web/package-lock.json') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+      # The checks run side by side; tsc goes before next build because it reads the .next/types the build writes.
+      - name: oxlint, eslint, tsc, vitest and next build (in parallel)
+        run: |
+          check() { local name=$1; shift; ( s=$SECONDS; bash -c "$*" > "$RUNNER_TEMP/$name.log" 2>&1; echo "$? $((SECONDS - s))" > "$RUNNER_TEMP/$name.rc" ) & }
+          check oxlint "npx oxlint ."
+          check eslint "npm run lint"
+          check vitest "npm test"
+          check tsc-build "npx tsc --noEmit -p . && npm run build"
+          wait
+          fail=0
+          for name in oxlint eslint vitest tsc-build; do
+            read -r rc secs < "$RUNNER_TEMP/$name.rc"
+            echo "::group::$name (exit $rc, ${secs}s)"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+            [ "$rc" = 0 ] || { echo "::error::$name failed"; fail=1; }
+          done
+          exit $fail
 
-  e2e:
+  # The spec files split over parallel runners by measured time (apps/web/e2e/shard.mjs, timings.json).
+  e2e-shard:
+    name: e2e-shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: apps/api/requirements-dev.txt
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/requirements*.txt
+      - run: uv venv apps/api/.venv && uv pip install -p apps/api/.venv -r apps/api/requirements-dev.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      # run.sh builds the web app, seeds a SQLite DB, starts both servers and runs Playwright.
-      - run: npx -y playwright@1.63.0 install-deps chromium
+      - id: modules
+        uses: actions/cache@v4
+        with:
+          path: apps/web/node_modules
+          key: web-modules-${{ runner.os }}-node22-${{ hashFiles('apps/web/package-lock.json') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+        working-directory: apps/web
+      - id: pw
+        run: echo "version=$(node -p "require('./node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+        working-directory: apps/web
+      - id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+        working-directory: apps/web
+      # The runner image usually has Chromium's system libraries already; install them only when a launch fails.
+      - run: node -e "require('playwright').chromium.launch().then((b) => b.close())" || npx playwright install-deps chromium
+        working-directory: apps/web
+      # run.sh builds the web app, seeds a SQLite DB, starts both servers and runs this shard's spec files.
       - run: apps/web/e2e/run.sh
+        env:
+          E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-out
+          name: e2e-out-${{ matrix.shard }}
           path: apps/web/e2e/out
           retention-days: 7
+
+  # The required check: green only when every shard passed.
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [e2e-shard]
+    if: always()
+    steps:
+      - run: test "${{ needs.e2e-shard.result }}" = success
 
   secrets:
     runs-on: ubuntu-latest
