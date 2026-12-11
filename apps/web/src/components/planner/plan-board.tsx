@@ -302,16 +302,16 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
   const labelOptions: [string, string][] = [["all", "All"], ...months.map((m): [string, string] => [m, monthText(m)]), ["none", "No label"], ...(lateN || label === "late" ? [["late", `Late ${lateN}`] as [string, string]] : [])];
   const allProductMode = visible.filter((s) => productsOf(s.id).length).every((s) => layout[s.id] === "product");
   const controls = (
-    <div className="flex min-w-0 items-center gap-2 max-lg:border-b max-lg:border-[var(--border)] max-lg:px-4 max-lg:py-2" data-testid="plan-controls">
+    <div className="flex min-w-0 items-center gap-2 max-xl:border-b max-xl:border-[var(--border)] max-xl:px-4 max-xl:py-2" data-testid="plan-controls">
       {view === "plan" ? (
-        <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-lg:flex-1">
+        <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-xl:flex-1">
           <span className="mono max-md:sr-only">Label</span>
           <select aria-label="Label" value={label} onChange={(e) => setLabel(e.target.value)} className={`${sel_} ${label === "late" ? "text-[var(--destructive)]" : ""}`}>
             {labelOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>
       ) : <span className="mono text-[var(--muted-foreground)]">Done · {doneItems.length}</span>}
-      <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-lg:flex-1">
+      <label className="flex min-w-0 items-center gap-1 text-[var(--muted-foreground)] max-xl:flex-1">
         <span className="mono max-md:sr-only">Stream</span>
         <select aria-label="Block" value={block ?? ""} onChange={(e) => onBlock(e.target.value || null)} className={sel_}>
           <option value="">All streams</option>
@@ -322,7 +322,7 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
         <button type="button" aria-pressed={allProductMode} title="Group every stream's board by product"
           onClick={() => saveLayout(Object.fromEntries(visible.map((s) => [s.id, allProductMode ? "flat" : "product"])))} className={`${pill} min-h-8 shrink-0`}>By product</button>
       )}
-      <button type="button" onClick={onAddBlock} aria-label="Add a block" title="Add a stream" className={`${pill} min-h-8 shrink-0`}><Plus size={11} aria-hidden="true" /><span className="max-lg:sr-only">Stream</span></button>
+      <button type="button" onClick={onAddBlock} aria-label="Add a block" title="Add a stream" className={`${pill} min-h-8 shrink-0`}><Plus size={11} aria-hidden="true" /><span className="max-xl:sr-only">Stream</span></button>
       {anyFocus && view === "plan" && mode === "cards" && <button type="button" aria-pressed="true" onClick={() => setFocus({})} className={`${pill} min-h-8 shrink-0`}>One goal ×</button>}
       <button type="button" aria-pressed={view === "done"} onClick={() => { setView(view === "done" ? "plan" : "done"); setSel(null); requestAnimationFrame(() => document.getElementById("plan-work")?.scrollIntoView({ block: "start" })); }} className={`${pill} min-h-8 shrink-0`}>
         {view === "done" ? "Back to Plan" : `Done ${doneItems.length}`}
@@ -332,7 +332,8 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
 
   return (
     <div>
-      <PageSlot minPx={1024}>{controls}</PageSlot>
+      {/* PO-1: the header holds the controls only from 1280 up; at 1024 the 8 nav tabs leave the selects too little room (clipped values). */}
+      <PageSlot minPx={1280}>{controls}</PageSlot>
       {editor && <div className="border-b border-[var(--border)] p-4">{editor}</div>}
 
       <div className={`grid ${selected ? "lg:grid-cols-[minmax(0,1fr)_23rem]" : ""}`}>

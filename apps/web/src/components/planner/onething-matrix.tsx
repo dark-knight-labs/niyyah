@@ -20,9 +20,12 @@ type Run = (action: () => Promise<unknown>) => Promise<boolean>;
 /** B-167: a new key, so every device starts on the new default (empty quarters hidden). "all" = Show empty quarters. */
 const QUARTERS_KEY = "niy-plan-matrix-quarters-v2";
 const op = "mono inline-flex min-h-5 shrink-0 items-center px-1 text-[10px] text-[var(--muted-foreground)] hover:text-[var(--accent)] disabled:opacity-40";
-/** Row actions show on hover or keyboard focus (always on touch widths). */
-const ops = "flex shrink-0 items-center opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 max-md:opacity-100";
-const row1 = "group/row flex min-h-6 min-w-0 items-center gap-1.5 px-1";
+/**
+ * Row actions show on hover or keyboard focus, as a small bar laid over the row's right end: they take no width, so the title keeps
+ * the whole row (PO-1). Touch widths have no hover: there they sit in the row, always shown.
+ */
+const ops = "pointer-events-none absolute inset-y-0 right-0 flex shrink-0 items-center border-l border-[var(--rule)] bg-[var(--surface)] opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 max-md:pointer-events-auto max-md:static max-md:border-0 max-md:bg-transparent max-md:opacity-100";
+const row1 = "group/row relative flex min-h-6 min-w-0 items-center gap-1.5 px-1";
 const picked1 = "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]";
 const lab = "mono w-10 shrink-0 text-[10px] tabular-nums";
 const field = "min-w-0 flex-1 border-0 border-b border-[var(--accent)] bg-transparent px-1 py-0.5 text-xs outline-none";
@@ -163,7 +166,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   function title(s: StreamMeta, row: MatrixRow, item: PipelineItemData, extra = "") {
     return (
       <button type="button" onClick={() => onSelect({ kind: "item", stream: s.id, line: item.line })}
-        className={`min-w-0 flex-1 truncate text-left text-small leading-snug hover:text-[var(--accent)] ${extra}`} title={item.text}>
+        className={`line-clamp-2 min-w-0 flex-1 text-left text-small leading-snug [overflow-wrap:anywhere] hover:text-[var(--accent)] ${extra}`} title={item.text}>
         <span className="sr-only">{item.text}</span>
         <span aria-hidden="true"><TagText text={item.text} tags={extraTags(item.text, item.products, row.slug)} /></span>
       </button>
@@ -204,7 +207,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         {tag}
         <Checkbox checked={g.done} disabled={busy} label={`Goal reached: ${g.text}`} onChange={() => void tickGoal(s.id, q, g)} />
         <button type="button" aria-pressed={on} title="Show only the Next and Now work nested under this goal" onClick={() => setFocus({ ...focus, [key]: on ? null : g.id })}
-          className={`min-w-0 flex-1 truncate text-left text-small leading-snug hover:text-[var(--accent)] ${g.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
+          className={`line-clamp-2 min-w-0 flex-1 text-left text-small leading-snug [overflow-wrap:anywhere] hover:text-[var(--accent)] ${g.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
           <span className="sr-only">{g.text}</span><span aria-hidden="true"><TagText text={g.text} /></span>
         </button>
         {n.total > 0 && <span className="mono shrink-0 text-[10px] tabular-nums text-[var(--muted-foreground)]" title="tasks done / nested">{n.done}/{n.total}</span>}

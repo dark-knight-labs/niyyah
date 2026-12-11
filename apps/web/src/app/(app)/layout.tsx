@@ -181,9 +181,10 @@ function AppShell({ children }: { children: React.ReactNode }) {
           const active = pathname === item.href;
           return (
             <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
-              className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 font-mono text-[10px] font-medium uppercase tracking-[0.04em] ${active ? "bg-[var(--accent)] text-[var(--accent-fg)]" : "text-[var(--muted-foreground)]"}`}>
+              className={`flex min-h-12 min-w-[2.75rem] flex-1 flex-col items-center justify-center gap-0.5 px-0.5 font-mono text-[9px] font-medium uppercase tracking-normal ${active ? "bg-[var(--accent)] text-[var(--accent-fg)]" : "text-[var(--muted-foreground)]"}`}>
               <item.icon size={16} aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
+              {/* 8 tabs share 360px: 9px untracked mono fits the longest label (Calendar, Progress) in its own tab; below ~352px the bar scrolls. */}
+              <span className="max-w-full truncate">{item.label}</span>
             </Link>
           );
         })}
