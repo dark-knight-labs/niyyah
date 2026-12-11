@@ -113,11 +113,11 @@ browser ──► web (Next.js)  ──► api (FastAPI) ──► PostgreSQL
 
 ```bash
 make dev                                    # Postgres on 127.0.0.1:5432
-cd apps/api && pip install -r requirements-dev.txt && APP_ENV=development python -m pytest -q
+cd apps/api && pip install -r requirements-dev.txt && APP_ENV=development python -m pytest -n auto -q
 cd apps/web && npm install && npm run dev
 ```
 
-The API tests run on a throwaway SQLite file and need no Postgres. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+The API tests run on throwaway SQLite files (one per pytest-xdist worker, in /dev/shm) and need no Postgres. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Credits and licence
 

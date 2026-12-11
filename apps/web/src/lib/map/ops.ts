@@ -298,3 +298,14 @@ export class OpQueue {
     if (this.pending.size) this.persist();
   }
 }
+
+/**
+ * Read a board that is not older than our own writes. A queue that restored unsent ops starts flushing while the board
+ * loads; if the server read the board before that write but the write's reply came back first, the read misses rows the
+ * queue no longer holds. `written()` is the highest revision our writes reported: an older read is repeated.
+ */
+export async function readAfterWrites<T extends { revision: number }>(read: () => Promise<T>, written: () => number, tries = 3): Promise<T> {
+  let got = await read();
+  for (let i = 1; i < tries && got.revision < written(); i++) got = await read();
+  return got;
+}

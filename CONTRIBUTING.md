@@ -7,8 +7,9 @@ Bug reports and focused pull requests are welcome. For anything larger than a fi
 ```bash
 make dev
 cd apps/api && python -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
-APP_ENV=development python -m pytest -q          # uses a temporary sqlite file, no Postgres needed
+APP_ENV=development python -m pytest -n auto -q  # one temporary sqlite file per worker, no Postgres needed
 cd ../web && npm ci && npx tsc --noEmit -p . && npm run lint
+E2E_SHARDS=4 e2e/run.sh                          # the browser suite on 4 local shards in parallel
 ```
 
 ## Guidelines

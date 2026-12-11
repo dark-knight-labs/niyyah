@@ -20,7 +20,7 @@ down:
 test: test-api
 
 test-api:
-	cd apps/api && python3 -m pytest tests/ -v
+	cd apps/api && python3 -m pytest tests/ -n auto -v
 
 # Database
 migrate:

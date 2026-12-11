@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { boardsApi } from "@/lib/map/boards-api";
-import { OpQueue, type DropKind, type SaveStatus } from "@/lib/map/ops";
+import { OpQueue, readAfterWrites, type DropKind, type SaveStatus } from "@/lib/map/ops";
 import { applyOps, dataFrom, emptyData, stampAndInvert, type BoardData } from "@/lib/map/state";
 import { childIndex } from "@/lib/map/tree";
 import { MAX_NODES, MAX_EDGES, type Board, type BoardNode, type Op, type Viewport } from "@/lib/map/types";
@@ -61,6 +61,8 @@ export function useBoard(boardId: string, notify: (message: string) => void): Us
   const dataRef = useRef<BoardData>(data);
   const queueRef = useRef<OpQueue | null>(null);
   const revision = useRef(0);
+  /** Highest revision our own writes to this board reported (a board read older than it misses them). */
+  const written = useRef(0);
   const notifyRef = useRef(notify);
   const vpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loadSeq = useRef(0);
@@ -78,7 +80,7 @@ export function useBoard(boardId: string, notify: (message: string) => void): Us
   const load = useCallback(async (id: string, fresh: boolean) => {
     const seq = ++loadSeq.current;
     try {
-      const detail = await boardsApi.get(id);
+      const detail = await readAfterWrites(() => boardsApi.get(id), () => written.current);
       if (seq !== loadSeq.current) return;
       const { nodes, edges, ...b } = detail;
       revision.current = b.revision;
@@ -102,12 +104,13 @@ export function useBoard(boardId: string, notify: (message: string) => void): Us
     setBoard(null);
     setBoth(emptyData());
     setStatus("saved");
+    written.current = 0;
     const q = new OpQueue({
       boardId,
       send: (id, ops, o) => boardsApi.ops(id, { ops }, o),
       storage: typeof window !== "undefined" ? window.localStorage : undefined,
       onStatus: (s) => { if (live) setStatus(s); },
-      onRevision: (r) => adopt(r),
+      onRevision: (r) => { if (live) written.current = Math.max(written.current, r); adopt(r); },
       onWritten: (updated) => {
         if (!live) return;
         // The server stamped these rows: that stamp is the base for our next write to them.
