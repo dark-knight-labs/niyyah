@@ -86,7 +86,7 @@ test("a goal can be added, a task nested under it, and focus mode dims the rest"
   await card.getByRole("group", { name: "Goal" }).getByRole("button", { name: new RegExp(goal) }).click();
   await expect(cell(page, "now").getByText(`↳ ${goal}`)).toBeVisible();
   await expect(block.locator(`[data-goal]`).filter({ hasText: goal })).toContainText("0/1");
-  await block.getByRole("button", { name: goal }).click();                       // focus: the board narrows to that goal's tasks
+  await block.locator("[data-goal]").filter({ hasText: goal }).getByRole("button", { name: "Focus nested work" }).click();   // focus: the board narrows to that goal's tasks
   await expect(row(page, loose)).toHaveCount(0);
   await expect(row(page, nested)).toBeVisible();
   await block.getByRole("button", { name: "One goal ×" }).click();

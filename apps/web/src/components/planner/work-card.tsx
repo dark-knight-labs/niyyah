@@ -17,9 +17,9 @@ type Run = (action: () => Promise<unknown>) => Promise<boolean>;
 export const label = "mono mb-1.5 block text-[var(--muted-foreground)]";
 const field = "w-full border border-[var(--rule)] bg-[var(--background)] px-2.5 py-2 text-small leading-relaxed outline-none focus:border-[var(--accent)]";
 const btn = "mono inline-flex min-h-9 items-center px-3.5 disabled:opacity-40";
-const solid = `${btn} bg-[var(--foreground)] text-[var(--background)] hover:opacity-90`;
-const ghost = `${btn} border border-[var(--rule)] hover:bg-[var(--muted)]`;
-const chipBtn = "mono min-h-8 border border-[var(--rule)] px-2.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)] disabled:opacity-40";
+export const solid = `${btn} bg-[var(--foreground)] text-[var(--background)] hover:opacity-90`;
+export const ghost = `${btn} border border-[var(--rule)] hover:bg-[var(--muted)]`;
+export const chipBtn = "mono min-h-8 border border-[var(--rule)] px-2.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)] disabled:opacity-40";
 const danger = `${btn} border border-[var(--destructive)] text-[var(--destructive)] hover:bg-[var(--warn-light)]`;
 
 /** A title that saves when you leave it or press Enter. The key resets the draft when the row changes. */
@@ -42,7 +42,7 @@ export function NotesField({ value, busy, rows, placeholder, onSave }: { value: 
 }
 
 /** Two clicks to delete, since the click that asks is not the click that does it. */
-function DeleteButton({ busy, onDelete }: { busy: boolean; onDelete: () => void }) {
+export function DeleteButton({ busy, onDelete }: { busy: boolean; onDelete: () => void }) {
   const [asked, setAsked] = useState(false);
   return (
     <button type="button" disabled={busy} className={danger} onClick={() => (asked ? onDelete() : setAsked(true))} onBlur={() => setAsked(false)}>
@@ -109,7 +109,7 @@ export function ItemCard({ row, meta, months, goals, blockers, week, busy, run, 
         <div role="group" aria-label="Status" className="flex w-max max-w-full border border-[var(--rule)]">
           {TABS.filter((t) => t.id !== "notes").map((t) => (
             <button key={t.id} type="button" disabled={busy} aria-pressed={tab === t.id} onClick={() => void run(() => vaultApi.movePipelineItem(stream, item, LANE_FOR[t.id as Exclude<typeof t.id, "notes">]))}
-              className="mono min-h-8 border-r border-[var(--rule)] px-3 text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)] aria-pressed:shadow-[inset_0_-2px_0_var(--accent)]">{t.label}</button>
+              className="mono min-h-8 border-r border-[var(--rule)] px-3 text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)] aria-pressed:shadow-[inset_0_-2px_0_var(--accent)]">{t.id === "someday" ? "Someday (Later)" : t.label}</button>
           ))}
         </div>
       </div>

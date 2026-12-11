@@ -1,6 +1,6 @@
 /**
  * PO-1 zero-clip pass in a browser against the real seeded API (run.sh): no text the user needs is cut at 390, 1024 or 1440.
- * The Matrix's Now and Next titles keep their width (the row actions overlay them, they take none), the Plan header's Label and
+ * The Matrix's Now and Next titles keep their width (the row actions float above the row, they take none), the Plan header's Label and
  * Stream selects fit their value as drawn (uppercase, tracking and the arrow), the Small Domino rows stay inside the banner,
  * and the phone tab bar keeps each label inside its own tab.
  */
@@ -32,7 +32,7 @@ test.beforeEach(async ({ context, page, request }) => {
 });
 test.afterEach(() => expect(errors, "browser console errors").toEqual([]));
 
-type Item = { line: number; hash: string; text: string; lane: string };
+type Item = { line: number; hash: string; text: string; lane: string; focus: string | null };
 async function studioItems(request: APIRequestContext): Promise<Item[]> {
   const r = await request.get(`${V}/pipelines`, { headers: headers() });
   expect(r.ok()).toBe(true);
@@ -63,7 +63,7 @@ async function selectShortfall(sel: Locator): Promise<number> {
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-test("Matrix Now and Next titles are not cut at 1024 or 1440; the row actions overlay them and stay reachable", async ({ page, request }) => {
+test("Matrix Now and Next titles are not cut at 1024 or 1440; the row actions float above them and stay reachable", async ({ page, request }) => {
   // Realistic titles (before PO-1 a 15-character Now title already read "Wire…" at 1024px); a 2-line clamp is the limit.
   const id = Date.now().toString(36).slice(-4);
   const nowText = `Write copy for 20 SKUs ${id}`;
@@ -91,10 +91,16 @@ test("Matrix Now and Next titles are not cut at 1024 or 1440; the row actions ov
         await expect(bar).toHaveCSS("opacity", "0");
         await row.hover();
         await expect(bar).toHaveCSS("opacity", "1");
+        // The bar never covers the title: the title's own centre still takes the click.
+        const hit = await title.evaluate((el) => { const b = el.getBoundingClientRect(); const x = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!x && el.contains(x); });
+        expect(hit, `${col} title covered by its actions at ${width}px`).toBe(true);
         await page.mouse.move(0, 0);
-        await action.focus();
+        await expect(bar).toHaveCSS("opacity", "0");
+        await title.focus();
+        await page.keyboard.press("Tab");                      // keyboard focus on the first action keeps the bar up
         await expect(bar).toHaveCSS("opacity", "1");
-        await action.blur();
+        await page.keyboard.press("Shift+Tab");
+        await title.blur();
       }
       expect(await overflow(page)).toBeLessThanOrEqual(0);
     }
@@ -132,17 +138,38 @@ for (const width of [768, 1024, 1280, 1440]) {
 }
 
 for (const width of [390, 1024, 1440]) {
-  test(`Small Domino rows stay inside the banner at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto("/plan");
-    const banner = page.getByTestId("one-thing-banner");
-    await expect(banner.locator("[data-domino-pick]").first()).toBeVisible();
-    const card = (await banner.getByRole("list", { name: "Small dominoes" }).boundingBox())!;
-    for (const pick of await banner.locator("[data-domino-pick]").all()) {
-      const b = (await pick.boundingBox())!;
-      expect(b.x + b.width, `domino row right edge at ${width}px`).toBeLessThanOrEqual(card.x + card.width + 0.5);
-      const chip = pick.locator("span").last();
-      expect(await clipped(chip), "stream chip cut").toBeLessThanOrEqual(0);
+  test(`Small Domino rows stay inside the banner at ${width}px`, async ({ page, request }) => {
+    // Seed a long-titled domino so the test never depends on what earlier specs left; restore studio's domino and objective after.
+    const text = `Ship the long overdue onboarding email sequence for the studio ${Date.now().toString(36).slice(-4)}`;
+    const objs = await (await request.get(`${V}/objectives`, { headers: headers() })).json();
+    const prevObj = (objs.items as { stream: string; text: string; done: boolean; checkpoint: string | null }[]).find((o) => o.stream === "studio");
+    const prevFocus = (await studioItems(request)).find((i) => i.focus === objs.week);
+    const add = await request.post(`${V}/pipeline/studio/items`, { headers: headers(), data: { texts: [text], lane: "now" } });
+    expect(add.ok(), await add.text()).toBe(true);
+    const mine = (await studioItems(request)).find((i) => i.text === text)!;
+    const focus = await request.put(`${V}/pipeline/focus`, { headers: headers(), data: { stream: "studio", line: mine.line, hash: mine.hash } });
+    expect(focus.ok(), await focus.text()).toBe(true);
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/plan");
+      const banner = page.getByTestId("one-thing-banner");
+      await expect(banner.locator("[data-domino-pick]").filter({ hasText: text })).toBeVisible();
+      const card = (await banner.getByRole("list", { name: "Small dominoes" }).boundingBox())!;
+      for (const pick of await banner.locator("[data-domino-pick]").all()) {
+        const b = (await pick.boundingBox())!;
+        expect(b.x + b.width, `domino row right edge at ${width}px`).toBeLessThanOrEqual(card.x + card.width + 0.5);
+        const chip = pick.locator("span").last();
+        expect(await clipped(chip), "stream chip cut").toBeLessThanOrEqual(0);
+      }
+    } finally {
+      for (const it of (await studioItems(request)).filter((i) => i.text === text)) {
+        await request.post(`${V}/pipeline/remove`, { headers: headers(), data: { stream: "studio", line: it.line, hash: it.hash } });
+      }
+      const back = prevFocus && (await studioItems(request)).find((i) => i.text === prevFocus.text);
+      if (back) await request.put(`${V}/pipeline/focus`, { headers: headers(), data: { stream: "studio", line: back.line, hash: back.hash } });
+      if (prevObj) {
+        await request.put(`${V}/objectives`, { headers: headers(), data: { stream: "studio", text: prevObj.text, done: prevObj.done, checkpoint: prevObj.checkpoint ?? "" } });
+      }
     }
   });
 }

@@ -11,7 +11,8 @@ import { CAPS, GoalRef, capped, isLate, labelOf, monthText, quarterText, sinceWe
 import { StreamMeta } from "@/lib/streams";
 import { NotebookEntryData, PipelineItemData, ProductData } from "@/lib/vault-types";
 
-export type Sel = { kind: "item"; stream: string; line: number } | { kind: "note"; stream: string; key: string } | null;
+/** What the Plan's side inspector shows: an item, a notebook entry, or a quarter goal (PO-OWNER-1). */
+export type Sel = { kind: "item"; stream: string; line: number } | { kind: "note"; stream: string; key: string } | { kind: "goal"; stream: string; quarter: string; id: string } | null;
 export const noteKey = (e: NotebookEntryData) => e.id ?? `${e.line}:${e.hash}`;
 
 const HEAD: Record<Column, { label: string; hint: (week: string) => string }> = {

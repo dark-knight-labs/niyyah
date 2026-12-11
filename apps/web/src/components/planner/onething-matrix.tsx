@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Checkbox } from "@/components/routine/checkbox";
 import { CaptureLine, Sel, noteKey } from "@/components/planner/lane-board";
+import { swapGoals } from "@/lib/goal-ops";
 import { extraTags, splitTags } from "@/lib/inline-tags";
 import { CAPS, LabelFilter, capped, columnOf, nestedCount, weekText } from "@/lib/plan-v2";
 import {
@@ -21,10 +22,12 @@ type Run = (action: () => Promise<unknown>) => Promise<boolean>;
 const QUARTERS_KEY = "niy-plan-matrix-quarters-v2";
 const op = "mono inline-flex min-h-5 shrink-0 items-center px-1 text-[10px] text-[var(--muted-foreground)] hover:text-[var(--accent)] disabled:opacity-40";
 /**
- * Row actions show on hover or keyboard focus, as a small bar laid over the row's right end: they take no width, so the title keeps
- * the whole row (PO-1). Touch widths have no hover: there they sit in the row, always shown.
+ * Row actions show on hover or keyboard focus, as a small bar floating just above the row's right end: they take no width and never
+ * cover the title, so the title keeps the whole row and a click on it always opens it (PO-1). Hidden, the bar takes no clicks; keyboard
+ * focus (not a mouse click) keeps it up.
+ * Touch widths have no hover: there they sit in the row, always shown.
  */
-const ops = "pointer-events-none absolute inset-y-0 right-0 flex shrink-0 items-center border-l border-[var(--rule)] bg-[var(--surface)] opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 max-md:pointer-events-auto max-md:static max-md:border-0 max-md:bg-transparent max-md:opacity-100";
+const ops = "pointer-events-none absolute bottom-full right-0 z-20 flex shrink-0 items-center border border-[var(--rule)] bg-[var(--surface)] opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 max-md:pointer-events-auto max-md:static max-md:border-0 max-md:bg-transparent max-md:opacity-100";
 const row1 = "group/row relative flex min-h-6 min-w-0 items-center gap-1.5 px-1";
 const picked1 = "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]";
 const lab = "mono w-10 shrink-0 text-[10px] tabular-nums";
@@ -140,6 +143,11 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   const renameGoal = (s: string, q: string, g: ChecklistItemData, text: string) =>
     saveGoals(s, q, asLines(linesOf(s, q)).map((l) => (l.id === g.id ? { ...l, text } : l)));
   const removeGoal = (s: string, q: string, g: ChecklistItemData) => saveGoals(s, q, asLines(linesOf(s, q)).filter((l) => l.id !== g.id));
+  /** ↑ / ↓ on a goal: it trades places with the goal shown next to it in this row (PO-OWNER-1). */
+  const swap = (s: string, q: string, g: ChecklistItemData, other: ChecklistItemData) => {
+    const next = swapGoals(asLines(linesOf(s, q)), g.id, other.id);
+    return next ? saveGoals(s, q, next) : Promise.resolve(false);
+  };
 
   /** A new item of a row: its stream and product, nested under the row's focused goal (or `goal`), labelled with `month`. */
   const addTo = (s: string, row: MatrixRow, lane: ItemCreate["lane"], text: string, opts: { month?: string | null; goal?: string | null } = {}) => run(async () => {
@@ -202,16 +210,25 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         </form>
       );
     }
+    const shown = row.goals[q] ?? [];
+    const up = shown[shown.indexOf(g) - 1], down = shown[shown.indexOf(g) + 1];
+    const picked = sel?.kind === "goal" && sel.stream === s.id && sel.id === g.id;
     return (
-      <div key={g.id} data-goal={g.id} className={`${row1} ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"}`}>
+      <div key={g.id} data-goal={g.id} data-picked={picked || undefined}
+        className={`${row1} ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? picked1 : ""}`}>
         {tag}
         <Checkbox checked={g.done} disabled={busy} label={`Goal reached: ${g.text}`} onChange={() => void tickGoal(s.id, q, g)} />
-        <button type="button" aria-pressed={on} title="Show only the Next and Now work nested under this goal" onClick={() => setFocus({ ...focus, [key]: on ? null : g.id })}
+        <button type="button" title="Open the goal" onClick={() => onSelect({ kind: "goal", stream: s.id, quarter: q, id: g.id })}
           className={`line-clamp-2 min-w-0 flex-1 text-left text-small leading-snug [overflow-wrap:anywhere] hover:text-[var(--accent)] ${g.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
           <span className="sr-only">{g.text}</span><span aria-hidden="true"><TagText text={g.text} /></span>
         </button>
         {n.total > 0 && <span className="mono shrink-0 text-[10px] tabular-nums text-[var(--muted-foreground)]" title="tasks done / nested">{n.done}/{n.total}</span>}
+        {on && <span className="mono shrink-0 text-[10px] text-[var(--accent)]" aria-hidden="true">◎</span>}
         <span className={ops}>
+          <button type="button" aria-pressed={on} className={op} aria-label="Focus nested work" title="Show only the Next and Now work nested under this goal"
+            onClick={() => setFocus({ ...focus, [key]: on ? null : g.id })}>◎</button>
+          {up && <button type="button" disabled={busy} className={op} aria-label={`Move goal up: ${g.text}`} onClick={() => void swap(s.id, q, g, up)}>↑</button>}
+          {down && <button type="button" disabled={busy} className={op} aria-label={`Move goal down: ${g.text}`} onClick={() => void swap(s.id, q, g, down)}>↓</button>}
           <button type="button" disabled={busy} className={op} aria-label={`To Next: ${g.text}`} title={`A ${monthTag(thisMonth)} milestone nested under this goal`}
             onClick={() => void addTo(s.id, row, "next", g.text, { month: thisMonth, goal: g.id })}>→ Next</button>
           <button type="button" disabled={busy} className={op} aria-label={`Edit goal: ${g.text}`} onClick={() => setEditing({ key: editKey, text: g.text })}>✎</button>
@@ -323,6 +340,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
                     <span className={ops}>
                       {plain && up && <button type="button" disabled={busy} className={op} aria-label={`Move up: ${item.text}`} onClick={() => reorder(s.id, item, up, "up")}>↑</button>}
                       {plain && down && <button type="button" disabled={busy} className={op} aria-label={`Move down: ${item.text}`} onClick={() => reorder(s.id, item, down, "down")}>↓</button>}
+                      <button type="button" disabled={busy} className={op} aria-label={`To Someday: ${item.text}`} title="Back to Someday (Later)" onClick={() => move(s.id, item, "backlog")}>← Someday</button>
                       <button type="button" disabled={busy} className={op} aria-label={`To Now: ${item.text}`} onClick={() => move(s.id, item, "now")}>→ Now</button>
                     </span>
                   </div>
