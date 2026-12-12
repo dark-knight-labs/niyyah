@@ -25,7 +25,7 @@ test("Progress opens for an account with no schedule: its zone and Sunday, no bl
   await expect(page.getByText("Could not load")).toHaveCount(0);
 });
 
-test("This week: edit the week goal, tick a Now item done, open an undated item on Plan", async ({ page, request }) => {
+test("This week: edit the week goal, tick a Now item done, inspect an undated item", async ({ page, request }) => {
   const key = Date.now().toString(36);
   const text = `Rail item ${key}`;
   const before = (await (await request.get(`${API}/api/v1/vault/objectives`, { headers: headers() })).json()).items.find((i: { stream: string }) => i.stream === "studio");
@@ -34,17 +34,20 @@ test("This week: edit the week goal, tick a Now item done, open an undated item 
   expect((await request.post(`${API}/api/v1/vault/pipeline/studio/items`, { headers: headers(), data: { texts: [text], lane: "now" } })).ok()).toBeTruthy();
 
   await page.goto("/");
-  const rail = page.getByRole("region", { name: "This week" });
-  await expect(rail).toBeVisible();
+  const agenda = page.getByRole("region", { name: "Weekly agenda" });
+  await expect(agenda).toBeVisible();
   // The week goal edits in place.
-  await rail.getByRole("button", { name: `Edit: ${goal}` }).click();
-  await rail.getByRole("textbox", { name: "Edit text" }).fill(`${goal} edited`);
-  await rail.getByRole("textbox", { name: "Edit text" }).press("Enter");
-  await expect(rail.getByRole("button", { name: `Edit: ${goal} edited` })).toBeVisible();
-  // An undated Now item opens on Plan; ticking it moves it to Done and out of the rail.
-  await expect(rail.getByRole("link", { name: text })).toHaveAttribute("href", "/plan?stream=studio");
-  await rail.getByRole("button", { name: `Done: ${text}` }).click();
-  await expect(rail.getByText(text)).toHaveCount(0);
+  await agenda.getByRole("button", { name: `Edit: ${goal}` }).click();
+  await agenda.getByRole("textbox", { name: "Edit text" }).fill(`${goal} edited`);
+  await agenda.getByRole("textbox", { name: "Edit text" }).press("Enter");
+  await expect(agenda.getByRole("button", { name: `Edit: ${goal} edited` })).toBeVisible();
+  // Inspect an undated Now item from its product group, then complete it.
+  await agenda.getByRole("button", { name: `Actions: ${text}` }).click();
+  await page.getByRole("menuitem", { name: "Inspect" }).click();
+  await expect(page.getByTestId("item-inspector-popover")).toContainText("Unscheduled");
+  await page.getByRole("button", { name: "Close details" }).click();
+  await agenda.getByRole("checkbox", { name: `Done: ${text}` }).click();
+  await expect(agenda.getByRole("checkbox", { name: `Done: ${text}` })).toBeChecked();
 
   const pipes = await (await request.get(`${API}/api/v1/vault/pipelines`, { headers: headers() })).json();
   const item = pipes.streams.find((s: { stream: string }) => s.stream === "studio").items.find((i: { text: string }) => i.text === text);

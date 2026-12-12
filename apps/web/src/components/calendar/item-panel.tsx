@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { computePopoverPos, type PopoverAnchor } from "@/components/calendar/grid-popovers";
 import { ItemCard } from "@/components/routine/item-card";
 import { pinOf, Week } from "@/components/routine/week-calendar";
@@ -27,7 +27,9 @@ export function ItemPanel({
   onDuplicate,
   onMoveDay,
 }: {
-  week: Week;
+  week: Pick<Week, "today" | "days" | "selected" | "setPicked" | "pins" | "togglePin"> & {
+    items: ComponentProps<typeof ItemCard>["items"];
+  };
   streams: StreamMeta[];
   tz?: string;
   anchor?: PopoverAnchor | null;
@@ -123,6 +125,7 @@ export function ItemPanel({
         streams={streams}
         items={week.items}
         tz={tz}
+        defaultDay={week.today ?? undefined}
         pinned={week.pins.includes(pinOf(sel))}
         stacked
         onChanged={onChanged}

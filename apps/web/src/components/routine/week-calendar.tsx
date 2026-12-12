@@ -46,10 +46,30 @@ const eventPin = (day: string, e: ItemData) => `e:${e.event_id ?? `${e.title}|${
 const taskPin = (day: string, t: ItemData) => `t:${day}|${t.title}`;
 export const pinOf = (i: ItemData) => (i.kind === "task" ? taskPin(i.day as string, i) : eventPin(i.day as string, i));
 
+export function useCalendarPins() {
+  const [pins, setPins] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    vaultApi.pins().then((p) => live && setPins(p)).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  return {
+    pins,
+    setPins,
+    /** Mark an event or task important (or clear it); shows at once and settles on what the server says. */
+    togglePin: (key: string) => {
+      const pinned = !pins.includes(key);
+      setPins(pinned ? [...pins, key] : pins.filter((k) => k !== key));
+      vaultApi.setPin(key, pinned).then(setPins).catch(() => setPins(pins));
+    },
+  };
+}
+
 /** The configured week around `today`, its items per day (one read of /vault/items), the picked item and the paging that changes it. */
 export function useWeek(today: string | null, refreshKey: number, weekStart = DEFAULT_WEEK_START) {
   const [start, setStart] = useState<string | null>(null);
-  const [pins, setPins] = useState<string[]>([]);
+  const pins = useCalendarPins();
   const [picked, setPicked] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
   const first = start ?? (today ? startOfWeek(today, weekStart) : null);
@@ -70,12 +90,6 @@ export function useWeek(today: string | null, refreshKey: number, weekStart = DE
   /** The picked item, found again in what is shown now (an edit replaces it). */
   const selected = picked ? days.flatMap((d) => byDay[d] ?? []).find((i) => itemRef(i) === picked) ?? null : null;
 
-  useEffect(() => {
-    let live = true;
-    vaultApi.pins().then((p) => live && setPins(p)).catch(() => {});
-    return () => { live = false; };
-  }, []);
-
   return {
     days,
     data,
@@ -88,14 +102,7 @@ export function useWeek(today: string | null, refreshKey: number, weekStart = DE
     showDone,
     setShowDone,
     isThisWeek: first === thisWeek,
-    pins,
-    setPins,
-    /** Mark an event or task important (or clear it); shows at once and settles on what the server says. */
-    togglePin: (key: string) => {
-      const pinned = !pins.includes(key);
-      setPins(pinned ? [...pins, key] : pins.filter((k) => k !== key));
-      vaultApi.setPin(key, pinned).then(setPins).catch(() => setPins(pins));
-    },
+    ...pins,
     go: (n: number) => { setPicked(null); setStart(addDays(first as string, 7 * n)); },
     goToday: () => { setPicked(null); setStart(null); },
     /** Show the week that holds `iso` (the picked item stays when it is already this week). */

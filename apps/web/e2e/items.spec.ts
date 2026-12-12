@@ -557,15 +557,17 @@ test("bar: Day | Week, week headers open the day in the last day style, display 
   await expect(bar(page).getByRole("button", { name: /^View options/ })).not.toHaveAccessibleName(/tag #/);
 });
 
-test("rail on Focus: This week sits on the Focus left rail, mode and stars update from Stash votes, and a goal item ticks", async ({ page }) => {
+test("Focus desk: the weekly agenda holds this week, mode and stars update from Stash votes, and a goal item on the rail ticks", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("[data-desk]")).toBeVisible({ timeout: 30_000 });
-  const rail = page.getByRole("region", { name: "This week" });
-  await expect(rail).toBeVisible();
-  // A01: the undated Now item belongs here; the Next item belongs only on Plan.
-  await expect(rail.getByRole("link", { name: "Wire the router" })).toBeVisible();
-  await expect(rail.getByText("Plan the DNS cutover")).toHaveCount(0);
-  // Goals section of the rail: open a goal with a checklist and tick a line.
+  // B-179: "This week" moved from the left rail to the middle Weekly agenda column.
+  const agenda = page.getByRole("region", { name: "Weekly agenda" });
+  await expect(agenda).toBeVisible();
+  // A01: this week's Now work shows in the agenda; the Next item belongs only on Plan.
+  await expect(agenda.getByText("Wire the router").first()).toBeVisible();
+  await expect(agenda.getByText("Plan the DNS cutover")).toHaveCount(0);
+  // Goals section of the clock rail: open a goal with a checklist and tick a line.
+  const rail = page.getByRole("complementary", { name: "Today's clock" });
   await rail.getByRole("button", { name: /Zero debt/ }).click();
   const line = rail.getByRole("checkbox", { name: /Pay the card/ });
   await expect(line).not.toBeChecked();

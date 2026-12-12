@@ -74,7 +74,7 @@ async function openFocus(page: Page, at: string) {
   await page.clock.setFixedTime(new Date(`${isoIn(0)}T${at}:00+06:00`));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await expect(page.getByRole("listbox", { name: "Today's items" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("region", { name: "Weekly agenda" })).toBeVisible({ timeout: 30_000 });
 }
 
 test("Shift+T timeboxes the picked row into the next free slot; the row and ring show it; Undo takes it off", async ({ page, request }) => {

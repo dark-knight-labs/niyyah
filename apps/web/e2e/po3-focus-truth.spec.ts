@@ -67,7 +67,7 @@ test("after the last work block: the vessel rests, one NEXT row, one number per 
     expect(hatch, "no overflow hatch at rest").toBe(false);
     await expect(page.locator("[data-relief]")).toHaveCount(0);
 
-    const rail = page.getByRole("complementary", { name: "Today's clock and this week" });
+    const rail = page.getByRole("complementary", { name: "Today's clock" });
     await expect(page.getByTestId("next-up")).toHaveCount(1);
     await expect(rail.getByText("Next", { exact: true })).toHaveCount(1);
     const nowCard = page.getByRole("region", { name: "Now" });

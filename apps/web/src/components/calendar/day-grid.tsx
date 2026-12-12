@@ -141,9 +141,19 @@ export function DayGrid({
 
   const scrolledIso = useRef<string | null>(null);
   useEffect(() => {
-    if (!box.current || !ready || scrolledIso.current === cd.iso) return;
-    scrolledIso.current = cd.iso;
-    box.current.scrollTop = smartScrollTop(axis, { nowMin: cd.nowMin, firstMin: firstItemMin, fallbackMin }, box.current.clientHeight || 720);
+    const el = box.current;
+    if (!el || !ready || scrolledIso.current === cd.iso) return;
+    const place = () => {
+      if (!el.clientHeight || scrolledIso.current === cd.iso) return;
+      el.scrollTop = smartScrollTop(axis, { nowMin: cd.nowMin, firstMin: firstItemMin, fallbackMin }, el.clientHeight);
+      scrolledIso.current = cd.iso;
+    };
+    place();
+    if (scrolledIso.current === cd.iso) return;
+    // A tabbed day grid acquires its viewport when the Schedule pane opens.
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [cd.iso, cd.nowMin, ready, axis, firstItemMin, fallbackMin]);
 
   // PO-5: prayer chips in the gutter, nudged off the hour labels (and each other); a label is hidden only when no spot is free.
@@ -306,7 +316,7 @@ export function DayGrid({
         role="group"
         aria-label="Day grid"
       >
-        <div className="relative min-w-[20rem]" style={{ height: axis.totalHeight }}>
+        <div className="relative w-full" style={{ height: axis.totalHeight }}>
           {/* Active hour gridlines & time gutter labels */}
           {axis.visibleHours.map((hr) => {
             const top = axis.minuteToPx(hr * 60);
@@ -390,7 +400,7 @@ export function DayGrid({
                     {height >= 20 && (
                       <div className="max-w-[40%] truncate">
                         <b className="font-semibold text-[var(--foreground)]">{blocks.label(block.block)}</b>
-                        {block.what && <span className="ml-1.5 text-[var(--muted-foreground)]">{block.what}</span>}
+                        {block.what && <span className="ml-1.5 text-[var(--foreground)]">{block.what}</span>}
                       </div>
                     )}
                   </div>
