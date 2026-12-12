@@ -142,8 +142,11 @@ describe("B-166 calendar/focus/habits/stash token contract", () => {
     "../components/routine/week-calendar.tsx",
     "../components/routine/calendar-parts.tsx",
     "../components/routine/item-card.tsx",
-    "../components/routine/this-week.tsx",
-    "../components/desk/focus-desk.tsx",
+    "../components/focus/weekly-agenda.tsx",
+    "../components/focus/goals-summary.tsx",
+    "../components/focus/agenda-row.tsx",
+    "../components/focus/today-schedule.tsx",
+    "../components/focus/focus-desk.tsx",
     "../components/desk/desk-sheets.tsx",
   ];
   it.each(files)("%s uses semantic CSS tokens only (zero hex/rgb/hsl literals)", (file) => {

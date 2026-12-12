@@ -21,9 +21,10 @@ import { fmtDay } from "@/lib/week";
 interface Props {
   item: ItemData;
   streams: StreamMeta[];
-  items: Items;
+  items: Pick<Items, "patch" | "annotate" | "move" | "refetch" | "problem">;
   /** User's schedule timezone so deadlines match Focus Desk. */
   tz?: string;
+  defaultDay?: string;
   pinned: boolean;
   onPin: () => void;
   onClose: () => void;
@@ -139,7 +140,7 @@ function LinkField({ value, onSave }: { value: string | null | undefined; onSave
  * The details card of any item, own task or calendar event: status, weight, stream, tags, sub-tasks and notes for both.
  * An own item also has its title, day, time, link, capture metadata, Duplicate, Archive and Delete; a calendar item's title and time stay its calendar's.
  */
-export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onChanged, onMoved, onMoveDay, onArchive, onDuplicate, stacked = false }: Props) {
+export function ItemCard({ item, streams, items, tz, defaultDay, pinned, onPin, onClose, onChanged, onMoved, onMoveDay, onArchive, onDuplicate, stacked = false }: Props) {
   const [newTag, setNewTag] = useState("");
   const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
   const [duplicating, setDuplicating] = useState(false);
@@ -197,7 +198,7 @@ export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onC
     <section aria-label="Item details" data-kind={item.kind} className={`grid gap-3 border border-[var(--border)] bg-[var(--surface)] p-3 ${stacked ? "grid-cols-[minmax(0,1fr)]" : "mb-2 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"}`}>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2">
         <p className="mono flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
-          <span className="min-w-0 truncate">{own ? "Task" : `Event · ${item.calendar ?? "calendar"}`} · {fmtDay(day, { weekday: "short", day: "numeric", month: "short" })} · {when}</span>
+          <span className="min-w-0 truncate">{own ? "Task" : `Event · ${item.calendar ?? "calendar"}`} · {day ? fmtDay(day, { weekday: "short", day: "numeric", month: "short" }) : "Unscheduled"} · {when}</span>
           <button type="button" onClick={onClose} aria-label="Close details" title="Close" className="grid h-6 w-6 shrink-0 place-items-center hover:bg-[var(--muted)] hover:text-[var(--foreground)]"><X size={14} aria-hidden="true" /></button>
         </p>
         {own
@@ -237,7 +238,7 @@ export function ItemCard({ item, streams, items, tz, pinned, onPin, onClose, onC
                 className="mono min-h-7 w-fit border border-[var(--control-border)] bg-[var(--background)] px-1.5 text-[var(--foreground)]" />
               <div className="flex flex-wrap items-center gap-2">
                 <Segments value={timed ? "timed" : "all"} label="When" options={[{ value: "all", label: "All day" }, { value: "timed", label: "Timed" }]}
-                  onChange={(v) => void (v === "all" ? items.patch(item, { start_min: null, end_min: null }) : items.patch(item, { day, start_min: 9 * 60, end_min: 10 * 60 })).then(after)} />
+                  onChange={(v) => void (v === "all" ? items.patch(item, { start_min: null, end_min: null }) : items.patch(item, { day: day || defaultDay, start_min: 9 * 60, end_min: 10 * 60 })).then(after)} />
                 {timed && <TimeRange key={`${ref}-${item.start_min}-${item.end_min}`} start={item.start_min as number} end={item.end_min as number} onSave={(s, e) => void items.patch(item, { day, start_min: s, end_min: e }).then(after)} />}
               </div>
             </div>

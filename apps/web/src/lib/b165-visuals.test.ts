@@ -184,7 +184,7 @@ describe("Damex tokens only in the B-165 iteration 2 visuals", () => {
   it("the base skin defines the canonical tokens the visuals use", () => {
     for (const t of ["--accent", "--accent-light", "--destructive", "--control-border", "--muted-foreground", "--foreground", "--background", "--surface"]) expect(base.has(t), t).toBe(true);
   });
-  it.each([...files, "components/desk/focus-desk.tsx"])("%s uses no skin-specific token without a fallback", (f) => {
+  it.each([...files, "components/focus/focus-desk.tsx"])("%s uses no skin-specific token without a fallback", (f) => {
     const src = readFileSync(join(__dirname, "..", f), "utf8");
     const own = (t: string) => src.includes(`"${t}"`) || src.includes(`${t}:`);   // a property the component sets itself (e.g. --lw)
     const bare = [...src.matchAll(/var\((--[\w-]+)\s*\)/g)].map((m) => m[1]).filter((t) => !base.has(t) && !own(t));

@@ -80,7 +80,7 @@ async function todays(request: APIRequestContext): Promise<Item[]> {
 }
 
 const desk = (page: Page) => page.locator("[data-desk]");
-const row = (page: Page, title: string) => page.locator("li[data-desk-row]", { hasText: title });
+const row = (page: Page, title: string) => page.locator("li[data-desk-row][data-on-today=true]", { hasText: title });
 async function openDesk(page: Page) {
   await page.goto("/");
   await expect(desk(page)).toBeVisible({ timeout: 30_000 });
@@ -115,11 +115,11 @@ test("weekly bucket: a streamless 'this week' capture lands in This week, and w 
     await expect(page.getByTestId("undo-toast")).toContainText(`This week: ${moved}`);
     await expect.poll(async () => (await find(request, moved))?.target_week).toBe(week);
 
-    // This week is now forward on the Focus left rail — no hidden drawer needed!
-    const bucket = page.getByTestId("week-bucket");
+    // Weekly tasks stay in the agenda after moving off Today.
+    const bucket = page.getByTestId("focus-this-week");
     await expect(bucket).toContainText(captured);
     await expect(bucket).toContainText(moved);
-    // pull one back onto today from the left rail
+    // pull one back onto today from the agenda
     await bucket.getByRole("button", { name: `Today: ${moved}` }).click();
     await expect(row(page, moved)).toBeVisible();
     await expect.poll(async () => (await find(request, moved))?.target_week ?? null).toBeNull();
@@ -142,7 +142,8 @@ test("archive: a archives with Undo, the Archive searches and restores, delete a
     await expect(row(page, a)).toBeVisible();
     await expect.poll(async () => (await find(request, a))?.archived_at ?? null).toBeNull();
 
-    await row(page, a).getByRole("button", { name: `Archive: ${a}` }).click({ force: true });
+    await row(page, a).getByRole("button", { name: `Actions: ${a}` }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
     await expect(row(page, a)).toHaveCount(0);
     await pick(page, b);
     await page.keyboard.press("Backspace");   // plain Backspace archives too (soft)
@@ -344,7 +345,7 @@ test("review r1 history: a swept win stays in the Weekly report; Archive restore
 
 
     await openDesk(page);
-    await expect(page.getByTestId("week-bucket")).not.toContainText(win);
+    await expect(page.getByTestId("focus-this-week")).not.toContainText(win);
 
     await page.goto("/stash?tab=archive");
     const sheet = page.getByTestId("archive-vault");

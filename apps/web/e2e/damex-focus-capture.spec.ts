@@ -75,7 +75,7 @@ async function removeByTitle(request: APIRequestContext, titles: string[]) {
 }
 
 const desk = (page: Page) => page.locator("[data-desk]");
-const row = (page: Page, title: string) => page.locator("li[data-desk-row]", { hasText: title });
+const row = (page: Page, title: string) => page.locator("li[data-desk-row][data-on-today=true]", { hasText: title });
 async function openDesk(page: Page) {
   await page.goto("/");
   await expect(desk(page)).toBeVisible({ timeout: 30_000 });

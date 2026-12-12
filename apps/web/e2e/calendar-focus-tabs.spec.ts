@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * - Full-page Google Calendar on /calendar: zero sidebar, zero HabitsPanel, top-bar Quick Create & "+ Create",
  *   grid click-to-create popover, Event Inspector popover CRUD (edit, archive, delete + 5s Undo),
  *   collapsible sleep hours (default collapsed 26px strips -> expand 24h), zoom in/out (buttons + [/] hotkeys) on Week & Day grids
- * - Ultra-clean Focus tab on /: This Week forward on left rail (+ add & → Today), zero bottom drawers, quiet Stash link
+ * - Ultra-clean Focus tab on /: This Week in the middle agenda (+ add & → Today), zero bottom drawers, quiet Stash link
  * - Consolidated /habits: Today's Habit Check-In Strip + Installing/On Rails/Watching board
  * - Dedicated /stash: Overdue & Carryover, Archived Vault, Daily Log & Evening Votes + Evening Sweep
  * - Desktop 1440px & Mobile 390px zero horizontal overflow, zero console errors, Damex Light & Dark (night)
@@ -270,7 +270,7 @@ test("/calendar: full-page zero distraction, top-bar create, grid click-create, 
   }
 });
 
-test("/: ultra-clean Focus tab with This Week moved forward on left rail and zero bottom clutter", async ({ page, request }) => {
+test("/: ultra-clean Focus tab with This Week moved in the middle agenda and zero bottom clutter", async ({ page, request }) => {
   const weeklyTitle = uniq("Focus Weekly Pull");
   const overdueTitle = uniq("Focus Quiet Overdue");
   const madeOverdue = await addItem(request, { day: isoIn(-2), text: overdueTitle });
@@ -327,16 +327,16 @@ test("/: ultra-clean Focus tab with This Week moved forward on left rail and zer
     await expect(page.getByTestId("overdue-hint")).toContainText("overdue from earlier");
     await expect(page.getByTestId("overdue-hint").getByRole("link", { name: /Stash/ })).toHaveAttribute("href", "/stash?tab=overdue");
 
-    // This Week is forward on the left rail with 1-click "+" add and "→ Today" pull!
+    // This Week is in the middle agenda with 1-click "+" add and "→ Today" pull!
     const thisWeek = page.getByTestId("focus-this-week");
     await expect(thisWeek).toBeVisible();
     const addWeekly = thisWeek.getByRole("textbox", { name: "Add to this week" });
     await addWeekly.fill(weeklyTitle);
     await addWeekly.press("Enter");
-    const bucket = thisWeek.getByTestId("week-bucket");
+    const bucket = thisWeek.locator("[data-week-bucket]", { hasText: weeklyTitle });
     await expect(bucket).toContainText(weeklyTitle);
 
-    // Capture b166-a-focus-clean.png (ultra-clean Focus tab with This Week forward on left rail!)
+    // Capture b166-a-focus-clean.png (ultra-clean Focus tab with This Week in the middle agenda!)
     await shot(page, "b166-a-focus-clean.png", false);
 
     // Pull it straight onto Today in 1 click!
@@ -434,7 +434,8 @@ test("Mac Capture extras: link, deadline_at, tracked_seconds & live timer_starte
     await expect(badRow.locator("a")).toHaveCount(0);
 
     // Triage move + Undo preserves link, deadline_at, tracked_seconds, and timer_started_at!
-    await liveRow.getByRole("button", { name: `Tomorrow: ${liveTitle}` }).click();
+    await liveRow.getByRole("button", { name: `Actions: ${liveTitle}` }).click();
+    await page.getByRole("menuitem", { name: "Tomorrow" }).click();
     await expect(page.getByTestId("undo-toast")).toContainText(`Tomorrow: ${liveTitle}`);
     await page.getByTestId("undo-toast").getByRole("button", { name: /Undo/ }).click();
     await expect(page.locator(`li[data-desk-row="${liveItem.id}"]`)).toBeVisible();

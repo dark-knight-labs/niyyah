@@ -7,23 +7,19 @@ import { ApiError } from "@/lib/api-client";
 import { useBlocks } from "@/lib/blocks";
 import { isAuthenticated } from "@/lib/auth";
 import { vaultApi } from "@/lib/vault-api";
-import type { PipelinesData, QuarterData, VaultDayData, VaultEventsData, VaultGoalsData, VaultObjectivesData } from "@/lib/vault-types";
+import type { PipelinesData, QuarterData, VaultDayData, VaultGoalsData, VaultObjectivesData } from "@/lib/vault-types";
 import { buildPublicPreviewSchedule, dateInTz, hasLocation, nowMinutes, resolveDay, VaultScheduleData } from "@/lib/routine";
 import { useAuth } from "@/hooks/use-auth";
 import { useNow } from "@/hooks/use-now";
 import { resolveTz } from "@/lib/timezone";
 import { TopBar } from "@/components/routine/top-bar";
 import { DayPreview } from "@/components/routine/day-preview";
-import { FocusDesk } from "@/components/desk/focus-desk";
+import { FocusDesk } from "@/components/focus/focus-desk";
 
 const REFRESH_MS = 60_000;
 const EMPTY_KNOWN: ReadonlySet<string> = new Set();
 
-/**
- * Focus (/): the ultra-clean daily execution home page for signed-in owners (Prayer Ring + This Week left rail,
- * serene Today capture, Capacity Vessel & task list). Signed-out visitors see the public 24-hour clock preview.
- * Full calendar now lives on /calendar; Habits on /habits; Overdue/Archive/Log/Votes on /stash.
- */
+/** The signed-in Focus desk and public clock preview share the resolved routine. */
 export default function FocusPage() {
   const { user } = useAuth(false);
   const router = useRouter();
@@ -34,7 +30,6 @@ export default function FocusPage() {
   const [signedOut, setSignedOut] = useState(false);
   const [loading, setLoading] = useState(true);
   const [canEdit, setCanEdit] = useState(false);
-  const [events, setEvents] = useState<VaultEventsData | null>(null);
   const [calendarNote] = useState<string | null>(() => {
     const result = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("calendar");
     if (!result) return null;
@@ -118,11 +113,6 @@ export default function FocusPage() {
     vaultApi.today().then(setToday).catch(() => setToday(null));
   }, [canEdit, dayKey]);
 
-  const loadEvents = useCallback(() => {
-    if (!canEdit || !dayKey) return;
-    vaultApi.events(dayKey).then(setEvents).catch(() => setEvents(null));
-  }, [canEdit, dayKey]);
-
   useEffect(() => {
     if (new URLSearchParams(window.location.search).has("calendar")) {
       window.history.replaceState(null, "", window.location.pathname);
@@ -131,10 +121,9 @@ export default function FocusPage() {
 
   useEffect(() => {
     loadPlanner();
-    loadEvents();
-    const id = setInterval(() => { loadPlanner(); loadEvents(); }, REFRESH_MS);
+    const id = setInterval(loadPlanner, REFRESH_MS);
     return () => clearInterval(id);
-  }, [loadPlanner, loadEvents]);
+  }, [loadPlanner]);
 
   if (loading) {
     return (
@@ -223,7 +212,6 @@ export default function FocusPage() {
               dayKey={dayKey!}
               nowMin={nowMin}
               dateLabel={dateLabel}
-              events={events?.events}
               today={today}
               onToday={setToday}
               quarter={quarter}
