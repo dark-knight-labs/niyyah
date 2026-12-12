@@ -5,30 +5,46 @@ import { Pick } from "@/components/planner/pick";
 import { useBlocks } from "@/lib/blocks";
 import { parseHabit } from "@/lib/habit";
 import { parseDraft } from "@/lib/draft";
+import { ordered } from "@/lib/onething";
+import { hasMonthTag } from "@/lib/plan-assembly";
 import { LANE_FOR, Tab } from "@/lib/plan-model";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
-import { NotebookKind } from "@/lib/vault-types";
+import { NotebookKind, ProductData } from "@/lib/vault-types";
 
 type Kind = NotebookKind | "task" | "habit";
 
 /** The columns a new task can be written into. */
 export type AddColumn = "now" | "next" | "someday";
 
-const COLUMNS: { value: AddColumn; label: string }[] = [
-  { value: "now", label: "Now" },
+/** B-178: the three horizons a task lands in, always one click away. */
+const HORIZONS: { value: AddColumn; label: string }[] = [
+  { value: "now", label: "Now (this week)" },
   { value: "next", label: "Next" },
   { value: "someday", label: "Someday" },
 ];
+const MONTH_TAGS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * The text a task is written with: the picked product as a #tag (unless typed already), and in Next this month's #tag unless a month
+ * is typed (the API turns both into the product and the month label).
+ */
+export function captureText(text: string, column: AddColumn, product: string | null, today: string): string {
+  let out = text;
+  const slug = product?.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  if (product && !new RegExp(`(^|\\s)#${slug}(\\s|$)`, "iu").test(out)) out += ` #${product}`;
+  if (column === "next" && !hasMonthTag(out)) out += ` #${MONTH_TAGS[Number(today.slice(5, 7)) - 1]}`;
+  return out;
+}
 
 /** A request from the table: write a task into this column. `seq` makes the same request twice count as two. */
 export interface AddIntent { column: AddColumn; seq: number }
 
 const KINDS: { id: Kind; label: string }[] = [
+  { id: "task", label: "Task" },
   { id: "idea", label: "Idea" },
   { id: "meeting", label: "Meeting" },
   { id: "blocker", label: "Blocker" },
-  { id: "task", label: "Task" },
   { id: "habit", label: "Habit" },
 ];
 
@@ -44,16 +60,24 @@ interface Props {
   intent?: AddIntent | null;
   /** Saves a habit; resolves true when it was saved. */
   onHabit: (habit: { name: string; block: string; anchor: string; minimum: string; per_week: number }) => Promise<boolean>;
+  /** The products of a stream (the optional Product pick for a task). */
+  productsOf?: (stream: string) => ProductData[];
+  /** Today (YYYY-MM-DD): a task captured into Next gets this month unless a month is typed. */
+  today?: string;
 }
 
-/** One line to write something down: an idea, a meeting, a blocker (into the block's notebook) or tasks (into Someday, or the column you pick). */
-export function CaptureBar({ streams, stream, busy, run, onAdded, onHabit, intent = null }: Props) {
+/**
+ * One line to write something down: tasks by default (into Now this week, Next or Someday, and optionally a product), or an idea, a
+ * meeting, a blocker (into the block's notebook) or a habit. Capture is never blocked: a busy stage queues the task in its Pipeline.
+ */
+export function CaptureBar({ streams, stream, busy, run, onAdded, onHabit, intent = null, productsOf = () => [], today = "" }: Props) {
   const dayBlocks = useBlocks().list.filter((b) => !b.archived);
-  const [kind, setKind] = useState<Kind>("idea");
+  const [kind, setKind] = useState<Kind>("task");
   const [text, setText] = useState("");
   const [target, setTarget] = useState<string | null>(null);
   const [habitBlock, setHabitBlock] = useState<string | null>(null);
-  const [column, setColumn] = useState<AddColumn>("someday");
+  const [column, setColumn] = useState<AddColumn>("now");
+  const [productPick, setProductPick] = useState<Record<string, string>>({});
   const [seenIntent, setSeenIntent] = useState(0);
   // A new request from the table is applied once, while rendering (no effect needed); the line is focused after the paint.
   if (intent && intent.seq !== seenIntent) {
@@ -66,6 +90,8 @@ export function CaptureBar({ streams, stream, busy, run, onAdded, onHabit, inten
   }, [seenIntent]);
   const habitTo = habitBlock ?? dayBlocks[0]?.key ?? "";
   const to = stream ?? target ?? streams[0]?.id ?? "";
+  const products = ordered(productsOf(to));
+  const product = products.some((p) => p.slug === productPick[to]) ? productPick[to] : null;
   const items = kind === "task" ? parseDraft(text) : [];
   const lines = text.split("\n").filter((l) => l.trim());
   const habit = kind === "habit" ? parseHabit(lines[0] ?? "") : null;
@@ -78,7 +104,10 @@ export function CaptureBar({ streams, stream, busy, run, onAdded, onHabit, inten
       return;
     }
     const ok = await run(async () => {
-      if (kind === "task") await vaultApi.addPipelineItems(to, items.map((i) => i.text), LANE_FOR[column], items.map((i) => i.description));
+      if (kind === "task") {
+        const day = today || new Date().toISOString().slice(0, 10);
+        await vaultApi.addPipelineItems(to, items.map((i) => captureText(i.text, column, product, day)), LANE_FOR[column], items.map((i) => i.description));
+      }
       else if (kind !== "habit") await vaultApi.addNotebookEntry(to, kind, lines[0].trim(), lines.slice(1).map((l) => l.trim()).join("\n"));
     });
     if (ok) {
@@ -113,8 +142,19 @@ export function CaptureBar({ streams, stream, busy, run, onAdded, onHabit, inten
         </div>
       )}
       {kind === "task" && (
+        <div role="group" aria-label="Horizon" className="flex border-l border-[var(--border)] max-md:basis-full max-md:border-l-0 max-md:border-t">
+          {HORIZONS.map((h) => (
+            <button key={h.value} type="button" aria-pressed={column === h.value} onClick={() => setColumn(h.value)}
+              className="mono flex min-h-9 flex-1 items-center justify-center whitespace-nowrap border-r border-[var(--border)] px-3 text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--muted)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]">
+              {h.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {kind === "task" && products.length > 0 && (
         <div className="flex items-center border-l border-[var(--border)] px-2 max-md:border-l-0 max-md:border-t">
-          <Pick value={column} label="Add to column" options={COLUMNS} onChange={(v) => setColumn(v as AddColumn)} />
+          <Pick value={product ?? ""} label="Product" options={[{ value: "", label: "No product" }, ...products.map((p) => ({ value: p.slug, label: p.name }))]}
+            onChange={(v) => setProductPick({ ...productPick, [to]: v })} />
         </div>
       )}
       {kind !== "habit" && !stream && streams.length > 1 && (

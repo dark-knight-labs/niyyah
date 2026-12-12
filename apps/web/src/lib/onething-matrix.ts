@@ -4,6 +4,7 @@
  * Someday (quarter goals, this quarter and the next four) -> Next (month milestones) -> Now (work on this, the small domino first).
  */
 import { ProductFilter, boardColumns, dominoFirst, goalProduct, matchesProduct, ordered, somedayNotes } from "@/lib/onething";
+import { quarterSlot, laterGoal } from "@/lib/plan-assembly";
 import { type LabelFilter } from "@/lib/plan-v2";
 import { nextQuarter } from "@/lib/plan-v3";
 import type { ChecklistItemData, NotebookEntryData, PipelineItemData, ProductData } from "@/lib/vault-types";
@@ -64,7 +65,10 @@ export interface MatrixRow {
   goals: Record<string, ChecklistItemData[]>;
   next: PipelineItemData[];
   now: PipelineItemData[];
+  /** Loose Someday tasks: not a queued quarter goal (see `queued`), not nested under an active goal (its drawer holds them). */
   someday: PipelineItemData[];
+  /** B-178: the row's queued quarter goals (Someday tasks naming a quarter of the stack), in lane order. */
+  queued: PipelineItemData[];
   /** Stream-level notebook entries live on the row that holds stream-level work. */
   blockers: NotebookEntryData[];
   notes: NotebookEntryData[];
@@ -92,27 +96,41 @@ export function matrixRows(f: MatrixInput): MatrixRow[] {
     const cols = boardColumns(items, { products, product: filter, goal: null, label, today });
     const goals: Record<string, ChecklistItemData[]> = {};
     for (const q of quarters) goals[q] = linesOf(q).filter((l) => matchesProduct(goalProduct(l, products), filter));
-    return { slug, name, goals, next: cols.next, now: dominoFirst(cols.now, week), someday: cols.someday, blockers: stream ? blockers : [], notes: stream ? notes : [] };
+    // Items filtered by label must not hide a queued goal: those come from the unfiltered Someday of the row.
+    const all = boardColumns(items, { products, product: filter, goal: null, label: "all", today }).someday;
+    const queued = all.filter((i) => { const g = laterGoal(i); return !!g && quarters.includes(g.quarter); });
+    const homes = new Set(quarters.flatMap((q) => quarterSlot(goals[q], queued, q).active?.id ?? []));
+    const someday = cols.someday.filter((i) => !queued.includes(i) && !(i.goal_ref && homes.has(i.goal_ref)));
+    return { slug, name, goals, next: cols.next, now: dominoFirst(cols.now, week), someday, queued, blockers: stream ? blockers : [], notes: stream ? notes : [] };
   };
   if (!products.length) return [row(null, null, "all", true)];
   const rows = ordered(products).map((p) => row(p.slug, p.name, p.slug, false));
   const loose = row("none", "Unassigned", "none", true);
-  const has = loose.next.length + loose.now.length + loose.someday.length + loose.blockers.length + loose.notes.length
+  const has = loose.next.length + loose.now.length + loose.someday.length + loose.queued.length + loose.blockers.length + loose.notes.length
     + quarters.reduce((n, q) => n + loose.goals[q].length, 0);
   return has || f.keepUnassigned ? [...rows, loose] : rows;
 }
 
-/** Quick counts on a product header: goals over the stacked quarters, open Next, open Now. */
-export function rowCounts(r: MatrixRow): { goals: number; next: number; now: number } {
-  return { goals: Object.values(r.goals).reduce((n, g) => n + g.length, 0), next: r.next.length, now: r.now.length };
+/** Quick counts on a product header: open goals over the stacked quarters (queued ones included, done ones not), open Next, open Now. */
+export function rowCounts(r: Pick<MatrixRow, "goals" | "next" | "now"> & { queued?: PipelineItemData[] }): { goals: number; next: number; now: number } {
+  const lines = Object.values(r.goals).flat();
+  const extra = (r.queued ?? []).filter((i) => !lines.some((l) => l.id === laterGoal(i)?.id)).length;
+  return { goals: lines.filter((g) => !g.done).length + extra, next: r.next.length, now: r.now.length };
+}
+
+/** The done goals of a row over the stacked quarters, each with its quarter (hidden behind Done (N) until asked for). */
+export function doneGoals(r: Pick<MatrixRow, "goals">, quarters: string[]): { quarter: string; goal: ChecklistItemData }[] {
+  return quarters.flatMap((q) => (r.goals[q] ?? []).filter((g) => g.done).map((goal) => ({ quarter: q, goal })));
 }
 
 /**
- * The quarters a row shows: all of them (Show empty quarters), or by default only those that hold goals, so a row never lists empty
- * "27'Q2 — add goal" lines; its one "+ Goal" adds to any quarter.
+ * The quarters a row shows: all of them (Show empty quarters), or by default only those holding an open goal (active or queued in
+ * Later), so a row never lists empty "27'Q2 — add goal" lines nor quarters whose goals are all done; its one "+" adds to any quarter.
  */
-export function shownQuarters(r: Pick<MatrixRow, "goals">, quarters: string[], all: boolean): string[] {
-  return all ? quarters : quarters.filter((q) => (r.goals[q]?.length ?? 0) > 0);
+export function shownQuarters(r: Pick<MatrixRow, "goals"> & { queued?: PipelineItemData[] }, quarters: string[], all: boolean): string[] {
+  if (all) return quarters;
+  const queuedQ = new Set((r.queued ?? []).map((i) => laterGoal(i)?.quarter));
+  return quarters.filter((q) => (r.goals[q] ?? []).some((g) => !g.done) || queuedQ.has(q));
 }
 
 /** The product a new item of a row carries: the row's product, none for a stream or the Unassigned row. */

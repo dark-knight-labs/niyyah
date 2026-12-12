@@ -1,10 +1,13 @@
 "use client";
 
 import { Checkbox } from "@/components/routine/checkbox";
+import { NestedWork } from "@/components/planner/nested-work";
 import { DeleteButton, TitleField, chipBtn, ghost, label } from "@/components/planner/work-card";
 import { asLines, goalMonths, moveGoal, patchGoal, removeGoal, reorderGoal } from "@/lib/goal-ops";
-import { ordered } from "@/lib/onething";
+import { goalProduct, ordered } from "@/lib/onething";
 import { monthTag, quarterTag } from "@/lib/onething-matrix";
+import { pullHint } from "@/lib/plan-assembly";
+import { releaseSlot, saveWithout, tickGoal } from "@/lib/plan-assembly-writes";
 import { columnOf, quarterText } from "@/lib/plan-v2";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
@@ -35,8 +38,6 @@ interface Props {
   onDeleted: () => void;
 }
 
-const LANE_TEXT: Record<string, string> = { now: "Now", next: "Next", someday: "Someday" };
-
 /**
  * The Goal Inspector (PO-OWNER-1): one quarter goal of a stream. Rename, done, product, quarter (a move keeps id, text, done and
  * product), order in its quarter, a month milestone in Next nested under it, the work already nested, and delete. Every write goes
@@ -52,14 +53,17 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
   const nested = items.filter((i) => i.goal_ref === goal.id);
   const open = nested.filter((i) => columnOf(i) !== null);
 
-  const tick = () => (quarter === currentQuarter
-    ? run(() => vaultApi.tickStreamItem(stream, "goal", goal.id, !goal.done))
-    : save(quarter, patchGoal(lines, goal.id, { done: !goal.done })));
+  const nextHint = pullHint(items, products, goalProduct(goal, products), "next");
+  const tick = () => run(() => tickGoal(stream, quarter, currentQuarter, linesOf(quarter), goal, products, items));
   const move = (to: string) => {
     const m = moveGoal(lines, asLines(linesOf(to)), goal.id);
     if (!m) return;
     // The target first: a failed second write leaves the goal in both quarters, never in neither.
-    void run(async () => { await vaultApi.setPlanGoals(stream, to, m.to); await vaultApi.setPlanGoals(stream, quarter, m.from); }).then((ok) => ok && onMoved(to));
+    void run(async () => {
+      await releaseSlot(stream, quarter, linesOf(quarter), goal, products, items);
+      await vaultApi.setPlanGoals(stream, to, m.to);
+      await vaultApi.setPlanGoals(stream, quarter, m.from);
+    }).then((ok) => ok && onMoved(to));
   };
   const reorder = (direction: "up" | "down") => {
     const next = reorderGoal(lines, goal.id, direction);
@@ -111,11 +115,11 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
       )}
 
       <div>
-        <span className={label}>Month milestone · adds to Next, nested here</span>
+        <span className={label} title={nextHint}>Month milestone · adds to Next, nested here{nextHint ? " · Next slot occupied" : ""}</span>
         <div role="group" aria-label="Month milestone" className="flex flex-wrap gap-1.5">
           {goalMonths(thisMonth, quarter).map((m) => (
-            <button key={m} type="button" disabled={busy} onClick={() => milestone(m)} className={chipBtn}
-              title={`A ${monthTag(m)} ${m.slice(0, 4)} milestone in Next`} aria-label={`Milestone in ${monthTag(m)} ${m.slice(0, 4)}`}>
+            <button key={m} type="button" disabled={busy || !!nextHint} onClick={() => milestone(m)} className={chipBtn}
+              title={nextHint ?? `A ${monthTag(m)} ${m.slice(0, 4)} milestone in Next`} aria-label={`Milestone in ${monthTag(m)} ${m.slice(0, 4)}`}>
               {monthTag(m)}{m.slice(0, 4) !== thisMonth.slice(0, 4) ? <span className="opacity-60">&apos;{m.slice(2, 4)}</span> : null}
             </button>
           ))}
@@ -124,23 +128,12 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
 
       <div>
         <span className={label}>Nested work · {open.length} open · {nested.length - open.length} done</span>
-        {open.length ? (
-          <ul aria-label="Nested work" className="grid gap-0.5">
-            {open.map((i) => (
-              <li key={i.line}>
-                <button type="button" onClick={() => onOpenItem(i.line)} className="flex w-full min-w-0 items-baseline gap-2 px-1 py-0.5 text-left text-small hover:bg-[var(--muted)]">
-                  <span className="mono w-16 shrink-0 text-[10px] text-[var(--muted-foreground)]">{LANE_TEXT[columnOf(i) ?? ""] ?? ""}{i.label_month ? ` · ${monthTag(i.label_month)}` : ""}</span>
-                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{i.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="text-xs text-[var(--muted-foreground)]">Nothing nested yet. Pick a month above to add the first milestone.</p>}
+        <NestedWork stream={stream} goal={goal} products={products} items={items} today={today} busy={busy} run={run} onOpenItem={onOpenItem} roomy />
       </div>
 
       <div className="flex min-w-0 flex-wrap gap-2">
         <button type="button" disabled={busy} className={ghost} onClick={() => void tick()}>{goal.done ? "Reopen goal" : "Mark reached"}</button>
-        <DeleteButton busy={busy} onDelete={() => void save(quarter, removeGoal(lines, goal.id)).then((ok) => ok && onDeleted())} />
+        <DeleteButton busy={busy} onDelete={() => void run(() => saveWithout(stream, quarter, linesOf(quarter), goal, removeGoal(lines, goal.id), products, items)).then((ok) => ok && onDeleted())} />
       </div>
     </>
   );

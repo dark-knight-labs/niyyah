@@ -190,7 +190,8 @@ function PlanSheet() {
       {lens === "Orbit" || lens === "Treemap" ? <VisualStudio lens={lens} today={today} quarter={quarter} schedule={schedule} onFilter={id=>{pick(id);setLens(home);}}/> : <>
       {(problem || error) && <p role="alert" className="mb-4 border border-[var(--destructive)] px-4 py-2 text-xs text-[var(--destructive)]">{problem ?? error}</p>}
 
-      <CaptureBar streams={streams} stream={stream} busy={busy} run={run}
+      <CaptureBar streams={streams} stream={stream} busy={busy} run={run} today={today}
+        productsOf={(id) => pipelines.streams.find((p) => p.stream === id)?.products ?? []}
         onHabit={async (h) => {
           let added = 0;
           const ok = await runHabits(async () => { const d = await vaultApi.addHabit(h); added = d.habits.length; return d; });

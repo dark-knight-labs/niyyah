@@ -6,6 +6,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page, type Route } from "@playwright/test";
+import { showTask } from "./plan-trays";
 
 const API = (process.env.E2E_API_URL ?? "http://localhost:8017") + "/api/v1";
 const V = `${API}/vault`;
@@ -181,6 +182,8 @@ test("lean ONE Thing Matrix: empty quarters hidden, one quiet + per cell, single
     await next.getByRole("button", { name: "Add to Next in Studio" }).click();
     await next.getByLabel("New Next in Studio").fill(`${MON} - ${nextText} #প্রশ্নবিদ্যা`);
     await next.getByLabel("New Next in Studio").press("Enter");
+    // B-178: WIP=1, so behind an active Next item the new one waits in the collapsed Pipeline
+    await showTask(next, nextText);
     const nextRow = next.locator("[data-task]").filter({ hasText: nextText });
     await expect(nextRow).toContainText(MON);
     await expect(nextRow.locator('[data-tag="প্রশ্নবিদ্যা"]')).toHaveText("#প্রশ্নবিদ্যা");
@@ -192,6 +195,7 @@ test("lean ONE Thing Matrix: empty quarters hidden, one quiet + per cell, single
     await now.getByRole("button", { name: "Add to Now in Studio" }).click();
     await now.getByLabel("New Now in Studio").fill(nowText);
     await now.getByLabel("New Now in Studio").press("Enter");
+    await showTask(now, nowText);
     await expect(now.locator("[data-task]").filter({ hasText: nowText })).toBeVisible();
     await now.getByLabel("New Now in Studio").press("Escape");
 
@@ -202,6 +206,7 @@ test("lean ONE Thing Matrix: empty quarters hidden, one quiet + per cell, single
     const s2 = page.locator('[data-matrix-stream="studio"] [data-matrix-row="stream"]');
     await expect(s2.locator(`[data-quarter="${q2}"]`)).toContainText(`Recommended Books ${t}`);
     expect(await s2.locator("[data-quarter]").count()).toBe(await s2.locator("[data-quarter]:has([data-goal])").count());
+    await showTask(s2.locator('[data-col="now"]'), nowText);
     await expect(s2.locator('[data-col="now"] [data-task]').filter({ hasText: nowText })).toBeVisible();
 
     // Show empty quarters lists the whole stack; Active quarters only is the default again after a toggle back

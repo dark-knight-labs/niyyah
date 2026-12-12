@@ -2,9 +2,12 @@
 
 import { useState } from "react";
 import { Crosshair, Pencil, X } from "lucide-react";
+import { AssemblyTray } from "@/components/planner/assembly-tray";
 import { Checklist } from "@/components/planner/checklist";
+import { QuarterSlot } from "@/components/planner/quarter-slot";
 import { Checkbox } from "@/components/routine/checkbox";
 import { goalProduct, goalProgress, matchesProduct, ordered, type ProductFilter } from "@/lib/onething";
+import { addQuarterGoal, rowSomeday, tickGoal } from "@/lib/plan-assembly-writes";
 import { nestedCount, quarterText } from "@/lib/plan-v2";
 import { deleteWarning } from "@/lib/plan-v3";
 import { StreamMeta } from "@/lib/streams";
@@ -96,13 +99,16 @@ export function StreamGoals({ stream, quarter, currentQuarter, lines, products, 
   const [draft, setDraft] = useState("");
   const [draftProduct, setDraftProduct] = useState("");
   const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const q = quarterText(quarter);
-  const isCurrent = quarter === currentQuarter;
   const progress = goalProgress(lines);
 
-  const asLines = (list: ChecklistItemData[]): ChecklistLine[] => list.map((l) => ({ id: l.id, text: l.text, done: l.done, ...(l.product ? { product: l.product } : {}) }));
   const save = (next: ChecklistLine[]) => run(() => vaultApi.setPlanGoals(stream.id, quarter, next));
-  const tick = (id: string, done: boolean) => (isCurrent ? run(() => vaultApi.tickStreamItem(stream.id, "goal", id, done)) : save(asLines(lines).map((l) => (l.id === id ? { ...l, done } : l))));
+  const tick = (id: string, done: boolean) => {
+    const g = lines.find((l) => l.id === id);
+    if (!g) return Promise.resolve(false);
+    return g.done === done ? Promise.resolve(true) : run(() => tickGoal(stream.id, quarter, currentQuarter, lines, g, products, items));
+  };
 
   function openAdd() {
     setAdding(true);
@@ -112,14 +118,19 @@ export function StreamGoals({ stream, quarter, currentQuarter, lines, products, 
   function addGoal() {
     const text = draft.trim();
     if (!text) return;
-    void save([...asLines(lines), { text, ...(draftProduct ? { product: draftProduct } : {}) }]).then((ok) => { if (ok) { setDraft(""); setAdding(false); } });
+    // B-178: one active goal per quarter and product; a second one waits in Later / Backlog.
+    let queued = false;
+    void run(async () => { queued = (await addQuarterGoal(stream.id, quarter, lines, text, draftProduct || null, products, items)) === "queued"; })
+      .then((ok) => { if (ok) { setDraft(""); setAdding(false); setNotice(queued ? `${q} slot active · queued in Later / Backlog` : null); } });
   }
 
   // Product groups in order, then stream-level goals; a picked product pill keeps only its group.
   const groups = [
     ...ordered(products).map((p) => ({ slug: p.slug as string | null, name: p.name, goals: lines.filter((l) => goalProduct(l, products) === p.slug) })),
     { slug: null, name: products.length ? "Stream-level" : "", goals: lines.filter((l) => goalProduct(l, products) === null) },
-  ].filter((g) => g.goals.length > 0 && matchesProduct(g.slug, product));
+  ].map((g) => ({ ...g, queued: rowSomeday(items, products, g.slug) }))
+    .filter((g) => (g.goals.some((l) => !l.done) || g.queued.length > 0) && matchesProduct(g.slug, product));
+  const done = lines.filter((l) => l.done && matchesProduct(goalProduct(l, products), product));
   const productName = (slug: string | null) => products.find((p) => p.slug === slug)?.name;
 
   return (
@@ -157,32 +168,48 @@ export function StreamGoals({ stream, quarter, currentQuarter, lines, products, 
           {groups.map((g) => (
             <div key={g.slug ?? "none"} data-product-group={g.slug ?? ""} className="min-w-0">
               {g.name && <p className="mono mb-0.5 truncate border-b border-[var(--border)] pb-0.5 text-[var(--muted-foreground)]">{g.name}</p>}
-              {g.goals.map((line) => {
-                const n = nestedCount(items, line.id);
-                const on = focus === line.id;
-                const slug = goalProduct(line, products);
-                return (
-                  <div key={line.id} role="listitem" data-goal={line.id} data-picked={selected === line.id || undefined}
-                    className={`group flex min-h-8 items-center gap-1.5 rounded-md px-1 ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : ""} ${selected === line.id ? "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]" : ""}`}>
-                    <Checkbox checked={line.done} disabled={busy} label={`Goal reached: ${line.text}`} onChange={() => void tick(line.id, !line.done)} />
-                    <button type="button" title="Open the goal" onClick={() => onSelect(line.id)}
-                      className={`min-w-0 flex-1 text-left text-small font-medium leading-snug hover:text-[var(--accent)] ${line.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{line.text}</button>
-                    {slug && g.slug === null && <span className="mono shrink-0 rounded px-1.5 text-[var(--muted-foreground)]">{productName(slug)}</span>}
-                    {n.total > 0 && <span className="mono shrink-0 tabular-nums text-[var(--muted-foreground)]" title="tasks done / nested">{n.done}/{n.total}</span>}
-                    <button type="button" aria-pressed={on} aria-label="Focus nested work" title="Show only the tasks nested under this goal" onClick={() => onFocus(on ? null : line.id)}
-                      className={`grid h-6 w-6 shrink-0 place-items-center ${on ? "text-[var(--accent)]" : "text-[var(--muted-foreground)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100"}`}>
-                      <Crosshair size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
+              <QuarterSlot stream={stream.id} quarter={quarter} product={g.slug} goals={g.goals} lines={lines} items={items} queued={g.queued} busy={busy} run={run}
+                renderGoal={(line) => {
+                  const n = nestedCount(items, line.id);
+                  const on = focus === line.id;
+                  const slug = goalProduct(line, products);
+                  return (
+                    <div key={line.id} role="listitem" data-goal={line.id} data-picked={selected === line.id || undefined}
+                      className={`group flex min-h-8 items-center gap-1.5 rounded-md px-1 ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : ""} ${selected === line.id ? "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]" : ""}`}>
+                      <Checkbox checked={line.done} disabled={busy} label={`Goal reached: ${line.text}`} onChange={() => void tick(line.id, !line.done)} />
+                      <button type="button" title="Open the goal" onClick={() => onSelect(line.id)}
+                        className={`min-w-0 flex-1 text-left text-small font-medium leading-snug hover:text-[var(--accent)] ${line.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{line.text}</button>
+                      {slug && g.slug === null && <span className="mono shrink-0 rounded px-1.5 text-[var(--muted-foreground)]">{productName(slug)}</span>}
+                      {n.total > 0 && <span className="mono shrink-0 tabular-nums text-[var(--muted-foreground)]" title="tasks done / nested">{n.done}/{n.total}</span>}
+                      <button type="button" aria-pressed={on} aria-label="Focus nested work" title="Show only the tasks nested under this goal" onClick={() => onFocus(on ? null : line.id)}
+                        className={`grid h-6 w-6 shrink-0 place-items-center ${on ? "text-[var(--accent)]" : "text-[var(--muted-foreground)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100"}`}>
+                        <Crosshair size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                }} />
             </div>
           ))}
           {lines.length === 0 && <p className="text-xs text-[var(--muted-foreground)]">No {q} goal yet. Name the one outcome this stream owes the quarter.</p>}
-          {lines.length > 0 && groups.length === 0 && <p className="text-xs text-[var(--muted-foreground)]">No goal for this product in {q}.</p>}
+          {lines.length > 0 && groups.length === 0 && done.length === 0 && <p className="text-xs text-[var(--muted-foreground)]">No goal for this product in {q}.</p>}
+          {lines.length > 0 && groups.length === 0 && done.length > 0 && <p className="text-xs text-[var(--muted-foreground)]">Every {q} goal here is reached.</p>}
         </div>
       )}
 
+      {!editing && done.length > 0 && (
+        <div data-done-goals>
+          <AssemblyTray label="Done" count={done.length} name={`Done ${q} goals of ${stream.label}`}>
+            {done.map((line) => (
+              <div key={line.id} data-goal={line.id} data-done className="flex min-h-7 items-center gap-1.5 px-1">
+                <Checkbox checked disabled={busy} label={`Goal reached: ${line.text}`} onChange={() => void tick(line.id, false)} />
+                <button type="button" title="Open the goal" onClick={() => onSelect(line.id)}
+                  className="min-w-0 flex-1 text-left text-small leading-snug text-[var(--muted-foreground)] line-through hover:text-[var(--accent)]">{line.text}</button>
+              </div>
+            ))}
+          </AssemblyTray>
+        </div>
+      )}
+      {notice && <p role="status" className="mono text-[10px] text-[var(--muted-foreground)]">{notice}</p>}
       {adding && (
         <form className="grid gap-1.5" onSubmit={(e) => { e.preventDefault(); addGoal(); }}>
           <div className="flex gap-1.5">
