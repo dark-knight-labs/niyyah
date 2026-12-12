@@ -5,6 +5,7 @@
  * after a reload.
  */
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { showTask } from "./plan-trays";
 
 const API = (process.env.E2E_API_URL ?? "http://localhost:8017") + "/api/v1";
 const V = `${API}/vault`;
@@ -51,14 +52,23 @@ const strip = (g: Goal) => ({ id: g.id, text: g.text, done: g.done, ...(g.produc
 const inspector = (page: Page) => page.locator("aside[data-inspector]");
 const studioBody = (page: Page) => page.locator('[data-matrix-stream="studio"]');
 
-/** Two fresh goals at the end of this quarter's Studio goals; returns them and a restore for the end of the test. */
+/**
+ * Two fresh goals at the end of this quarter's Studio goals, each on a fresh product (B-178: one active goal per quarter and
+ * product, so each is the active goal of its own slot); returns them and a restore for the end of the test.
+ */
 async function seedGoals(request: APIRequestContext) {
   const t = Date.now().toString(36).slice(-5);
   const quarter = (await (await request.get(`${V}/quarter`, { headers: headers() })).json()).quarter as string;
   const q1 = nextQ(quarter);
   const before = { [quarter]: (await goalsIn(request, quarter)).map(strip), [q1]: (await goalsIn(request, q1)).map(strip) };
   const a = `Goal A ${t}`, b = `Goal B ${t}`;
-  await putGoals(request, quarter, [...before[quarter], { text: a, done: false }, { text: b, done: false }]);
+  const slugs: string[] = [];
+  for (const name of [`SLOTA${t}`, `SLOTB${t}`]) {
+    const r = await request.post(`${V}/products`, { headers: headers(), data: { block: "studio", name } });
+    expect(r.ok(), await r.text()).toBe(true);
+    slugs.push(((await r.json()).products as { slug: string; name: string }[]).find((p) => p.name === name)!.slug);
+  }
+  await putGoals(request, quarter, [...before[quarter], { text: a, done: false, product: slugs[0] }, { text: b, done: false, product: slugs[1] }]);
   const now = await goalsIn(request, quarter);
   const A = now.find((g) => g.text === a)!, B = now.find((g) => g.text === b)!;
   return {
@@ -71,6 +81,8 @@ async function seedGoals(request: APIRequestContext) {
           await request.post(`${V}/pipeline/remove`, { headers: headers(), data: { stream: id, line: it.line, hash: it.hash } });
         }
       }
+      const products = (await (await request.get(`${V}/products?block=studio`, { headers: headers() })).json()).products as { id: number; slug: string }[];
+      for (const p of products.filter((x) => slugs.includes(x.slug))) await request.delete(`${V}/products/${p.id}`, { headers: headers() });
     },
   };
 }
@@ -94,7 +106,9 @@ test("every goal opens the Goal Inspector, and a click on another goal or an ite
     await expect(inspector(page).getByRole("textbox", { name: "Title" })).toHaveValue(f.B.text);
     f.A.text = `${f.A.text} edited`;
     // An item click while the goal is open shows the item.
-    const itemText = (await studio(request)).items.find((i) => i.lane === "now")!.text;
+    // B-178: the active Now station of the Studio rows (the rest wait in a collapsed Pipeline)
+    const nowLine = Number(await body.locator('[data-col="now"] [data-station="now"] [data-task]').first().getAttribute("data-task"));
+    const itemText = (await studio(request)).items.find((i) => i.line === nowLine)!.text;
     await body.locator('[data-col="now"] [data-task]').filter({ hasText: itemText }).getByRole("button", { name: itemText, exact: true }).click();
     await expect(inspector(page)).toHaveAttribute("data-inspector", /^item:studio:/);
     await expect(inspector(page).getByRole("textbox", { name: "Title" })).toHaveValue(itemText);
@@ -132,8 +146,10 @@ test("Goal Inspector: move to the next quarter, reorder, month milestone; Next â
     await expect.poll(async () => (await goalsIn(request, f.quarter)).map((g) => g.id).filter((id) => id === f.A.id || id === f.B.id)).toEqual([f.B.id, f.A.id]);
     await page.reload();
     await expect(body.locator(`[data-goal="${f.A.id}"]`)).toBeVisible();
-    const ids = await body.locator(`[data-quarter="${f.quarter}"] [data-goal]`).evaluateAll((els) => els.map((e) => e.getAttribute("data-goal")));
-    expect(ids.indexOf(f.B.id)).toBeLessThan(ids.indexOf(f.A.id));
+    // A and B sit in their own product slots (B-178), so the new order shows in the inspector, not as two lines of one row.
+    await open(f.A);
+    const lines = await goalsIn(request, f.quarter);
+    await expect(inspector(page)).toContainText(`Â· ${lines.findIndex((g) => g.id === f.A.id) + 1} of ${lines.length}`);
 
     // Month milestone: a Next item nested under A, labelled with the month picked.
     await open(f.A);
@@ -144,7 +160,7 @@ test("Goal Inspector: move to the next quarter, reorder, month milestone; Next â
     }).toEqual(["next", f.A.id, true]);
     const made = (await studio(request)).items.find((x) => x.text === f.A.text)!;
     await expect(body.locator(`[data-col="next"] [data-month="${made.label_month}"]`)).toContainText(f.A.text);
-    await expect(inspector(page).getByRole("list", { name: "Nested work" })).toContainText(f.A.text);
+    await expect(inspector(page).getByRole("group", { name: `Nested under ${f.A.text}` })).toContainText(f.A.text);
 
     // Quarter: A moves to next quarter with the same id, text and done; it follows in the inspector.
     await inspector(page).getByRole("group", { name: "Quarter" }).getByRole("button", { name: qTag(f.q1), exact: true }).click();
@@ -163,15 +179,13 @@ test("Goal Inspector: move to the next quarter, reorder, month milestone; Next â
     expect(r.ok(), await r.text()).toBe(true);
     await page.reload();
     const shop = page.locator('[data-matrix-stream="shop"]');
-    const row = shop.locator('[data-col="next"] [data-task]').filter({ hasText: nextText });
+    const row = await showTask(shop.locator('[data-col="next"]'), nextText);
     await row.hover();
     await row.getByRole("button", { name: `To Someday: ${nextText}` }).click();
     await expect.poll(async () => (await stream(request, "shop")).items.find((x) => x.text === nextText)?.lane).toBe("backlog");
     await page.reload();
     await expect(shop.locator('[data-col="next"] [data-task]').filter({ hasText: nextText })).toHaveCount(0);
-    const more = shop.getByRole("button", { name: /^\+\d+ more$/ });
-    if (await more.count()) await more.first().click();
-    await expect(shop.locator("[data-task]").filter({ hasText: nextText })).toContainText(/later/i);
+    await expect(await showTask(shop, nextText)).toContainText(/later/i);
   } finally {
     await f.restore();
   }

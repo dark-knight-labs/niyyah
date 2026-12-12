@@ -16,7 +16,8 @@ import {
 } from "@/lib/onething";
 import { isOpenBlocker } from "@/lib/plan-model";
 import { GoalRef, LabelFilter, columnOf, goalIndex, isLate, labelOf, monthText, monthsOfQuarter, quarterText } from "@/lib/plan-v2";
-import { quarterTabs, tabLabel } from "@/lib/plan-v3";
+import { laterGoal } from "@/lib/plan-assembly";
+import { nextQuarter, quarterTabs, tabLabel } from "@/lib/plan-v3";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
 import { NotebookEntryData, NotebooksData, PipelineItemData, PipelinesData, ProductData, QuarterData } from "@/lib/vault-types";
@@ -153,6 +154,10 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
     const entries = notesOf(s.id);
     const prod = product[s.id] ?? "all";
     const goal = focus[s.id] ?? null;
+    // B-178: a future quarter tab shows only when it holds an open goal (or was opened here); "+" opens the next one.
+    const queuedQ = new Set(items.flatMap((i) => laterGoal(i)?.quarter ?? []));
+    const shownTabs = tabs.tabs.filter((q) => q === current || q === openQ[s.id] || extraQ.includes(q) || queuedQ.has(q) || linesOf(s.id, q).some((g) => !g.done));
+    const plusQ = nextQuarter(shownTabs[shownTabs.length - 1]);
     const shownQ = openQ[s.id] && tabs.tabs.includes(openQ[s.id]) ? openQ[s.id] : current;
     const lines = linesOf(s.id, shownQ);
     const progress = goalProgress(lines);
@@ -167,7 +172,8 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
     const plain = label === "all" && !goal && prod === "all";
     const filtered = (p: ProductFilter) => {
       const cols = boardColumns(items, { products, product: p, goal, label, today });
-      return { ...cols, now: dominoFirst(cols.now, week) };
+      // A queued quarter goal lives in the goals' Later / Backlog, not among the Someday tasks.
+      return { ...cols, now: dominoFirst(cols.now, week), someday: cols.someday.filter((i) => !laterGoal(i)) };
     };
     const pills: [ProductFilter, string][] = [["all", "All"], ...ordered(products).map((p): [ProductFilter, string] => [p.slug, p.name]), ...(products.length ? [["none", "Unassigned"] as [ProductFilter, string]] : [])];
 
@@ -177,9 +183,9 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
           <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden="true" />
           <h3 className="font-serif text-[1.3rem] font-medium leading-tight">{s.label}</h3>
           <span role="group" aria-label={`Quarter of ${s.label}`} className="flex flex-wrap gap-1">
-            {tabs.tabs.map((q) => <button key={q} type="button" aria-pressed={shownQ === q} onClick={() => setOpenQ({ ...openQ, [s.id]: q })} className={pill}>{tabLabel(q, current)}</button>)}
-            <button type="button" aria-label={`Add quarter ${quarterText(tabs.plus)}`} title={`Open ${quarterText(tabs.plus)}`}
-              onClick={() => { setExtraQ([...extraQ, tabs.plus]); setOpenQ({ ...openQ, [s.id]: tabs.plus }); }} className={pill}>+</button>
+            {shownTabs.map((q) => <button key={q} type="button" aria-pressed={shownQ === q} onClick={() => setOpenQ({ ...openQ, [s.id]: q })} className={pill}>{tabLabel(q, current)}</button>)}
+            <button type="button" aria-label={`Add quarter ${quarterText(plusQ)}`} title={`Open ${quarterText(plusQ)}`}
+              onClick={() => { setExtraQ([...extraQ, plusQ]); setOpenQ({ ...openQ, [s.id]: plusQ }); }} className={pill}>+</button>
           </span>
           <span className="mono inline-flex items-center gap-1.5 text-[var(--muted-foreground)]" title={`${quarterText(shownQ)} goals reached`}>
             goals <b className="font-medium tabular-nums text-[var(--foreground)]">{progress.done}/{progress.total}</b>

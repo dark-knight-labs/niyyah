@@ -44,6 +44,21 @@ const row = (page: Page, text: string) => page.locator("[data-task]").filter({ h
 const cell = (page: Page, col: "now" | "next" | "someday") => page.locator(`[data-block="studio"] [data-col="${col}"]`);
 const open = async (page: Page) => { await page.goto("/plan"); await expect(page.getByTestId("plan-streams")).toBeVisible(); };
 
+/** B-178: one active goal per quarter and product. A new product gives the test goal a free slot (Studio's stream-level slot holds Ship DNS). */
+async function freshProduct(request: APIRequestContext): Promise<string> {
+  const name = uniq("Slot").replace(/[^A-Za-z0-9]/g, "");
+  const r = await request.post(`${API}/api/v1/vault/products`, { headers: headers(), data: { block: "studio", name } });
+  expect(r.ok()).toBeTruthy();
+  return name;
+}
+async function addSlotGoal(page: Page, product: string, goal: string) {
+  const block = page.locator('[data-block="studio"]');
+  await block.getByRole("button", { name: /^\+ Q\d'\d\d goal$/ }).click();
+  await block.getByRole("textbox", { name: /^New Q\d'\d\d goal/ }).fill(goal);
+  await block.getByRole("group", { name: "Product of the new goal" }).getByRole("button", { name: product }).click();
+  await block.getByRole("button", { name: "Add", exact: true }).first().click();
+}
+
 test("a section per stream: quarter goals, then Now, Next and Someday, under the ONE Thing banner", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("region", { name: "Map" })).toHaveCount(0);       // the old Horizons map is gone
@@ -75,11 +90,10 @@ test("a section per stream: quarter goals, then Now, Next and Someday, under the
 test("a goal can be added, a task nested under it, and focus mode dims the rest", async ({ page, request }) => {
   const nested = uniq("Nested task"), loose = uniq("Loose task"), goal = uniq("Goal");
   await addTasks(request, [nested, loose]);
+  const product = await freshProduct(request);
   await open(page);
   const block = page.locator('[data-block="studio"]');
-  await block.getByRole("button", { name: /^\+ Q\d'\d\d goal$/ }).click();
-  await block.getByRole("textbox", { name: /^New Q\d'\d\d goal/ }).fill(goal);
-  await block.getByRole("button", { name: "Add", exact: true }).click();
+  await addSlotGoal(page, product, goal);
   await expect(block.getByRole("button", { name: goal })).toBeVisible();
   await row(page, nested).getByRole("button", { name: nested, exact: true }).click();
   const card = page.getByRole("complementary", { name: "Item" });
@@ -215,11 +229,11 @@ test("an open blocker is flagged in the block cell and listed first in Someday, 
 test("goal lines can be renamed and removed; a task under a removed goal says so", async ({ page, request }) => {
   const t = uniq("Orphan task"), goal = uniq("Short lived");
   await addTasks(request, [t]);
+  const product = await freshProduct(request);
   await open(page);
   const block = page.locator('[data-block="studio"]');
-  await block.getByRole("button", { name: /^\+ Q\d'\d\d goal$/ }).click();
-  await block.getByRole("textbox", { name: /^New Q\d'\d\d goal/ }).fill(goal);
-  await block.getByRole("button", { name: "Add", exact: true }).click();
+  await addSlotGoal(page, product, goal);
+  await expect(block.getByRole("button", { name: goal })).toBeVisible();
   await row(page, t).getByRole("button", { name: t, exact: true }).click();
   await page.getByRole("group", { name: "Goal" }).getByRole("button", { name: new RegExp(goal) }).click();
   await expect(cell(page, "now").getByText(`↳ ${goal}`)).toBeVisible();
@@ -276,16 +290,16 @@ test("add to column: the column plus writes a new task inline into Now, Next or 
     await page.keyboard.press("Enter");
     await expect(cell(page, col).locator("[data-task]").filter({ hasText: t })).toBeVisible();
   }
-  // Task + the "Add to column" pick also works without the plus, and an untouched Task add still lands in Someday.
+  // B-178: Task is the default kind and Now (this week) the default horizon, so an untouched add lands in Now.
   await page.reload();
   await expect(table).toBeVisible();
   await page.locator('select[aria-label="Block"]').selectOption("studio");
   const d = uniq("Default add");
-  await page.getByRole("button", { name: "Task", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Add to column" })).toContainText("Someday");
+  await expect(page.getByRole("button", { name: "Task", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now (this week)" })).toHaveAttribute("aria-pressed", "true");
   await page.locator("#plan-capture").fill(d);
   await page.keyboard.press("Enter");
-  await expect(cell(page, "someday").locator("[data-task]").filter({ hasText: d })).toBeVisible();
+  await expect(cell(page, "now").locator("[data-task]").filter({ hasText: d })).toBeVisible();
 });
 
 test("add to column: a column over its cap opens so the new row is visible", async ({ page, request }) => {

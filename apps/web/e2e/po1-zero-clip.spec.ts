@@ -5,6 +5,7 @@
  * and the phone tab bar keeps each label inside its own tab.
  */
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { showTask } from "./plan-trays";
 
 const API = (process.env.E2E_API_URL ?? "http://localhost:8017") + "/api/v1";
 const V = `${API}/vault`;
@@ -85,7 +86,8 @@ test("Matrix Now and Next titles are not cut at 1024 or 1440; the row actions fl
       await page.goto("/plan");
       await expect(page.getByTestId("plan-matrix")).toBeVisible();
       for (const [text, col] of [[nowText, "now"], [nextText, "next"]] as const) {
-        const row = page.locator(`[data-col="${col}"] [data-task]`).filter({ hasText: text });
+        // B-178: behind the active station the item may wait in the collapsed Pipeline
+        const row = await showTask(page.locator(`[data-col="${col}"]`), text);
         await expect(row).toBeVisible();
         const title = row.getByRole("button", { name: text, exact: true });
         expect(await clipped(title), `${col} title cut at ${width}px`).toBeLessThanOrEqual(0);
@@ -114,7 +116,7 @@ test("Matrix Now and Next titles are not cut at 1024 or 1440; the row actions fl
     // Touch widths keep the actions visible in the row.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/plan");
-    const row = page.locator('[data-col="now"] [data-task]').filter({ hasText: nowText });
+    const row = await showTask(page.locator('[data-col="now"]'), nowText);
     await expect(row.getByRole("button", { name: `Back to Next: ${nowText}` }).locator("xpath=..")).toHaveCSS("opacity", "1");
     expect(await clipped(row.getByRole("button", { name: nowText, exact: true })), "now title cut at 390px").toBeLessThanOrEqual(0);
   } finally {

@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { openLater } from "./plan-trays";
 
 /**
  * Plan v3 in a browser against the real seeded API (the sample account: block "Studio", one quarter goal "Ship DNS").
@@ -95,8 +96,11 @@ test("quarter tabs: this and next quarter, a goal added to the next one, + opens
   await open(page);
   const tabs = block(page).getByRole("group", { name: "Quarter of Studio" });
   await expect(tabs.getByRole("button", { name: thisQ, exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(tabs.getByRole("button", { name: `${nextQ} · next` })).toBeVisible();
-  await tabs.getByRole("button", { name: `${nextQ} · next` }).click();
+  // B-178: an empty future quarter shows no tab; "+" opens it
+  const nextTab = tabs.getByRole("button", { name: `${nextQ} · next` });
+  if (!(await nextTab.count())) await tabs.getByRole("button", { name: `Add quarter ${nextQ}` }).click();
+  await nextTab.click();
+  await expect(nextTab).toHaveAttribute("aria-pressed", "true");
   await expect(block(page).getByRole("button", { name: `+ ${nextQ} goal` })).toBeVisible();
   await expect(block(page).getByText(`No ${nextQ} goal yet.`)).toBeVisible().catch(() => undefined);
   await block(page).getByRole("button", { name: `+ ${nextQ} goal` }).click();
@@ -161,7 +165,8 @@ test("products: add, tag a goal and a task, rename, delete with a warning", asyn
   await b.getByRole("button", { name: "Edit goals of Studio" }).click();
   await b.getByLabel(`Product of ${goal}`).selectOption("");
   await b.getByRole("button", { name: "Done editing goals" }).click();
-  await expect(b.locator('[data-product-group=""]').filter({ hasText: goal })).toBeVisible();
+  // B-178: the stream-level slot already has its active goal, so this one waits in Later / Backlog
+  await expect(async () => { await openLater(b); await expect(b.locator('[data-product-group=""]').filter({ hasText: goal })).toBeVisible({ timeout: 1000 }); }).toPass();
   await b.getByRole("button", { name: "Edit goals of Studio" }).click();
   await b.getByLabel(`Product of ${goal}`).selectOption({ label: router });
   await b.getByRole("button", { name: "Done editing goals" }).click();
@@ -180,7 +185,7 @@ test("products: add, tag a goal and a task, rename, delete with a warning", asyn
   await b.getByRole("button", { name: `Delete ${renamed}` }).click();
   await b.getByRole("button", { name: "Delete product" }).click();
   await expect(b.locator("[data-product]").filter({ hasText: renamed })).toHaveCount(0);
-  await expect(b.getByText(goal, { exact: true })).toBeVisible();
+  await expect(async () => { await openLater(b); await expect(b.getByText(goal, { exact: true })).toBeVisible({ timeout: 1000 }); }).toPass();
   await expect(row(page, task)).toBeVisible();
   expect((await tagged()).map((t) => t.toLowerCase())).not.toContain(renamed.toLowerCase());
 });
@@ -193,7 +198,8 @@ test("Plan is goals and Now · Next · Someday only: habits live on /habits, and
   await addTasks(request, [task]);   // Now has no cap, so the row is on screen however many tasks earlier tests left
   await open(page);
   const b = block(page);
-  await expect(b.locator(`[data-goal="${goalId}"]`)).toBeVisible();
+  // B-178: one active goal per quarter; a second stream-level goal waits in Later / Backlog
+  await expect(async () => { await openLater(b); await expect(b.locator(`[data-goal="${goalId}"], [data-later-goal="${goalId}"]`)).toBeVisible({ timeout: 1000 }); }).toPass();
   await expect(b.locator("[data-habit], [data-habit-week], [data-habits-loose]")).toHaveCount(0);
   await expect(b.getByText(habitName)).toHaveCount(0);
   // Make it a habit: asks, then the task is gone from the plan and the habit is on /habits
