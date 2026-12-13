@@ -16,16 +16,18 @@ interface Props {
   disabled?: boolean;
   /** Draws the trigger in the warning colour (an item with no checkpoint for too long). */
   warn?: boolean;
+  /** Compact height and typography for dense utility strips. */
+  compact?: boolean;
   className?: string;
 }
 
 /** The app's one dropdown: a square mono trigger and a hairline menu, in place of the browser's own select. */
-export function Pick({ value, options, onChange, label, placeholder = "Choose", disabled, warn, className = "" }: Props) {
+export function Pick({ value, options, onChange, label, placeholder = "Choose", disabled, warn, compact = false, className = "" }: Props) {
   const current = options.find((o) => o.value === value);
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger disabled={disabled} aria-label={label} title={label}
-        className={`mono inline-flex h-8 max-w-full items-center justify-between gap-2 border bg-[var(--surface)] px-2.5 hover:bg-[var(--muted)] disabled:opacity-50 data-[state=open]:bg-[var(--muted)] ${warn ? "border-[var(--warn)] text-[var(--warn)]" : "border-[var(--rule)] text-[var(--foreground)]"} ${className}`}>
+        className={`mono inline-flex max-w-full items-center justify-between gap-1.5 border bg-[var(--surface)] hover:bg-[var(--muted)] disabled:opacity-50 data-[state=open]:bg-[var(--muted)] ${compact ? "h-7 rounded px-2 text-[11px]" : "h-8 gap-2 px-2.5"} ${warn ? "border-[var(--warn)] text-[var(--warn)]" : "border-[var(--rule)] text-[var(--foreground)]"} ${className}`}>
         <span className="min-w-0 truncate">{current?.label ?? placeholder}</span>
         <ChevronDown size={13} aria-hidden="true" className="shrink-0 text-[var(--muted-foreground)]" />
       </DropdownMenu.Trigger>

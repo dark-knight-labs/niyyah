@@ -51,7 +51,7 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
   const goalText = `Edge goal ${t}`, janText = `Edge plan ${t}`;
   const quarter = (await (await request.get(`${V}/quarter`, { headers: headers() })).json()).quarter as string;
   const q1 = nextQ(quarter);
-  const quarters = [quarter, q1, nextQ(q1), nextQ(nextQ(q1)), nextQ(nextQ(nextQ(q1)))];
+  const quarters = [quarter, q1, nextQ(q1), nextQ(nextQ(q1))];
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
   const thisMonth = today.slice(0, 7);
   const jan = `${Number(today.slice(0, 4)) + (today.slice(5, 7) === "01" ? 0 : 1)}-01`;
@@ -65,7 +65,7 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     const matrix = page.getByRole("table", { name: "ONE Thing Matrix" });
     await expect(matrix).toBeVisible();
     await expect(matrix.locator("thead th")).toHaveText([/^Stream$/, /^Someday/, /^Next/, /^Now/]);
-    await expect(matrix.locator("thead")).toContainText(`${qTag(quarters[0])} → ${qTag(quarters[4])}`);
+    await expect(matrix.locator("thead")).toContainText(`${qTag(quarters[0])} → ${qTag(quarters[3])}`);
     // B-167: a stream with no products is one row, and it lists only the quarters that hold goals (no empty "add goal" lines)
     const s = matrix.locator('[data-matrix-stream="studio"]');
     await expect(s).toBeVisible();
@@ -146,7 +146,7 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     await expect(row2.locator(`[data-col="next"] [data-month="${jan}"]`)).toContainText(janText);
     await expect(row2.locator("[data-row-counts]")).toHaveText("1 goal · 1 next · 1 now");
 
-    // Show empty quarters lists all five; Active quarters only (the default) goes back to the one with a goal
+    // Show empty quarters lists all four (current + 3 next); Active quarters only (the default) goes back to the one with a goal
     await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Show empty quarters" }).click();
     await expect(row2.locator("[data-quarter]")).toHaveText(quarters.map((q) => new RegExp(`^${qTag(q)}`)));
     await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Active quarters only" }).click();

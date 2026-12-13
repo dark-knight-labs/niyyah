@@ -66,10 +66,12 @@ interface ItemProps {
   products?: ProductData[];
   /** Turn the task into a habit (it is deleted); the Plan then opens the habit. Leave out where there is no habit board. */
   onMakeHabit?: (item: ItemRow["item"]) => Promise<void>;
+  /** Convert the task into an open notebook blocker in the same stream and delete the task. */
+  onMakeBlocker?: (item: ItemRow["item"]) => Promise<void>;
 }
 
 /** The detail card of one pipeline item: rename, details, status, goal, label, what it waits on, tags, and the actions. */
-export function ItemCard({ row, meta, months, goals, blockers, week, busy, run, products = [], onMakeHabit }: ItemProps) {
+export function ItemCard({ row, meta, months, goals, blockers, week, busy, run, products = [], onMakeHabit, onMakeBlocker }: ItemProps) {
   const { item } = row;
   const stream = row.stream;
   const [newTag, setNewTag] = useState("");
@@ -202,19 +204,31 @@ export function ItemCard({ row, meta, months, goals, blockers, week, busy, run, 
             <button type="button" className="mono text-[var(--muted-foreground)] hover:underline" onClick={() => setHabitAsk(false)}>Cancel</button>
           </span>
         ) : <button type="button" disabled={busy} className={ghost} onClick={() => setHabitAsk(true)}>↻ Make it a habit</button>)}
+        {onMakeBlocker && item.lane !== "done" && (
+          <button type="button" disabled={busy} className={ghost} title="Turn this task into an open blocker in this stream"
+            onClick={() => void onMakeBlocker(item)}>⚠ Convert to blocker</button>
+        )}
         <DeleteButton busy={busy} onDelete={() => void run(() => vaultApi.removePipelineItem(stream, item))} />
       </div>
     </>
   );
 }
 
-interface NoteProps { row: NoteRow; meta: StreamMeta; busy: boolean; run: Run }
+interface NoteProps {
+  row: NoteRow;
+  meta: StreamMeta;
+  busy: boolean;
+  run: Run;
+  /** Convert a blocker into a pipeline task in the chosen lane and remove the blocker. */
+  onToTask?: (entry: NotebookEntryData, lane: "now" | "next" | "backlog") => Promise<void>;
+}
 
-/** The detail card of one notebook entry: edit it, clear a blocker, promote an idea or a meeting to Someday, delete it. */
-export function NoteCard({ row, meta, busy, run }: NoteProps) {
+/** The detail card of one notebook entry: edit it, clear or convert a blocker, promote an idea or a meeting to Someday, delete it. */
+export function NoteCard({ row, meta, busy, run, onToTask }: NoteProps) {
   const { entry } = row;
   const stream = row.stream;
   const [promoted, setPromoted] = useState(false);
+  const [taskLane, setTaskLane] = useState<"now" | "next" | "backlog">("next");
   const blocker = entry.kind === "blocker";
   return (
     <>
@@ -230,6 +244,20 @@ export function NoteCard({ row, meta, busy, run }: NoteProps) {
           <Checkbox checked={!isOpenBlocker(entry)} disabled={busy} label={`Cleared: ${entry.title}`} onChange={() => void run(() => vaultApi.setBlocker(stream, entry, !entry.open))} />
           Cleared
         </label>
+      )}
+      {blocker && onToTask && (
+        <div>
+          <span className={label}>Convert to task</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div role="group" aria-label="Target lane" className="inline-flex border border-[var(--rule)]">
+              {([["now", "Now"], ["next", "Next"], ["backlog", "Someday"]] as const).map(([l, name]) => (
+                <button key={l} type="button" disabled={busy} aria-pressed={taskLane === l} onClick={() => setTaskLane(l)}
+                  className="mono min-h-8 border-r border-[var(--rule)] px-2.5 text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--muted)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]">{name}</button>
+              ))}
+            </div>
+            <button type="button" disabled={busy} className={solid} onClick={() => void onToTask(entry, taskLane)}>Convert to task</button>
+          </div>
+        </div>
       )}
       <div className="flex flex-wrap gap-2">
         {!blocker && (

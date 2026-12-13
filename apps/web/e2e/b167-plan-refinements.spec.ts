@@ -209,9 +209,9 @@ test("lean ONE Thing Matrix: empty quarters hidden, one quiet + per cell, single
     await showTask(s2.locator('[data-col="now"]'), nowText);
     await expect(s2.locator('[data-col="now"] [data-task]').filter({ hasText: nowText })).toBeVisible();
 
-    // Show empty quarters lists the whole stack; Active quarters only is the default again after a toggle back
+    // Show empty quarters lists the concise 4-quarter stack (current + 3 next); Active quarters only is the default again after a toggle back
     await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Show empty quarters" }).click();
-    await expect(s2.locator("[data-quarter]")).toHaveCount(5);
+    await expect(s2.locator("[data-quarter]")).toHaveCount(4);
     await page.getByRole("group", { name: "Matrix options" }).getByRole("button", { name: "Active quarters only" }).click();
 
     // no This week grid under Cards either

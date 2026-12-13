@@ -50,8 +50,8 @@ export function moveGoal(from: readonly ChecklistLine[], to: readonly ChecklistL
   return { from: removeGoal(from, id), to: [...to.filter((l) => l.id !== id), line] };
 }
 
-/** The quarters a goal can move to: the current one and the next `ahead`, plus any later quarter already in use, in order. */
-export function goalQuarters(current: string, listed: readonly string[] = [], ahead = 4): string[] {
+/** The quarters a goal can move to: the current one and the next `ahead` (default 3), plus any later quarter already in use, in order. */
+export function goalQuarters(current: string, listed: readonly string[] = [], ahead = 3): string[] {
   const out = [current];
   for (let k = 0; k < ahead; k++) out.push(nextQuarter(out[out.length - 1]));
   return [...new Set([...out, ...listed.filter((q) => q >= current)])].sort();

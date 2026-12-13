@@ -4,7 +4,7 @@
  * Someday (quarter goals, this quarter and the next four) -> Next (month milestones) -> Now (work on this, the small domino first).
  */
 import { ProductFilter, boardColumns, dominoFirst, goalProduct, matchesProduct, ordered, somedayNotes } from "@/lib/onething";
-import { quarterSlot, laterGoal } from "@/lib/plan-assembly";
+import { demotedGoalId, quarterSlot, laterGoal } from "@/lib/plan-assembly";
 import { type LabelFilter } from "@/lib/plan-v2";
 import { nextQuarter } from "@/lib/plan-v3";
 import type { ChecklistItemData, NotebookEntryData, PipelineItemData, ProductData } from "@/lib/vault-types";
@@ -17,11 +17,16 @@ export const quarterTag = (q: string): string => `${q.slice(2, 4)}'${q.slice(5)}
 /** "2026-12" -> "DEC". */
 export const monthTag = (m: string): string => MONTHS[Number(m.slice(5, 7)) - 1] ?? m;
 
-/** The quarters of the Someday stack: the current one and the next four, plus any later quarter the API lists, in order. */
-export function matrixQuarters(current: string, listed: string[] = [], ahead = 4): string[] {
+/** Concise quarter picker window: current quarter plus at most `ahead` (default 3) next quarters. */
+export function quarterWindow(current: string, ahead = 3): string[] {
   const out = [current];
   for (let k = 0; k < ahead; k++) out.push(nextQuarter(out[out.length - 1]));
-  return [...new Set([...out, ...listed.filter((q) => q >= current)])].sort();
+  return out;
+}
+
+/** The quarters of the Someday stack: the current one and the next three, plus any later quarter the API lists, in order. */
+export function matrixQuarters(current: string, listed: string[] = [], ahead = 3): string[] {
+  return [...new Set([...quarterWindow(current, ahead), ...listed.filter((q) => q >= current)])].sort();
 }
 
 /**
@@ -99,7 +104,10 @@ export function matrixRows(f: MatrixInput): MatrixRow[] {
     // Items filtered by label must not hide a queued goal: those come from the unfiltered Someday of the row.
     const all = boardColumns(items, { products, product: filter, goal: null, label: "all", today }).someday;
     const queued = all.filter((i) => { const g = laterGoal(i); return !!g && quarters.includes(g.quarter); });
-    const homes = new Set(quarters.flatMap((q) => quarterSlot(goals[q], queued, q).active?.id ?? []));
+    const homes = new Set([
+      ...quarters.flatMap((q) => quarterSlot(goals[q], queued, q).active?.id ?? []),
+      ...all.flatMap((i) => (!queued.includes(i) ? demotedGoalId(i) ?? [] : [])),
+    ]);
     const someday = cols.someday.filter((i) => !queued.includes(i) && !(i.goal_ref && homes.has(i.goal_ref)));
     return { slug, name, goals, next: cols.next, now: dominoFirst(cols.now, week), someday, queued, blockers: stream ? blockers : [], notes: stream ? notes : [] };
   };
@@ -142,3 +150,13 @@ export const LATER = "later";
 
 /** What the Someday input can write to: each quarter of the stack (current first), then Later (backlog). */
 export const somedayChoices = (quarters: string[]): string[] => [...quarters, LATER];
+
+/** Move a product one place up or down in its block's order, returning the full id list for PUT /vault/products/reorder. */
+export function reorderProductIds(products: readonly ProductData[], id: number, direction: "up" | "down"): number[] | null {
+  const list = ordered([...products]).map((p) => p.id);
+  const at = list.indexOf(id);
+  const to = direction === "up" ? at - 1 : at + 1;
+  if (at < 0 || to < 0 || to >= list.length) return null;
+  [list[at], list[to]] = [list[to], list[at]];
+  return list;
+}

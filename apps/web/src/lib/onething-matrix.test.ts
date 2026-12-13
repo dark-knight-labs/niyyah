@@ -14,13 +14,13 @@ const note = (line: number, extra: Partial<NotebookEntryData> = {}): NotebookEnt
   line, id: `n${line}`, hash: "", kind: "idea", title: "Note " + line, date: null, body: "", open: null, url: null, ...extra,
 });
 const goal = (id: string, product?: string): ChecklistItemData => ({ id, text: "Goal " + id, done: false, ...(product ? { product } : {}) });
-const Q = ["2026-Q4", "2027-Q1", "2027-Q2", "2027-Q3", "2027-Q4"];
+const Q = ["2026-Q4", "2027-Q1", "2027-Q2", "2027-Q3"];
 
 describe("ONE Thing Matrix", () => {
-  it("stacks the current quarter and the next four (26'Q4 -> 27'Q4), plus any later listed quarter", () => {
+  it("stacks the current quarter and the next three (26'Q4 -> 27'Q3), plus any later listed quarter", () => {
     expect(matrixQuarters("2026-Q4")).toEqual(Q);
     expect(matrixQuarters("2026-Q4", ["2026-Q3", "2028-Q2", "2027-Q1"])).toEqual([...Q, "2028-Q2"]);
-    expect(Q.map(quarterTag)).toEqual(["26'Q4", "27'Q1", "27'Q2", "27'Q3", "27'Q4"]);
+    expect(Q.map(quarterTag)).toEqual(["26'Q4", "27'Q1", "27'Q2", "27'Q3"]);
     expect(monthTag("2026-12")).toBe("DEC");
   });
 

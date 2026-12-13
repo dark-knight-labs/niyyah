@@ -1,7 +1,7 @@
-/** B-178 writes behind the assembly line: queue a quarter goal in Later, release a quarter slot, pull a queued goal back. */
-import { asLines } from "./goal-ops";
+/** B-178 & B-180 writes behind the assembly line: queue/move/demote/promote quarter goals and reorder tasks. */
+import { asLines, moveGoal, removeGoal } from "./goal-ops";
 import { goalProduct, productOf } from "./onething";
-import { laterDescription, quarterSlot, type QueuedGoal } from "./plan-assembly";
+import { demotedGoalDescription, demotedGoalId, laterDescription, quarterSlot, type QueuedGoal } from "./plan-assembly";
 import { vaultApi } from "./vault-api";
 import type { ChecklistItemData, ChecklistLine, PipelineItemData, ProductData } from "./vault-types";
 
@@ -68,4 +68,143 @@ export async function pullGoal(stream: string, quarter: string, lines: Checklist
 /** Move a task `steps` places up or down its lane. */
 export async function shiftTask(stream: string, item: PipelineItemData, steps: number) {
   for (let n = 0; n < Math.abs(steps); n++) await vaultApi.reorderPipelineItem(stream, item, steps < 0 ? "up" : "down");
+}
+
+/**
+ * Move an active quarter goal from `fromQ` to `toQ`, preserving id, text, done, product and nested `goal_ref` links.
+ * Respects WIP=1: if `toQ` already has an active goal for `(stream, product)`, parks this goal in `toQ`'s Later / Backlog
+ * while still moving its goal line to `toQ` so nested links remain valid.
+ */
+export async function moveQuarterGoal(
+  stream: string,
+  fromQ: string,
+  toQ: string,
+  fromLines: ChecklistItemData[],
+  toLines: ChecklistItemData[],
+  goal: ChecklistItemData,
+  products: ProductData[],
+  items: PipelineItemData[],
+): Promise<"active" | "queued" | "noop"> {
+  if (fromQ === toQ) return "noop";
+  const moved = moveGoal(asLines(fromLines), asLines(toLines), goal.id);
+  if (!moved) return "noop";
+  const slug = goalProduct(goal, products);
+  const targetMine = toLines.filter((l) => goalProduct(l, products) === slug);
+  const { active: targetActive } = quarterSlot(targetMine, rowSomeday(items, products, slug), toQ);
+  await releaseSlot(stream, fromQ, fromLines, goal, products, items);
+  const queued = !!targetActive && targetActive.id !== goal.id;
+  if (queued) await queueGoal(stream, toQ, goal.text, slug, goal.id);
+  // Target quarter written first: a failed second write leaves a copy, never a loss.
+  await vaultApi.setPlanGoals(stream, toQ, moved.to);
+  await vaultApi.setPlanGoals(stream, fromQ, moved.from);
+  return queued ? "queued" : "active";
+}
+
+/**
+ * Demote a quarter goal out of `fromQ` into plain `Later` (Someday backlog), keeping its product and original goal id
+ * (so any nested `goal_ref` tasks remain intact and re-attach if promoted back to a quarter). Returns the new task id.
+ */
+export async function demoteGoalToLater(
+  stream: string,
+  fromQ: string,
+  fromLines: ChecklistItemData[],
+  goal: ChecklistItemData,
+  products: ProductData[],
+  items: PipelineItemData[],
+): Promise<number | null> {
+  const slug = goalProduct(goal, products);
+  await releaseSlot(stream, fromQ, fromLines, goal, products, items);
+  const made = await vaultApi.addItem({
+    stream,
+    lane: "backlog",
+    text: goal.text,
+    products: slug ? [slug] : [],
+    description: demotedGoalDescription(goal.id),
+  });
+  await vaultApi.setPlanGoals(stream, fromQ, removeGoal(asLines(fromLines), goal.id));
+  return made.id;
+}
+
+/**
+ * Promote a loose `LATER` Someday task into `targetQ` as a goal (WIP=1 aware):
+ * - If the target quarter slot for `(stream, product)` is free: adds the goal to `targetQ` (restoring any preserved id)
+ *   and removes the loose task so there is no duplicate.
+ * - If occupied: converts the loose task in place into a queued goal in `targetQ`'s Later / Backlog.
+ */
+export async function promoteLaterToQuarter(
+  stream: string,
+  targetQ: string,
+  targetLines: ChecklistItemData[],
+  item: PipelineItemData,
+  product: string | null,
+  products: ProductData[],
+  items: PipelineItemData[],
+): Promise<"active" | "queued"> {
+  const preservedId = demotedGoalId(item);
+  const targetMine = targetLines.filter((l) => goalProduct(l, products) === product);
+  const { active: targetActive } = quarterSlot(targetMine, rowSomeday(items, products, product), targetQ);
+  if (targetActive) {
+    const id = preservedId ?? newGoalId();
+    await vaultApi.describePipelineItem(stream, item, laterDescription(targetQ, id, item.text));
+    if (preservedId && items.some((i) => i.goal_ref === preservedId) && !targetLines.some((l) => l.id === preservedId)) {
+      await vaultApi.setPlanGoals(stream, targetQ, [...asLines(targetLines), { id: preservedId, text: item.text, ...(product ? { product } : {}) }]);
+    }
+    return "queued";
+  }
+  const line: ChecklistLine = { ...(preservedId ? { id: preservedId } : {}), text: item.text, ...(product ? { product } : {}) };
+  await vaultApi.setPlanGoals(stream, targetQ, [...asLines(targetLines), line]);
+  await vaultApi.removePipelineItem(stream, item);
+  return "active";
+}
+
+/**
+ * Move a queued goal from `fromQ`'s Later / Backlog to another quarter (`targetQ`) or demote it to plain `Later`.
+ */
+export async function switchQueuedGoal(
+  stream: string,
+  fromQ: string,
+  target: string,
+  fromLines: ChecklistItemData[],
+  toLines: ChecklistItemData[],
+  g: QueuedGoal,
+  product: string | null,
+  products: ProductData[],
+  items: PipelineItemData[],
+): Promise<"active" | "queued" | "later" | "noop"> {
+  if (target === fromQ) return "noop";
+  const inFrom = fromLines.some((l) => l.id === g.id);
+  if (target === "later") {
+    if (g.item) {
+      await vaultApi.describePipelineItem(stream, g.item, demotedGoalDescription(g.id));
+    } else {
+      await vaultApi.addItem({ stream, lane: "backlog", text: g.text, products: product ? [product] : [], description: demotedGoalDescription(g.id) });
+    }
+    if (inFrom) await vaultApi.setPlanGoals(stream, fromQ, removeGoal(asLines(fromLines), g.id));
+    return "later";
+  }
+  const targetMine = toLines.filter((l) => goalProduct(l, products) === product);
+  const { active: targetActive } = quarterSlot(targetMine, rowSomeday(items, products, product), target);
+  if (targetActive) {
+    if (g.item) await vaultApi.describePipelineItem(stream, g.item, laterDescription(target, g.id, g.text));
+    else await queueGoal(stream, target, g.text, product, g.id);
+    if (inFrom) {
+      const moved = moveGoal(asLines(fromLines), asLines(toLines), g.id);
+      if (moved) {
+        await vaultApi.setPlanGoals(stream, target, moved.to);
+        await vaultApi.setPlanGoals(stream, fromQ, moved.from);
+      }
+    }
+    return "queued";
+  }
+  if (inFrom) {
+    const moved = moveGoal(asLines(fromLines), asLines(toLines), g.id);
+    if (moved) {
+      await vaultApi.setPlanGoals(stream, target, moved.to);
+      await vaultApi.setPlanGoals(stream, fromQ, moved.from);
+    }
+  } else {
+    await vaultApi.setPlanGoals(stream, target, [...asLines(toLines), { id: g.id, text: g.text, ...(product ? { product } : {}) }]);
+  }
+  if (g.item) await vaultApi.removePipelineItem(stream, g.item);
+  return "active";
 }

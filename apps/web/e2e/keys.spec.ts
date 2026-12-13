@@ -92,11 +92,11 @@ test("hotkeys plan: 1 2 3 pick a column, n adds there, g s still opens Settings,
   // n adds in the column last pointed at (Now here), and the letters typed after it stay in the line.
   await page.keyboard.press("n");
   await expect(page.locator("#plan-capture")).toBeFocused();
-  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now (this week)" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#plan-capture")).toHaveValue("");
   await page.keyboard.type("n12j");
   await expect(page.locator("#plan-capture")).toHaveValue("n12j");
-  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now (this week)" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
   const added = uniq("Added by n");
   await page.locator("#plan-capture").fill(added);
   await page.keyboard.press("Enter");

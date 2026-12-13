@@ -14,7 +14,7 @@ from app.services import tree_shadow  # noqa: F401  (importing it installs the s
 from app.models.planner import NotebookEntry, Quarter, QuarterStream, Task
 from app.services import planner_products, planner_store
 from app.services.rules import (
-    BLOCKER_ID, FIELD_KEYS, LANES, checklist_from_text, checklist_text, clean_checklist, MAX_DESCRIPTION_CHARS, MAX_OBJECTIVE_CHARS, HASHTAG, MONTHS, PRODUCT, SLUG, clean_entry, clean_products, clean_item, split_tags,
+    BLOCKER_ID, FIELD_KEYS, LANES, MAX_BODY_CHARS, MAX_DESCRIPTION_CHARS, MAX_OBJECTIVE_CHARS, MAX_TITLE_CHARS, checklist_from_text, checklist_text, clean_checklist, HASHTAG, MONTHS, PRODUCT, SLUG, clean_entry, clean_products, clean_item, split_tags,
     make_stream, new_id, one_line_field, quarter_months, validate_field, week_for, weekly_streams,
 )
 
@@ -545,15 +545,22 @@ async def _entry(db, user_id: int, stream: str, entry_id: int) -> NotebookEntry:
     return row
 
 
-async def add_entry(db, user_id: int, stream: str, kind: str, title: str, body: str, today: date) -> None:
-    """A new entry goes first; a blocker starts open."""
+async def add_entry_row(db, user_id: int, stream: str, kind: str, title: str, body: str, today: date) -> NotebookEntry:
+    """A new entry goes first; a blocker starts open. Returns the inserted row."""
     title, body = clean_entry(kind, title, body)
     first = (await db.execute(select(func.min(NotebookEntry.position)).where(
         NotebookEntry.user_id == user_id, NotebookEntry.stream == stream))).scalar()
-    db.add(NotebookEntry(user_id=user_id, stream=stream, ext_id=new_id(), kind=kind, title=title, body=body,
-                         entry_date=today.isoformat(), is_open=True if kind == "blocker" else None,
-                         position=0 if first is None else first - 1))
+    row = NotebookEntry(user_id=user_id, stream=stream, ext_id=new_id(), kind=kind, title=title, body=body,
+                        entry_date=today.isoformat(), is_open=True if kind == "blocker" else None,
+                        position=0 if first is None else first - 1)
+    db.add(row)
     await db.flush()
+    return row
+
+
+async def add_entry(db, user_id: int, stream: str, kind: str, title: str, body: str, today: date) -> None:
+    """A new entry goes first; a blocker starts open."""
+    await add_entry_row(db, user_id, stream, kind, title, body, today)
 
 
 async def set_entry(db, user_id: int, stream: str, entry_id: int, title: str, body: str) -> None:
@@ -570,3 +577,44 @@ async def set_blocker(db, user_id: int, stream: str, entry_id: int, open_: bool)
 
 async def remove_entry(db, user_id: int, stream: str, entry_id: int) -> None:
     await db.delete(await _entry(db, user_id, stream, entry_id))
+
+
+async def blocker_to_task(db, user_id: int, stream: str, entry_id: int, lane: str, today: date) -> Task:
+    """Convert a notebook blocker into a pipeline task in the same stream, clear dangling blocked_by refs, and delete the blocker."""
+    if lane not in ("now", "next", "backlog"):
+        raise ValueError(f"cannot convert blocker to lane '{lane}'")
+    entry = await _entry(db, user_id, stream, entry_id)
+    if entry.kind != "blocker":
+        raise ValueError("only a blocker can be converted to a task")
+    note = (entry.body or "")[:MAX_DESCRIPTION_CHARS]
+    created = (await add_rows(db, user_id, stream, [entry.title], lane, today, [note]))[0]
+    if lane in {"next"} and not created.label_month:
+        created.label_month = f"{today.year}-{today.month:02d}"
+        created.checkpoint = MONTHS[today.month - 1]
+    if entry.ext_id:
+        tasks = (await db.execute(select(Task).where(Task.user_id == user_id, Task.stream == stream))).scalars().all()
+        for t in tasks:
+            if t.blocked_by and entry.ext_id in t.blocked_by:
+                t.blocked_by = [b for b in t.blocked_by if b != entry.ext_id]
+    await db.delete(entry)
+    await db.flush()
+    return created
+
+
+async def task_to_blocker(db, user_id: int, stream: str, item_id: int, today: date, streams, *, week_start: int) -> NotebookEntry:
+    """Convert a pipeline task into an open notebook blocker in the same stream and delete the task, in one transaction."""
+    item = await item_row(db, user_id, stream, item_id)
+    raw_title = " ".join(item.text.split())
+    title = raw_title[:MAX_TITLE_CHARS]
+    body_parts = []
+    if len(raw_title) > MAX_TITLE_CHARS:
+        body_parts.append(raw_title)
+    if item.description:
+        body_parts.append(item.description)
+    body = "\n\n".join(body_parts)[:MAX_BODY_CHARS]
+    entry = await add_entry_row(db, user_id, stream, "blocker", title, body, today)
+    week = week_for(today, week_start)[2]
+    if item.focus_week == week:
+        await update_objective(db, user_id, today, stream, "", None, "", streams, week_start=week_start)
+    await remove_item(db, user_id, stream, item_id)
+    return entry
