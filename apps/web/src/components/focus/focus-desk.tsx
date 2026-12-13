@@ -40,7 +40,7 @@ function typing(target: EventTarget | null): boolean {
   return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || !!el.closest("[role=menu], [role=dialog], [data-shortcut-help]"));
 }
 
-const QUIET_BTN = "mono min-h-8 border border-[var(--control-border)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-40";
+const QUIET_BTN = "mono min-h-7 border border-[var(--control-border)] px-2 text-[var(--foreground)] hover:bg-[var(--background)] disabled:opacity-40";
 
 export interface FocusDeskProps {
   schedule: VaultScheduleData;
@@ -495,11 +495,19 @@ export function FocusDesk(p: FocusDeskProps) {
           <GoalsSummary goals={p.goals} onTick={p.onTickGoal} />
         </aside>
 
-        <section className={`min-w-0 xl:block ${pane === "Schedule" ? "hidden" : pane === "Ring" ? "hidden md:block" : "block"}`} aria-label="Focus desk">
+        <section
+          className={`min-w-0 border border-[var(--border)] bg-[var(--surface)] xl:block ${pane === "Schedule" ? "hidden" : pane === "Ring" ? "hidden md:block" : "block"}`}
+          aria-label="Focus desk"
+        >
           <div className={dim} data-zen-dim="">
-            <div className="eyebrow mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>{dayLabel(dayKey, dayKey)} · {openCount} open · {doneCount} done</span>
-              <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
+            <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-[var(--border)] px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="eyebrow">
+                  {dayLabel(dayKey, dayKey)} · {openCount} open · {doneCount} done
+                </div>
+                <h1 className="mt-0.5 text-sm font-semibold text-[var(--foreground)]">{longDate}</h1>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <button
                   type="button"
                   onClick={() => setSheet("sweep")}
@@ -524,20 +532,21 @@ export function FocusDesk(p: FocusDeskProps) {
                   <span>Stash{overdueCount > 0 ? ` (${overdueCount})` : ""}</span>
                   {uncast && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" title="Evening votes waiting in Stash" data-testid="votes-hint" />}
                 </Link>
-              </span>
-            </div>
+              </div>
+            </header>
 
-            <h1 className="heading-elegant mb-4 text-display">{longDate}</h1>
-            <QuickCaptureBar streams={streams} today={dayKey} weekStart={prefs.weekStart} inputId="desk-capture" />
+            <div className="border-b border-[var(--border)] px-3.5 py-1.5">
+              <QuickCaptureBar streams={streams} today={dayKey} weekStart={prefs.weekStart} inputId="desk-capture" compact />
+            </div>
           </div>
 
           {notice && (
-            <p role="status" data-testid="timebox-notice" className="mt-3 border-l-2 border-[var(--control-border)] pl-3 text-small text-[var(--muted-foreground)]">
+            <p role="status" data-testid="timebox-notice" className="border-b border-[var(--border)] px-3.5 py-1.5 text-xs text-[var(--muted-foreground)] shadow-[inset_2px_0_0_var(--control-border)]">
               {notice}
             </p>
           )}
           {(error || loadError) && (
-            <p role="alert" className="mt-3 border-l-2 border-[var(--destructive)] pl-3 text-small text-[var(--destructive)]">
+            <p role="alert" className="border-b border-[var(--border)] px-3.5 py-1.5 text-xs text-[var(--destructive)] shadow-[inset_2px_0_0_var(--destructive)]">
               {error ?? loadError}
             </p>
           )}
@@ -555,10 +564,10 @@ export function FocusDesk(p: FocusDeskProps) {
               data-relief={reliefIds.has(focusItem.id!) || undefined}
               onMouseEnter={() => setHoverId(focusItem.id)}
               onMouseLeave={() => setHoverId(null)}
-              className={`mt-7 border border-[var(--control-border)] bg-[var(--surface)] px-5 py-4 shadow-[inset_3px_0_0_var(--accent)] ${sel === focusItem.id || picked.has(focusItem.id!) ? "outline outline-2 outline-offset-2 outline-[var(--focus,var(--accent))]" : ""}`}
+              className={`border-b border-[var(--border)] bg-[var(--muted)] px-3.5 py-2.5 shadow-[inset_3px_0_0_var(--accent)] ${sel === focusItem.id || picked.has(focusItem.id!) ? "outline outline-2 -outline-offset-2 outline-[var(--focus,var(--accent))]" : ""}`}
             >
-              <div className="flex items-center justify-between gap-3">
-                <span className="eyebrow">Focus</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="mono text-[var(--muted-foreground)]">Focus</span>
                 <span className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -567,7 +576,7 @@ export function FocusDesk(p: FocusDeskProps) {
                     title="Zen: dim everything else"
                     className={`${QUIET_BTN} inline-flex items-center gap-1.5 aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]`}
                   >
-                    <Moon size={13} aria-hidden="true" />Zen
+                    <Moon size={12} aria-hidden="true" />Zen
                   </button>
                   <button
                     type="button"
@@ -579,15 +588,15 @@ export function FocusDesk(p: FocusDeskProps) {
                   </button>
                 </span>
               </div>
-              <div className="mt-3 flex items-start gap-3">
-                <span className="pt-1.5">
+              <div className="mt-1.5 flex items-start gap-2.5">
+                <span className="pt-0.5">
                   <Checkbox checked={focusItem.done} label={`Done: ${focusItem.title}`} onChange={() => toggleDone(focusItem)} />
                 </span>
                 {editing === focusItem.id
                   ? <EditTitle item={focusItem} onDone={rename} onCancel={() => setEditing(null)} big />
-                  : <p className="min-w-0 flex-1 break-words font-serif text-[1.5rem] leading-tight" onDoubleClick={() => setEditing(focusItem.id)}>{focusItem.title}</p>}
+                  : <p className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-[var(--foreground)]" onDoubleClick={() => setEditing(focusItem.id)}>{focusItem.title}</p>}
               </div>
-              <div className="mt-2 pl-7">
+              <div className="mt-1 pl-6">
                 <Pips item={focusItem} stream={focusItem.stream ? streamInfo.get(focusItem.stream) : undefined} today={dayKey} nowMs={timerNowMs} liveTick={liveTick} tz={prefs.tz} />
               </div>
             </section>
@@ -596,7 +605,7 @@ export function FocusDesk(p: FocusDeskProps) {
           <div className={dim} data-zen-dim="">
             {/* Tiny quiet 1-line link when overdue items exist — the full rollover desk lives on /stash! */}
             {overdueCount > 0 && (
-              <div data-testid="overdue-hint" className="mt-5 flex items-center justify-between border-y border-[var(--border)] py-1.5 text-small">
+              <div data-testid="overdue-hint" className="flex items-center justify-between border-b border-[var(--border)] px-3.5 py-1.5 text-xs">
                 <span className="text-[var(--muted-foreground)]">
                   <b className="font-mono font-semibold text-[var(--foreground)]">{overdueCount}</b> overdue from earlier
                 </span>
@@ -609,13 +618,13 @@ export function FocusDesk(p: FocusDeskProps) {
             {/* Razor-thin Daily Capacity Vessel */}
             {items !== null && <CapacityVessel v={v} hoverId={hoverId} relief={reliefOn} onRelief={() => setRelief((r) => !r)} />}
             {reliefOn && (
-              <p className="mt-1 text-micro text-[var(--muted-foreground)]" data-testid="relief-hint">
+              <p className="border-b border-[var(--border)] px-3.5 py-1.5 text-micro text-[var(--muted-foreground)]" data-testid="relief-hint">
                 Relief: the marked rows are the lightest. Press <kbd className="mono">w</kbd> or <kbd className="mono">1</kbd> on one to make room.
               </p>
             )}
 
             {pickedRows.length > 0 && (
-              <div role="toolbar" aria-label="Selected items" data-testid="batch-bar" className="mt-4 flex flex-wrap items-center gap-1.5 border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2">
+              <div role="toolbar" aria-label="Selected items" data-testid="batch-bar" className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] bg-[var(--muted)] px-3.5 py-1.5">
                 <span className="mono mr-auto text-[var(--foreground)]">{pickedRows.length} selected</span>
                 <button type="button" className={QUIET_BTN} onClick={() => void batch("archive", pickedRows)}>Archive</button>
                 <button type="button" className={QUIET_BTN} onClick={() => void batch("move_week", pickedRows)}>This week</button>

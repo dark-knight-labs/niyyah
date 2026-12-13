@@ -113,8 +113,10 @@ test("Super Objectives banner: mission & vision edit in place, a Super Objective
     await ids.getByLabel("Identity name").fill(name);
     await ids.getByLabel("Super Objective for the new identity").fill(objective);
     await ids.getByRole("button", { name: "Add" }).click();
-    const row = ids.locator("[data-identity]").filter({ hasText: name });
-    await expect(row.locator("[data-identity-objective]")).toHaveText(objective);
+    const added = ids.locator("[data-identity]").filter({ hasText: name });
+    await expect(added.locator("[data-identity-objective]")).toHaveText(objective);
+    // B-182: in edit mode the name sits in a textbox (no text match), so pin the row by its persona id.
+    const row = ids.locator(`[data-identity="${await added.getAttribute("data-identity")}"]`);
     await row.getByRole("button", { name: `Edit Super Objective of ${name}` }).click();
     await row.getByLabel(`Eventually for ${name}`).fill(eventually);
     await row.getByLabel(`Block for ${name}`).selectOption("studio");

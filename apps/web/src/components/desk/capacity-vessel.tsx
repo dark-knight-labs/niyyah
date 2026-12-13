@@ -24,9 +24,9 @@ export function CapacityVessel({ v, hoverId, relief, onRelief }: { v: Vessel; ho
       ? `${v.load} of ${v.capacity} items`
       : `${vesselAmount(v.load, "minutes")} committed · ${vesselAmount(v.capacity, "minutes")} free`;
   return (
-    <div className="mt-6" data-testid="capacity-vessel" data-state={v.state} data-kind={v.kind} data-rest={v.rest ?? undefined}>
-      <div className="mb-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <span className="eyebrow">Capacity</span>
+    <div className="border-b border-[var(--border)] px-3.5 py-2" data-testid="capacity-vessel" data-state={v.state} data-kind={v.kind} data-rest={v.rest ?? undefined}>
+      <div className="mb-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <span className="mono text-[var(--muted-foreground)]">Capacity</span>
         <span className="font-mono text-micro tabular-nums text-[var(--muted-foreground)]">{summary}</span>
         {v.over > 0 && (
           <button type="button" onClick={onRelief} aria-pressed={relief} data-testid="vessel-overflow"
@@ -35,7 +35,7 @@ export function CapacityVessel({ v, hoverId, relief, onRelief }: { v: Vessel; ho
           </button>
         )}
       </div>
-      <div className="relative h-[7px] w-full border border-[var(--control-border)] bg-[var(--paper,var(--background))]" role="meter"
+      <div className="relative h-[6px] w-full border border-[var(--control-border)] bg-[var(--paper,var(--background))]" role="meter"
         aria-label="Today's capacity" aria-valuemin={0} aria-valuemax={scale} aria-valuenow={v.load} aria-valuetext={summary}>
         {v.slices.map((s) => {
           // At rest there is no ceiling: the plan shows as one calm neutral fill, never the overflow hatch.

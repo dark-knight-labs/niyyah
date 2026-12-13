@@ -28,8 +28,6 @@ async def create_block(body: ScheduleBlockCreate, user: User = Depends(get_curre
 
     count_result = await db.execute(select(ScheduleBlock).where(ScheduleBlock.user_id == user.id))
     count = len(count_result.scalars().all())
-    if user.subscription_tier == "free" and count >= 10:
-        raise HTTPException(status_code=403, detail="Free tier limited to 10 schedule blocks")
 
     block = ScheduleBlock(user_id=user.id, order=count, **body.model_dump())
     db.add(block)

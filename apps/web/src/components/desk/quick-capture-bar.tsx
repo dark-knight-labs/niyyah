@@ -38,6 +38,8 @@ interface Props {
   onSaved?: (item: ItemData) => void;
   /** Esc on an empty line. */
   onCancel?: () => void;
+  /** Compact single-line framing for card-embedded strips (Focus desk). */
+  compact?: boolean;
   className?: string;
 }
 
@@ -45,7 +47,7 @@ interface Props {
  * The one-line capture: type, read the pills, press Enter. Typed tokens are read live (lib/quick-capture); the When / Stream / Weight
  * pickers are manual overrides kept apart from the parse, so they never snap back to a typed token, and stay until the line is saved.
  */
-export function QuickCaptureBar({ streams, today, defaultDay, inputId, weekStart = DEFAULT_WEEK_START, autoFocus, onSaved, onCancel, className = "" }: Props) {
+export function QuickCaptureBar({ streams, today, defaultDay, inputId, weekStart = DEFAULT_WEEK_START, autoFocus, onSaved, onCancel, compact = false, className = "" }: Props) {
   const [text, setText] = useState("");
   const [manualOv, setManualOv] = useState<ManualOverrides>({});
   const [busy, setBusy] = useState(false);
@@ -89,7 +91,7 @@ export function QuickCaptureBar({ streams, today, defaultDay, inputId, weekStart
 
   return (
     <div className={`w-full ${className}`} data-quick-capture="">
-      <div className="flex items-center gap-2 border-b border-[var(--control-border)] focus-within:border-[var(--focus,var(--accent))] focus-within:shadow-[0_1px_0_var(--focus,var(--accent))]">
+      <div className={`flex items-center gap-2 ${compact ? "focus-within:shadow-[0_1px_0_var(--focus,var(--accent))]" : "border-b border-[var(--control-border)] focus-within:border-[var(--focus,var(--accent))] focus-within:shadow-[0_1px_0_var(--focus,var(--accent))]"}`}>
         <span className="mono select-none text-[var(--muted-foreground)]" aria-hidden="true">+</span>
         <input id={inputId} value={text} autoFocus={autoFocus} autoComplete="off" spellCheck={false} maxLength={300} readOnly={busy}
           aria-label="Quick capture" aria-describedby={`${inputId}-hint`} placeholder={CAPTURE_PLACEHOLDER}
@@ -103,10 +105,10 @@ export function QuickCaptureBar({ streams, today, defaultDay, inputId, weekStart
               else { e.currentTarget.blur(); onCancel?.(); }
             }
           }}
-          className="min-w-0 flex-1 border-0 bg-transparent py-2.5 text-[0.9375rem] outline-none placeholder:text-[var(--muted-foreground)] focus-visible:outline-none" />
+          className={`min-w-0 flex-1 border-0 bg-transparent text-small outline-none placeholder:text-[var(--muted-foreground)] focus-visible:outline-none ${compact ? "py-1" : "py-2"}`} />
         {active && (
           <button type="button" onClick={() => void save()} disabled={busy}
-            className="mono min-h-8 shrink-0 border border-[var(--control-border)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50">
+            className={`mono shrink-0 border border-[var(--control-border)] px-2 text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50 ${compact ? "min-h-7" : "min-h-8 px-2.5"}`}>
             Add ↵
           </button>
         )}

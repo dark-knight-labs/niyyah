@@ -162,6 +162,10 @@ async def test_super_objective_and_streams(db_client):
     client, today = db_client
     res = await client.put(f"{V}/quarter", json={"text": "  New   objective ", "arabic": ""})
     assert res.status_code == 200 and res.json()["objective"] == "New objective" and res.json()["objective_ar"] == ""
+    cleared = await client.put(f"{V}/quarter", json={"text": "", "arabic": ""})
+    assert cleared.status_code == 200 and cleared.json()["objective"] == "" and cleared.json()["objective_ar"] == ""
+    restored = await client.put(f"{V}/quarter", json={"text": "New objective", "arabic": "هدف"})
+    assert restored.status_code == 200 and restored.json()["objective"] == "New objective" and restored.json()["objective_ar"] == "هدف"
     # Update the seeded checkpoint and add a different one in the same quarter.
     current = MONTHS[today.month - 1]
     other = MONTHS[(today.month - 1) // 3 * 3 + today.month % 3]

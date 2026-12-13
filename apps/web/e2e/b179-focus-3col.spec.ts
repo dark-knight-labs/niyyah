@@ -56,6 +56,7 @@ test("weekly product task timeboxes into both clocks, calendar edits flow back, 
     await page.clock.setFixedTime(new Date(`${today}T09:05:00+06:00`));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    const desk = page.getByRole("region", { name: "Focus desk" });
     const agenda = page.getByRole("region", { name: "Weekly agenda" });
     const rail = page.getByRole("complementary", { name: "Today's clock" });
     const schedule = page.getByRole("region", { name: "Today schedule" });
@@ -65,6 +66,49 @@ test("weekly product task timeboxes into both clocks, calendar edits flow back, 
     await expect(row).toBeVisible();
     await fits(page, [rail, agenda, schedule]);
     await expect(rail.getByTestId("focus-this-week")).toHaveCount(0);
+
+    // B-183: middle column matches right schedule surface framing, top alignment, typography tokens, and root font-size scaling.
+    const deskBox = (await desk.boundingBox())!;
+    const schedBox = (await schedule.boundingBox())!;
+    expect(Math.abs(deskBox.y - schedBox.y)).toBeLessThanOrEqual(2);
+    const alignment = await page.evaluate(() => {
+      const mid = document.querySelector<HTMLElement>("[aria-label='Focus desk']")!;
+      const right = document.querySelector<HTMLElement>("[aria-label='Today schedule']")!;
+      const midTitle = mid.querySelector("h1")!;
+      const rightTitle = right.querySelector("header p")!;
+      const weeklyTitle = mid.querySelector("[aria-label='Weekly agenda'] h2")!;
+      const ms = getComputedStyle(mid);
+      const rs = getComputedStyle(right);
+      const mts = getComputedStyle(midTitle);
+      const rts = getComputedStyle(rightTitle);
+      const wts = getComputedStyle(weeklyTitle);
+      const beforeMid = parseFloat(mts.fontSize);
+      const beforeRight = parseFloat(rts.fontSize);
+      document.documentElement.style.fontSize = "18px";
+      const afterMid = parseFloat(getComputedStyle(midTitle).fontSize);
+      const afterRight = parseFloat(getComputedStyle(rightTitle).fontSize);
+      document.documentElement.style.fontSize = "";
+      return {
+        midBg: ms.backgroundColor,
+        rightBg: rs.backgroundColor,
+        midBorder: ms.borderTopColor,
+        rightBorder: rs.borderTopColor,
+        midFont: mts.fontFamily,
+        rightFont: rts.fontFamily,
+        beforeMid,
+        beforeRight,
+        afterMid,
+        afterRight,
+        weeklySize: parseFloat(wts.fontSize),
+      };
+    });
+    expect(alignment.midBg).toBe(alignment.rightBg);
+    expect(alignment.midBorder).toBe(alignment.rightBorder);
+    expect(alignment.midFont).toBe(alignment.rightFont);
+    expect(alignment.beforeMid).toBe(alignment.beforeRight);
+    expect(alignment.afterMid).toBeGreaterThan(alignment.beforeMid);
+    expect(alignment.afterMid).toBe(alignment.afterRight);
+    expect(alignment.weeklySize).toBeLessThanOrEqual(14);
     const before = Number(await ring.getAttribute("data-events"));
     await row.getByText(title).click();
     await page.keyboard.press("Shift+T");

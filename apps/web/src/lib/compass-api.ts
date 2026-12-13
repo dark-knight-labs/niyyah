@@ -23,10 +23,11 @@ export interface RoleData {
   eventually: string;
   one_thing: string | null;
   arabic_name: string;
+  order?: number;
 }
 
-export type RoleChange = Partial<Pick<RoleData, "name" | "domain" | "eventually" | "one_thing" | "arabic_name" | "stream">>;
-export type RoleCreate = Pick<RoleData, "name"> & Partial<Pick<RoleData, "domain" | "eventually" | "one_thing" | "stream">>;
+export type RoleChange = Partial<Pick<RoleData, "name" | "domain" | "eventually" | "one_thing" | "arabic_name" | "stream" | "color">>;
+export type RoleCreate = Pick<RoleData, "name"> & Partial<Pick<RoleData, "domain" | "eventually" | "one_thing" | "stream" | "color">>;
 
 export interface ValueData {
   id: number;
@@ -43,4 +44,6 @@ export const compassApi = {
   updateRole: (id: number, patch: RoleChange) => api.patch<RoleData>(`/personas/${id}`, patch),
   /** `domain` is required by the API: it defaults to the name. */
   createRole: (body: RoleCreate) => api.post<RoleData>("/personas", { ...body, domain: body.domain?.trim() || body.name }),
+  deleteRole: (id: number) => api.delete<void>(`/personas/${id}`),
+  reorderRoles: (ids: number[]) => api.post<void>("/personas/reorder", { ids }),
 };

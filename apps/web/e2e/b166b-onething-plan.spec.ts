@@ -101,7 +101,7 @@ test("ONE Thing Plan: banner, goals by product, product pills, goal focus, inlin
     await expect(banner).toContainText(/Quarter · Q\d'\d\d/);
     // the Super Objective edits in place
     const next = uniq("Calm, profitable studio");
-    await banner.getByTitle("Edit the Super Objective").click();
+    await banner.getByRole("button", { name: "Edit the Super Objective", exact: true }).click();   // B-182: icon button, labelled by aria-label
     await banner.getByRole("textbox", { name: "Super Objective" }).fill(next);
     await banner.getByRole("button", { name: "Save" }).click();
     await expect(banner.getByRole("heading", { level: 1 })).toContainText(next);
