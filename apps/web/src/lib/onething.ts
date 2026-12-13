@@ -4,7 +4,7 @@
  */
 import { columnOf, matchesLabel, type LabelFilter } from "@/lib/plan-v2";
 import { taskProducts } from "@/lib/plan-v3";
-import type { ChecklistItemData, ItemCreate, NotebookEntryData, PipelineItemData, PipelinesData, ProductData } from "@/lib/vault-types";
+import type { ChecklistItemData, ItemCreate, NotebookEntryData, PipelineItemData, PipelineStreamData, PipelinesData, ProductData, QuarterStreamData } from "@/lib/vault-types";
 
 export type Column = "now" | "next" | "someday";
 export const COLUMNS: Column[] = ["now", "next", "someday"];
@@ -105,4 +105,63 @@ export function quickAdd(stream: string, column: Column, product: ProductFilter,
 /** Product sections for the By product layout: the stream's products in order, then Unassigned. */
 export function productSections(products: ProductData[]): { slug: ProductFilter; name: string }[] {
   return [...ordered(products).map((p) => ({ slug: p.slug, name: p.name })), { slug: "none", name: "Unassigned" }];
+}
+
+/** Theme-safe stream accent keys (each <= 7 chars to fit `personas.color`, resolving strictly via CSS custom properties). */
+export const IDENTITY_COLORS = ["teal", "emerald", "amber", "violet", "cyan", "rose", "indigo", "orange", "sky", "slate"] as const;
+export type IdentityColorKey = (typeof IDENTITY_COLORS)[number];
+
+export function isIdentityColor(value: string | null | undefined): value is IdentityColorKey {
+  return typeof value === "string" && (IDENTITY_COLORS as readonly string[]).includes(value);
+}
+
+/** Resolve an identity's accent colour strictly to a CSS variable (explicit token -> linked stream token -> theme accent). */
+export function roleAccentColor(roleColor: string | null | undefined, linkedStreamColor: string | null | undefined): string {
+  if (isIdentityColor(roleColor)) return `var(--stream-${roleColor})`;
+  if (linkedStreamColor) return linkedStreamColor;
+  return "var(--accent)";
+}
+
+/** Swap an id with its neighbour in an ordered list; returns null if the id is absent or already at the edge. */
+export function reorderIds(ids: readonly number[], id: number, direction: "up" | "down"): number[] | null {
+  const index = ids.indexOf(id);
+  if (index < 0) return null;
+  const target = direction === "up" ? index - 1 : index + 1;
+  if (target < 0 || target >= ids.length) return null;
+  const next = [...ids];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+export interface StreamTelemetry {
+  goalsDone: number;
+  goalsTotal: number;
+  goalsPct: number;
+  nowCount: number;
+  nextCount: number;
+  openCount: number;
+}
+
+/** Live quarter-goal progress and active Now/Next counts for a stream linked to an identity. */
+export function streamTelemetry(
+  streamId: string | null | undefined,
+  quarter: { streams: Pick<QuarterStreamData, "stream" | "status" | "goal_checklist">[] },
+  pipelines: { streams: Pick<PipelineStreamData, "stream" | "items">[] },
+): StreamTelemetry | null {
+  if (!streamId) return null;
+  const qs = quarter.streams.find((s) => s.stream === streamId && s.status !== "archived");
+  const ps = pipelines.streams.find((s) => s.stream === streamId);
+  if (!qs && !ps) return null;
+  const goals = goalProgress(qs?.goal_checklist ?? []);
+  let nowCount = 0;
+  let nextCount = 0;
+  let openCount = 0;
+  for (const item of ps?.items ?? []) {
+    const col = columnOf(item);
+    if (!col) continue;
+    openCount++;
+    if (col === "now") nowCount++;
+    else if (col === "next") nextCount++;
+  }
+  return { goalsDone: goals.done, goalsTotal: goals.total, goalsPct: goals.pct, nowCount, nextCount, openCount };
 }

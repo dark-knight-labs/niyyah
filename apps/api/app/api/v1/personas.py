@@ -25,18 +25,16 @@ async def list_personas(user: User = Depends(get_current_user), db: AsyncSession
         select(Persona)
         .where(Persona.user_id == user.id)
         .options(selectinload(Persona.milestones))
-        .order_by(Persona.order)
+        .order_by(Persona.order, Persona.id)
     )
     return result.scalars().all()
 
 
 @router.post("", response_model=PersonaResponse, status_code=status.HTTP_201_CREATED)
 async def create_persona(body: PersonaCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    count_result = await db.execute(select(Persona).where(Persona.user_id == user.id))
-    count = len(count_result.scalars().all())
-    if user.subscription_tier == "free" and count >= 3:
-        raise HTTPException(status_code=403, detail="Free tier limited to 3 personas")
-    persona = Persona(user_id=user.id, order=count, **body.model_dump())
+    existing = (await db.execute(select(Persona).where(Persona.user_id == user.id))).scalars().all()
+    next_order = max((p.order for p in existing), default=-1) + 1
+    persona = Persona(user_id=user.id, order=next_order, **body.model_dump())
     db.add(persona)
     await db.commit()
     await db.refresh(persona, ["milestones"])

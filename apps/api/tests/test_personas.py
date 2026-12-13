@@ -58,3 +58,35 @@ async def test_add_milestone(auth_client: AsyncClient):
 async def test_persona_not_found(auth_client: AsyncClient):
     resp = await auth_client.get("/api/v1/personas/9999")
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_unlimited_personas_and_reorder(auth_client: AsyncClient):
+    """B-182: free-tier cap removed — creating 5+ personas works and reorder persists exact sequence."""
+    ids = []
+    for idx in range(5):
+        resp = await auth_client.post("/api/v1/personas", json={
+            "name": f"Identity {idx + 1}",
+            "domain": f"Domain {idx + 1}",
+            "one_thing": f"Super Objective {idx + 1}",
+            "color": "teal",
+        })
+        assert resp.status_code == 201, resp.text
+        ids.append(resp.json()["id"])
+
+    listed = (await auth_client.get("/api/v1/personas")).json()
+    assert [p["id"] for p in listed] == ids
+
+    reordered = [ids[2], ids[0], ids[4], ids[1], ids[3]]
+    r = await auth_client.post("/api/v1/personas/reorder", json={"ids": reordered})
+    assert r.status_code == 204
+    listed_after = (await auth_client.get("/api/v1/personas")).json()
+    assert [p["id"] for p in listed_after] == reordered
+
+    # Deleting a middle identity and adding another appends cleanly at the end without order collision.
+    del_resp = await auth_client.delete(f"/api/v1/personas/{reordered[1]}")
+    assert del_resp.status_code == 204
+    extra = await auth_client.post("/api/v1/personas", json={"name": "Identity 6", "domain": "D6", "one_thing": "Sixth"})
+    assert extra.status_code == 201
+    final_ids = [p["id"] for p in (await auth_client.get("/api/v1/personas")).json()]
+    assert final_ids == [reordered[0], reordered[2], reordered[3], reordered[4], extra.json()["id"]]

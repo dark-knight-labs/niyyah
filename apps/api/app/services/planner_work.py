@@ -400,8 +400,6 @@ async def _stream_rows(db, user_id: int, label: str) -> list[QuarterStream]:
 
 async def set_super_objective(db, user_id: int, label: str, text: str, arabic: str | None) -> None:
     text = one_line_field(text, "objective")
-    if not text:
-        raise ValueError("objective is empty")
     quarter = await ensure_quarter(db, user_id, label)
     quarter.objective = text
     if arabic is not None:

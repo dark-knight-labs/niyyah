@@ -219,6 +219,7 @@ function PlanSheet() {
     <div className="w-full">
       <OneThingBanner quarter={quarter} pipelines={pipelines} streams={streams} busy={busy}
         onSaveObjective={(text, ar) => run(() => vaultApi.setSuperObjective(text, ar))}
+        onClearDomino={(streamId) => run(() => vaultApi.setObjective(streamId, { text: "", done: false }))}
         onPick={(s, line) => { setLens(home); setPickDomino({ stream: s, line, seq: (pickDomino?.seq ?? 0) + 1 }); }} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <LensPicker choices={LENSES} value={lens} onChange={chooseLens} label="Plan lens"/>
