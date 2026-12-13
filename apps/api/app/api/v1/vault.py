@@ -24,6 +24,7 @@ from app.models.user import User
 from app.models.vault import VaultDay
 from app.schemas.capture import WeeklyLog
 from app.schemas.vault import (
+    BlockerFromTaskResponse,
     BlocksConfigIn,
     BlocksConfigResponse,
     CalendarEventChangeResponse,
@@ -68,6 +69,7 @@ from app.schemas.vault import (
     NotebookAddIn,
     NotebookBlockerIn,
     NotebookEditIn,
+    NotebookToTaskIn,
     NotebooksResponse,
     ObjectiveIn,
     ObjectivesResponse,
@@ -99,6 +101,7 @@ from app.schemas.vault import (
     TaskMoveIn,
     TaskStreamIn,
     TaskDescriptionIn,
+    TaskFromNoteResponse,
     TaskRemoveIn,
     TaskResponse,
     TaskTextIn,
@@ -1101,6 +1104,22 @@ async def post_pipeline_to_habit(data: PipelineRefIn, user: User = Depends(get_c
     return HabitFromTaskResponse(**(await _habits(db, user)).model_dump(), habit_id=habit_id)
 
 
+@router.post("/pipeline/to-blocker", response_model=BlockerFromTaskResponse)
+async def post_pipeline_to_blocker(data: PipelineRefIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Convert a pipeline task into an open blocker in the same stream and delete the task, in one transaction."""
+    cal = await _calendar(db, user)
+    today = cal.today
+    await _known_stream(db, user, data.stream, today)
+    streams = await planner_store.streams_for(db, user.id, today)
+
+    async def work():
+        entry = await planner_work.task_to_blocker(db, user.id, data.stream, data.line, today, streams, week_start=cal.week_start)
+        return entry.id, entry.ext_id
+
+    entry_id, blocker_id = await _db_run(db, work)
+    return BlockerFromTaskResponse(commit="db", day=None, entry_id=entry_id, blocker_id=blocker_id)
+
+
 @router.put("/plan/goals", response_model=EditResponse)
 async def put_plan_goals(data: PlanGoalsIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """Replace a block's goal lines in a quarter: the current one or a later one (an absent quarter row is created, carrying the
@@ -1244,6 +1263,21 @@ async def post_notebook_remove(data: PipelineRefIn, user: User = Depends(get_cur
     cal = await _calendar(db, user)
     await _known_stream(db, user, data.stream, cal.today)
     return await _day_write(db, lambda: planner_work.remove_entry(db, user.id, data.stream, data.line))
+
+
+@router.post("/notebook/to-task", response_model=TaskFromNoteResponse)
+async def post_notebook_to_task(data: NotebookToTaskIn, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Convert a notebook blocker into a pipeline task in the same stream, clean dangling blocked_by refs, and remove the blocker."""
+    cal = await _calendar(db, user)
+    today = cal.today
+    await _known_stream(db, user, data.stream, today)
+
+    async def work():
+        task = await planner_work.blocker_to_task(db, user.id, data.stream, data.line, data.lane, today)
+        return task.id
+
+    item_id = await _db_run(db, work)
+    return TaskFromNoteResponse(commit="db", day=None, item_id=item_id)
 
 
 # --- Habits ---------------------------------------------------------------

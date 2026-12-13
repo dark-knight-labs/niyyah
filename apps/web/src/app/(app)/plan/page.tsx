@@ -17,7 +17,7 @@ import { calendarPrefs } from "@/lib/calendar-prefs";
 import { dateInTz } from "@/lib/routine";
 import { colorVar } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
-import { HabitsData, PipelineItemData, QuarterStreamData, StreamChange } from "@/lib/vault-types";
+import { HabitsData, NotebookEntryData, PipelineItemData, QuarterStreamData, StreamChange } from "@/lib/vault-types";
 import { quarterText } from "@/lib/plan-v2";
 
 const VIEW_KEY = "niy-plan-view";
@@ -153,6 +153,42 @@ function PlanSheet() {
     }
   }
 
+  /** Task -> blocker: one atomic request creates an open blocker and deletes the task. */
+  async function makeBlocker(stream: string, item: PipelineItemData): Promise<string | null> {
+    setProblem(null);
+    setMessage("");
+    setBusy(true);
+    try {
+      const made = await vaultApi.taskToBlocker(stream, item);
+      await reload();
+      setMessage("Converted to blocker");
+      return made.blocker_id;
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Could not save");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Blocker -> task: one atomic request creates a pipeline task, cleans blocked_by refs, and removes the blocker. */
+  async function blockerToTask(stream: string, entry: NotebookEntryData, lane: "now" | "next" | "backlog" = "next"): Promise<number | null> {
+    setProblem(null);
+    setMessage("");
+    setBusy(true);
+    try {
+      const made = await vaultApi.blockerToTask(stream, entry, lane);
+      await reload();
+      setMessage("Converted blocker to task");
+      return made.item_id;
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Could not save");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function pick(id: string | null) {
     setEditing(null);
     window.history.replaceState(null, "", id ? `?stream=${encodeURIComponent(id)}` : window.location.pathname);
@@ -217,7 +253,7 @@ function PlanSheet() {
             {lens !== "Matrix" && <Strip n="01" title="Streams" aside={`${quarterText(quarter.quarter)} goals per stream and product · Now, Next, Someday`} />}
             <PlanBoard streams={streams} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={calendarPrefs(schedule, user?.timezone).tz}
               block={stream} onBlock={pick} editor={editor} onEdit={setEditing} onAddBlock={() => setEditing("new")}
-              busy={busy} run={run} message={message} makeHabit={makeHabit} reveal={reveal} pick={pickDomino} mode={lens === "Cards" ? "cards" : "matrix"}
+              busy={busy} run={run} message={message} makeHabit={makeHabit} makeBlocker={makeBlocker} blockerToTask={blockerToTask} reveal={reveal} pick={pickDomino} mode={lens === "Cards" ? "cards" : "matrix"}
               onAdd={(column) => setIntent({ column, seq: (intent?.seq ?? 0) + 1 })} />
           </section>
           <section id="plan-weekly-log" aria-label="Weekly log" className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)]">

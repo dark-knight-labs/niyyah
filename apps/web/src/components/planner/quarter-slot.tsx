@@ -2,12 +2,13 @@
 
 import type { ReactNode } from "react";
 import { asLines, swapGoals } from "@/lib/goal-ops";
-import { quarterSlot } from "@/lib/plan-assembly";
+import { quarterSlot, type QueuedGoal } from "@/lib/plan-assembly";
 import { pullGoal, shiftTask } from "@/lib/plan-assembly-writes";
 import { quarterTag } from "@/lib/onething-matrix";
 import { vaultApi } from "@/lib/vault-api";
 import type { ChecklistItemData, PipelineItemData } from "@/lib/vault-types";
 import { AssemblyTray, quietAction } from "./assembly-tray";
+import { QuarterBadgePicker } from "./quarter-picker";
 
 interface Props {
   stream: string;
@@ -27,13 +28,16 @@ interface Props {
   renderGoal: (g: ChecklistItemData) => ReactNode;
   /** Shown when the slot holds nothing at all (Show empty quarters). */
   empty?: ReactNode;
+  /** The real current quarter: when set with `onSwitchQueued`, queued goals carry a clickable quarter/Later picker. */
+  currentQuarter?: string;
+  onSwitchQueued?: (g: QueuedGoal, target: string) => void;
 }
 
 /**
  * B-178: one quarter of one row holds at most one active goal. The other open goals wait in a collapsed Later / Backlog; while the slot
  * is taken their pull is closed, and once it is free the slot offers "Pull from Later →" (never an automatic promotion).
  */
-export function QuarterSlot({ stream, quarter, product, goals, lines, items, queued, busy, run, renderGoal, empty = null }: Props) {
+export function QuarterSlot({ stream, quarter, product, goals, lines, items, queued, busy, run, renderGoal, empty = null, currentQuarter, onSwitchQueued }: Props) {
   const { active, queue } = quarterSlot(goals, queued, quarter);
   const tag = quarterTag(quarter);
 
@@ -58,13 +62,17 @@ export function QuarterSlot({ stream, quarter, product, goals, lines, items, que
             title={queue[0].text} onClick={() => void run(() => pullGoal(stream, quarter, lines, queue[0], product))}>Pull from Later →</button>
         </div>
       )}
-      <div className="pl-11">
-        <AssemblyTray label="Later / Backlog" count={queue.length} name={`Later / Backlog of ${tag}`}>
+      <div>
+        <AssemblyTray label="Later / Backlog" count={queue.length} name={`Later / Backlog of ${tag}`} flush>
           {queue.map((g, n) => {
             // ↑ / ↓ trade places with a neighbour of the same kind (checklist order or lane order).
             const up = n > 0 && !queue[n - 1].item === !g.item, down = n + 1 < queue.length && !queue[n + 1].item === !g.item;
             return (
-              <div key={g.id} data-later-goal={g.id} className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
+              <div key={g.id} data-later-goal={g.id} className="flex min-h-6 min-w-0 flex-wrap items-center gap-1.5 px-1 text-xs">
+                {currentQuarter && onSwitchQueued && (
+                  <QuarterBadgePicker value={quarter} currentQuarter={currentQuarter} label="later" ariaLabel={`Change quarter for ${g.text}: queued in ${tag}`}
+                    disabled={busy} className="w-10 text-[10px] text-[var(--muted-foreground)]" onSelect={(target) => onSwitchQueued(g, target)} />
+                )}
                 <span className="min-w-24 flex-1 [overflow-wrap:anywhere]">{g.text}</span>
                 {up && <button type="button" disabled={busy} className={quietAction} aria-label={`Move goal up: ${g.text}`} onClick={() => void run(() => reorder(n, n - 1))}>↑</button>}
                 {down && <button type="button" disabled={busy} className={quietAction} aria-label={`Move goal down: ${g.text}`} onClick={() => void run(() => reorder(n, n + 1))}>↓</button>}

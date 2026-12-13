@@ -548,6 +548,19 @@ class NotebookBlockerIn(PipelineRefIn):
     open: bool
 
 
+class NotebookToTaskIn(PipelineRefIn):
+    lane: Literal["now", "next", "backlog"] = "next"
+
+
+class TaskFromNoteResponse(EditResponse):
+    item_id: int
+
+
+class BlockerFromTaskResponse(EditResponse):
+    entry_id: int
+    blocker_id: str
+
+
 class PipelineBlockedByIn(PipelineRefIn):
     ids: list[str]
 

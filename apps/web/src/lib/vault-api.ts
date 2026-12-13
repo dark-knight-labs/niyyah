@@ -142,6 +142,12 @@ export const vaultApi = {
   /** Make a task a habit; the task is deleted in the same transaction. Answers with the habits and the new one's id. */
   taskToHabit: (stream: string, item: PipelineItemData) =>
     api.post<HabitsData & { habit_id: number }>("/vault/pipeline/to-habit", { stream, line: item.line, hash: item.hash }),
+  /** Convert a pipeline task into an open notebook blocker and delete the task in one transaction. */
+  taskToBlocker: (stream: string, item: PipelineItemData) =>
+    api.post<VaultEditData & { entry_id: number; blocker_id: string }>("/vault/pipeline/to-blocker", { stream, line: item.line, hash: item.hash }),
+  /** Convert a notebook blocker into a pipeline task, clean dangling blocked_by refs, and remove the blocker in one transaction. */
+  blockerToTask: (stream: string, entry: NotebookEntryData, lane: "now" | "next" | "backlog" = "next") =>
+    api.post<VaultEditData & { item_id: number }>("/vault/notebook/to-task", { stream, line: entry.line, hash: entry.hash, lane }),
   habits: () => api.get<HabitsData>("/vault/habits"),
   addHabit: (body: { name: string; block: string; anchor?: string; per_week?: number; minimum?: string; stream?: string }) =>
     api.post<HabitsData>("/vault/habits", body),

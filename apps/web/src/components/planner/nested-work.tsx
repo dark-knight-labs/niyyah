@@ -20,6 +20,10 @@ interface Props {
   onOpenItem: (line: number) => void;
   /** Larger type for the inspector. */
   roomy?: boolean;
+  /** Open the inline add box immediately (e.g. clicking "+ nested" on a goal with 0 nested items). */
+  initialAdding?: boolean;
+  /** Called when the user cancels adding on a goal with 0 nested items so the empty drawer can close. */
+  onCancelEmpty?: () => void;
 }
 
 const STAGE_TEXT = { someday: "Queued", next: "Next", now: "Now" } as const;
@@ -32,12 +36,21 @@ export const nestedTitles = (draft: string): string[] => draft.split("\n").map((
  * stage chip (Now, Next, Queued); a queued one is pulled to Next one at a time (WIP=1 of the row's Next), a Next one to Now the same
  * way, a Now one is finished. Done items hide behind Done (N). "+ Add nested" takes several titles at once, one per line.
  */
-export function NestedWork({ stream, goal, products, items, today, busy, run, onOpenItem, roomy = false }: Props) {
-  const [adding, setAdding] = useState(false);
+export function NestedWork({ stream, goal, products, items, today, busy, run, onOpenItem, roomy = false, initialAdding = false, onCancelEmpty }: Props) {
+  const [adding, setAdding] = useState(initialAdding);
+  const [prevInit, setPrevInit] = useState(initialAdding);
   const [draft, setDraft] = useState("");
+  if (initialAdding !== prevInit) {
+    setPrevInit(initialAdding);
+    if (initialAdding) setAdding(true);
+  }
   const { open, done } = nestedBreakdown(items, goal.id);
   const product = goalProduct(goal, products);
   const text = roomy ? "text-small" : "text-xs";
+  const closeAdd = () => {
+    setAdding(false);
+    if (!open.length && !done.length) onCancelEmpty?.();
+  };
 
   async function add() {
     const lines = nestedTitles(draft);
@@ -83,7 +96,7 @@ export function NestedWork({ stream, goal, products, items, today, busy, run, on
       </AssemblyTray>
       {adding ? (
         <form onSubmit={(e) => { e.preventDefault(); if (!busy && draft.trim()) void run(add); }} className="grid gap-1"
-          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAdding(false); } }}>
+          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeAdd(); } }}>
           <textarea autoFocus aria-label={`Nested under ${goal.text}: one title per line`} placeholder="One title per line (paste a list)" rows={3} value={draft} disabled={busy}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
@@ -92,7 +105,7 @@ export function NestedWork({ stream, goal, products, items, today, busy, run, on
             <button type="submit" className={quietAction} disabled={busy || !draft.trim()}>
               Add {nestedTitles(draft).length > 1 ? `${nestedTitles(draft).length} nested` : "nested"}
             </button>
-            <button type="button" className={quietAction} disabled={busy} onClick={() => setAdding(false)}>Cancel</button>
+            <button type="button" className={quietAction} disabled={busy} onClick={closeAdd}>Cancel</button>
           </div>
         </form>
       ) : <button type="button" className={quietAction} disabled={busy} onClick={() => setAdding(true)}>+ Add nested</button>}

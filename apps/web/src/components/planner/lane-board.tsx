@@ -40,6 +40,8 @@ export interface LaneHandlers {
   label: (item: PipelineItemData, month: string) => void;
   reorder: (item: PipelineItemData, neighbour: PipelineItemData, direction: "up" | "down") => void;
   add: (column: Column, text: string) => Promise<boolean>;
+  blockerToTask?: (entry: NotebookEntryData, lane?: "now" | "next" | "backlog") => void;
+  taskToBlocker?: (item: PipelineItemData) => void;
 }
 
 /** Link, deadline and tracked time (live while the Mac timer runs) of a captured task, in one quiet mono line. */
@@ -135,6 +137,7 @@ export function LaneBoard({ stream, columns, lanes, blockers, notes, entries, go
           {h.domino && col === "now" && !isDomino && <button type="button" disabled={h.busy} className={act} aria-label={`Make the small domino: ${item.text}`} onClick={() => h.domino!(item)}>★ Domino</button>}
           <button type="button" disabled={h.busy} className={act} aria-label={`To today: ${item.text}`} onClick={() => h.today_(item)}>→ Today</button>
           {others.map((c) => <button key={c} type="button" disabled={h.busy} className={act} aria-label={`To ${HEAD[c].label}: ${item.text}`} onClick={() => h.move(item, c)}>→ {HEAD[c].label}</button>)}
+          {h.taskToBlocker && <button type="button" disabled={h.busy} className={act} aria-label={`Convert to blocker: ${item.text}`} onClick={() => h.taskToBlocker!(item)}>⚠ Blocker</button>}
         </div>
       </div>
     );
@@ -144,10 +147,16 @@ export function LaneBoard({ stream, columns, lanes, blockers, notes, entries, go
     const key = noteKey(e);
     const picked = h.sel?.kind === "note" && h.sel.stream === stream.id && h.sel.key === key;
     const open = isOpenBlocker(e);
+    const isBlocker = e.kind === "blocker";
     return (
-      <div key={`n-${key}`} data-note={key} className={`flex min-h-8 items-center gap-1.5 rounded-lg px-2 ${open ? "bg-[var(--warn-light)]" : "hover:bg-[var(--muted)]"} ${picked ? "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]" : ""}`}>
+      <div key={`n-${key}`} data-note={key} className={`group/note flex min-h-8 items-center gap-1.5 rounded-lg px-2 ${open ? "bg-[var(--warn-light)]" : "hover:bg-[var(--muted)]"} ${picked ? "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]" : ""}`}>
         <span className={`mono shrink-0 rounded px-1 ${open ? "text-[var(--destructive)]" : "bg-[var(--muted)] text-[var(--muted-foreground)]"}`}>{open ? "⚠ blocker" : e.kind}</span>
         <button type="button" onClick={() => h.onSelect({ kind: "note", stream: stream.id, key })} className="min-w-0 flex-1 py-0.5 text-left text-small leading-snug hover:text-[var(--accent)]">{e.title}</button>
+        {isBlocker && h.blockerToTask && (
+          <button type="button" disabled={h.busy} className={`${act} shrink-0 ${picked ? "opacity-100" : "opacity-60 group-hover/note:opacity-100 focus-visible:opacity-100 max-md:opacity-100"}`}
+            aria-label={`Convert blocker to task: ${e.title}`} title="Convert to Next task"
+            onClick={() => h.blockerToTask!(e, "next")}>→ Task</button>
+        )}
       </div>
     );
   }

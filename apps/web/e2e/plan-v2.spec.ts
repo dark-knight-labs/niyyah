@@ -290,13 +290,13 @@ test("add to column: the column plus writes a new task inline into Now, Next or 
     await page.keyboard.press("Enter");
     await expect(cell(page, col).locator("[data-task]").filter({ hasText: t })).toBeVisible();
   }
-  // B-178: Task is the default kind and Now (this week) the default horizon, so an untouched add lands in Now.
+  // B-178/B-180: Task is the default kind and Now (this week) the default horizon, so an untouched add lands in Now.
   await page.reload();
   await expect(table).toBeVisible();
   await page.locator('select[aria-label="Block"]').selectOption("studio");
   const d = uniq("Default add");
-  await expect(page.getByRole("button", { name: "Task", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now (this week)" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Kind", { exact: true })).toHaveValue("task");
+  await expect(page.getByRole("group", { name: "Horizon" }).getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.locator("#plan-capture").fill(d);
   await page.keyboard.press("Enter");
   await expect(cell(page, "now").locator("[data-task]").filter({ hasText: d })).toBeVisible();

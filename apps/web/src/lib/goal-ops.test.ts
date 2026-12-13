@@ -44,9 +44,9 @@ describe("goal-ops", () => {
     expect(moveGoal([A], [A, C], "a1")!.to).toEqual([C, A]);   // never two copies in the target
   });
 
-  it("goalQuarters lists this quarter and the next four, plus later ones in use", () => {
-    expect(goalQuarters("2026-Q4")).toEqual(["2026-Q4", "2027-Q1", "2027-Q2", "2027-Q3", "2027-Q4"]);
-    expect(goalQuarters("2026-Q4", ["2026-Q3", "2028-Q2"])).toEqual(["2026-Q4", "2027-Q1", "2027-Q2", "2027-Q3", "2027-Q4", "2028-Q2"]);
+  it("goalQuarters lists this quarter and the next three, plus later ones in use", () => {
+    expect(goalQuarters("2026-Q4")).toEqual(["2026-Q4", "2027-Q1", "2027-Q2", "2027-Q3"]);
+    expect(goalQuarters("2026-Q4", ["2026-Q3", "2028-Q2"])).toEqual(["2026-Q4", "2027-Q1", "2027-Q2", "2027-Q3", "2028-Q2"]);
   });
 
   it("goalMonths: from this month on, the goal's quarter included, ordered", () => {

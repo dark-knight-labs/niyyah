@@ -1,13 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import { Checkbox } from "@/components/routine/checkbox";
 import { NestedWork } from "@/components/planner/nested-work";
 import { DeleteButton, TitleField, chipBtn, ghost, label } from "@/components/planner/work-card";
-import { asLines, goalMonths, moveGoal, patchGoal, removeGoal, reorderGoal } from "@/lib/goal-ops";
+import { asLines, goalMonths, patchGoal, removeGoal, reorderGoal } from "@/lib/goal-ops";
 import { goalProduct, ordered } from "@/lib/onething";
 import { monthTag, quarterTag } from "@/lib/onething-matrix";
 import { pullHint } from "@/lib/plan-assembly";
-import { releaseSlot, saveWithout, tickGoal } from "@/lib/plan-assembly-writes";
+import { demoteGoalToLater, moveQuarterGoal, saveWithout, tickGoal } from "@/lib/plan-assembly-writes";
 import { columnOf, quarterText } from "@/lib/plan-v2";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
@@ -33,6 +34,8 @@ interface Props {
   run: Run;
   /** The goal now lives in another quarter: follow it. */
   onMoved: (quarter: string) => void;
+  /** The goal was demoted to plain Later: follow the new backlog task. */
+  onDemoted?: (itemId: number) => void;
   /** Open a nested item in the inspector. */
   onOpenItem: (line: number) => void;
   onDeleted: () => void;
@@ -44,7 +47,8 @@ interface Props {
  * through `vaultApi.setPlanGoals` (or the current quarter's tick) and the page reloads; the Plan keys this card by the selection, so
  * a click on another goal remounts it with no draft left over.
  */
-export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesOf, products, items, today, busy, run, onMoved, onOpenItem, onDeleted }: Props) {
+export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesOf, products, items, today, busy, run, onMoved, onDemoted, onOpenItem, onDeleted }: Props) {
+  const [notice, setNotice] = useState<string | null>(null);
   const stream = meta.id;
   const lines = asLines(linesOf(quarter));
   const at = lines.findIndex((l) => l.id === goal.id);
@@ -56,14 +60,22 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
   const nextHint = pullHint(items, products, goalProduct(goal, products), "next");
   const tick = () => run(() => tickGoal(stream, quarter, currentQuarter, linesOf(quarter), goal, products, items));
   const move = (to: string) => {
-    const m = moveGoal(lines, asLines(linesOf(to)), goal.id);
-    if (!m) return;
-    // The target first: a failed second write leaves the goal in both quarters, never in neither.
+    let result: "active" | "queued" | "noop" = "noop";
     void run(async () => {
-      await releaseSlot(stream, quarter, linesOf(quarter), goal, products, items);
-      await vaultApi.setPlanGoals(stream, to, m.to);
-      await vaultApi.setPlanGoals(stream, quarter, m.from);
-    }).then((ok) => ok && onMoved(to));
+      result = await moveQuarterGoal(stream, quarter, to, linesOf(quarter), linesOf(to), goal, products, items);
+    }).then((ok) => {
+      if (!ok || result === "noop") return;
+      setNotice(result === "queued" ? `${quarterTag(to)} slot active · queued in Later / Backlog` : null);
+      onMoved(to);
+    });
+  };
+  const demote = () => {
+    let madeId: number | null = null;
+    void run(async () => {
+      madeId = await demoteGoalToLater(stream, quarter, linesOf(quarter), goal, products, items);
+    }).then((ok) => {
+      if (ok && madeId !== null) onDemoted?.(madeId);
+    });
   };
   const reorder = (direction: "up" | "down") => {
     const next = reorderGoal(lines, goal.id, direction);
@@ -91,7 +103,10 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
             <button key={q} type="button" disabled={busy} aria-pressed={q === quarter} onClick={() => q !== quarter && move(q)} className={chipBtn}
               title={q === quarter ? `In ${quarterText(q)}` : `Move to ${quarterText(q)}`}>{quarterTag(q)}</button>
           ))}
+          <button type="button" disabled={busy} aria-pressed={false} onClick={demote} className={chipBtn}
+            title="Demote out of this quarter into Later">Later</button>
         </div>
+        {notice && <p role="status" className="mono mt-1 text-[10px] text-[var(--muted-foreground)]">{notice}</p>}
       </div>
 
       <div>

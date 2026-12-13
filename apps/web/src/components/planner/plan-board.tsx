@@ -10,6 +10,7 @@ import { ItemCard, NoteCard } from "@/components/planner/work-card";
 import { GoalCard } from "@/components/planner/goal-card";
 import { goalQuarters, selKey } from "@/lib/goal-ops";
 import { OneThingMatrix } from "@/components/planner/onething-matrix";
+import { quarterWindow } from "@/lib/onething-matrix";
 import {
   COLUMNS, Column, Layout, ProductFilter, boardColumns, dominoFirst, goalProgress, matchesProduct, ordered, productCounts, productOf,
   productSections, quickAdd, somedayNotes,
@@ -58,13 +59,17 @@ interface Props {
   onAdd: (column: Column) => void;
   /** Turn a task into a habit (the task is deleted). */
   makeHabit: (stream: string, item: PipelineItemData) => Promise<number | null>;
+  /** Convert a pipeline task into an open blocker and delete the task; returns the new blocker key. */
+  makeBlocker: (stream: string, item: PipelineItemData) => Promise<string | null>;
+  /** Convert a notebook blocker into a pipeline task and remove the blocker; returns the new task id. */
+  blockerToTask: (stream: string, entry: NotebookEntryData, lane?: "now" | "next" | "backlog") => Promise<number | null>;
   /** The ONE Thing Matrix (default) or the stream cards. */
   mode?: "matrix" | "cards";
 }
 
 /** The ONE Thing Plan: the Matrix (Stream | Someday | Next | Now) or a spacious card section per stream (header, quarter goals by product,
  * Now · Next · Someday); Done as its own view. */
-export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, block, onBlock, editor, onEdit, onAddBlock, busy, run, message, reveal = null, pick = null, onAdd, makeHabit, mode = "matrix" }: Props) {
+export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, block, onBlock, editor, onEdit, onAddBlock, busy, run, message, reveal = null, pick = null, onAdd, makeHabit, makeBlocker, blockerToTask, mode = "matrix" }: Props) {
   const [view, setView] = useState<"plan" | "done">("plan");
   const [label, setLabel] = useState<LabelFilter>("all");
   const [sel, setSel] = useState<Sel>(null);
@@ -141,6 +146,20 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
         const made = await vaultApi.addItem(quickAdd(s.id, col, prod, text, productsOf(s.id)));
         if (goal) await vaultApi.setPipelineGoal(s.id, { line: made.id, hash: "" } as PipelineItemData, goal);
       }),
+      blockerToTask: (entry, lane = "next") => {
+        void blockerToTask(s.id, entry, lane).then((itemId) => {
+          if (itemId !== null && sel?.kind === "note" && sel.stream === s.id && sel.key === noteKey(entry)) {
+            setSel({ kind: "item", stream: s.id, line: itemId });
+          }
+        });
+      },
+      taskToBlocker: (item) => {
+        void makeBlocker(s.id, item).then((key) => {
+          if (key !== null && sel?.kind === "item" && sel.stream === s.id && sel.line === item.line) {
+            setSel({ kind: "note", stream: s.id, key });
+          }
+        });
+      },
     };
   }
 
@@ -360,6 +379,20 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
           {view === "plan" && mode === "matrix" ? (
             <OneThingMatrix streams={visible} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={tz} label={label} busy={busy} run={run}
               sel={sel} onSelect={setSel} onDone={(stream, item) => void setDone(stream, item)}
+              onBlockerToTask={(stream, entry, lane = "next") => {
+                void blockerToTask(stream, entry, lane).then((itemId) => {
+                  if (itemId !== null && sel?.kind === "note" && sel.stream === stream && sel.key === noteKey(entry)) {
+                    setSel({ kind: "item", stream, line: itemId });
+                  }
+                });
+              }}
+              onTaskToBlocker={(stream, item) => {
+                void makeBlocker(stream, item).then((key) => {
+                  if (key !== null && sel?.kind === "item" && sel.stream === stream && sel.line === item.line) {
+                    setSel({ kind: "note", stream, key });
+                  }
+                });
+              }}
               onEdit={(id) => { onEdit(id); requestAnimationFrame(() => document.getElementById("plan-work")?.scrollIntoView({ block: "start" })); }} />
           ) : view === "plan" ? (
             <div aria-label="Streams" data-testid="plan-streams">
@@ -410,17 +443,21 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
             <Fragment key={shownKey}>
             {selected.goal ? (
               <GoalCard meta={selected.meta} goal={selected.goal.line} quarter={selected.goal.quarter} currentQuarter={current}
-                quarters={goalQuarters(current, pipelines.quarters)} linesOf={(q) => linesOf(selected.meta.id, q)} products={productsOf(selected.meta.id)}
+                quarters={quarterWindow(current)} linesOf={(q) => linesOf(selected.meta.id, q)} products={productsOf(selected.meta.id)}
                 items={itemsOf(selected.meta.id)} today={today} busy={busy} run={run}
                 onMoved={(q) => setSel({ kind: "goal", stream: selected.meta.id, quarter: q, id: selected.goal!.line.id })}
+                onDemoted={(itemId) => setSel({ kind: "item", stream: selected.meta.id, line: itemId })}
                 onOpenItem={(line) => setSel({ kind: "item", stream: selected.meta.id, line })} onDeleted={() => setSel(null)} />
             ) : selected.item ? (
               <ItemCard key={`${selected.item.line}:${selected.item.hash}`} row={{ type: "item", key: String(selected.item.line), stream: selected.meta.id, item: selected.item }} meta={selected.meta}
                 months={months} goals={goalsOf(selected.meta.id).filter((g) => !g.ended || g.id === selected.item.goal_ref)}
                 blockers={notesOf(selected.meta.id).filter((e) => e.kind === "blocker")} week={week} busy={busy} run={run}
-                products={productsOf(selected.meta.id)} onMakeHabit={async (item) => { const id = await makeHabit(selected.meta.id, item); if (id !== null) setSel(null); }} />
+                products={productsOf(selected.meta.id)}
+                onMakeHabit={async (item) => { const id = await makeHabit(selected.meta.id, item); if (id !== null) setSel(null); }}
+                onMakeBlocker={async (item) => { const key = await makeBlocker(selected.meta.id, item); if (key !== null) setSel({ kind: "note", stream: selected.meta.id, key }); }} />
             ) : selected.entry && (
-              <NoteCard key={selected.entry.id ?? selected.entry.line} row={{ type: "note", key: String(selected.entry.line), stream: selected.meta.id, entry: selected.entry }} meta={selected.meta} busy={busy} run={run} />
+              <NoteCard key={selected.entry.id ?? selected.entry.line} row={{ type: "note", key: String(selected.entry.line), stream: selected.meta.id, entry: selected.entry }} meta={selected.meta} busy={busy} run={run}
+                onToTask={async (entry, lane) => { const id = await blockerToTask(selected.meta.id, entry, lane); if (id !== null) setSel({ kind: "item", stream: selected.meta.id, line: id }); }} />
             )}
             </Fragment>
           </aside>

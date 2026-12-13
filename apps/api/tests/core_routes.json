@@ -396,6 +396,10 @@
   "POST"
  ],
  [
+  "/api/v1/vault/notebook/to-task",
+  "POST"
+ ],
+ [
   "/api/v1/vault/notebook/{stream}/entries",
   "POST"
  ],
@@ -462,6 +466,10 @@
  [
   "/api/v1/vault/pipeline/text",
   "PUT"
+ ],
+ [
+  "/api/v1/vault/pipeline/to-blocker",
+  "POST"
  ],
  [
   "/api/v1/vault/pipeline/to-habit",

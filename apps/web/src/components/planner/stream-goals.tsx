@@ -7,6 +7,7 @@ import { Checklist } from "@/components/planner/checklist";
 import { QuarterSlot } from "@/components/planner/quarter-slot";
 import { Checkbox } from "@/components/routine/checkbox";
 import { goalProduct, goalProgress, matchesProduct, ordered, type ProductFilter } from "@/lib/onething";
+import { reorderProductIds } from "@/lib/onething-matrix";
 import { addQuarterGoal, rowSomeday, tickGoal } from "@/lib/plan-assembly-writes";
 import { nestedCount, quarterText } from "@/lib/plan-v2";
 import { deleteWarning } from "@/lib/plan-v3";
@@ -32,11 +33,17 @@ export function ProductsEditor({ stream, products, busy, run }: { stream: Stream
     setAsking(fresh ?? p);
   }
 
+  const list = ordered(products);
+  const move = (id: number, direction: "up" | "down") => {
+    const ids = reorderProductIds(products, id, direction);
+    if (ids) void run(() => vaultApi.reorderProducts(stream.id, ids));
+  };
+
   return (
     <div className="grid gap-2 rounded-lg border border-[var(--border)] p-2.5" role="group" aria-label={`Products of ${stream.label}`}>
       <div className="flex flex-wrap items-center gap-1.5">
-        {products.length === 0 && <span className="text-xs text-[var(--muted-foreground)]">No products yet. A product is a part of the stream (an app, a client, a module).</span>}
-        {ordered(products).map((p) => (
+        {list.length === 0 && <span className="text-xs text-[var(--muted-foreground)]">No products yet. A product is a part of the stream (an app, a client, a module).</span>}
+        {list.map((p, idx) => (
           <span key={p.id} data-product={p.slug} className="mono inline-flex items-center rounded-full border border-[var(--rule)] pl-1">
             {renaming?.id === p.id ? (
               <input autoFocus value={renaming.name} maxLength={60} aria-label={`New name for ${p.name}`} onChange={(e) => setRenaming({ id: p.id, name: e.target.value })}
@@ -50,6 +57,8 @@ export function ProductsEditor({ stream, products, busy, run }: { stream: Stream
                   if (e.key === "Enter" && renaming.name.trim()) void run(() => vaultApi.renameProduct(p.id, renaming.name)).then((ok) => ok && setRenaming(null));
                 }} className={`${input} w-28`} />
             ) : <span className="px-1.5 py-0.5">{p.name}</span>}
+            {idx > 0 && <button type="button" disabled={busy} aria-label={`Move product up: ${p.name}`} title="Move up" onClick={() => move(p.id, "up")} className="px-1 py-0.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">↑</button>}
+            {idx < list.length - 1 && <button type="button" disabled={busy} aria-label={`Move product down: ${p.name}`} title="Move down" onClick={() => move(p.id, "down")} className="px-1 py-0.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]">↓</button>}
             <button type="button" disabled={busy} aria-label={`Rename ${p.name}`} onClick={() => setRenaming({ id: p.id, name: p.name })} className="px-1 py-0.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"><Pencil size={10} aria-hidden="true" /></button>
             <button type="button" disabled={busy} aria-label={`Delete ${p.name}`} onClick={() => void ask(p)} className="px-1.5 py-0.5 text-[var(--muted-foreground)] hover:text-[var(--destructive)]"><X size={11} aria-hidden="true" /></button>
           </span>
@@ -198,7 +207,7 @@ export function StreamGoals({ stream, quarter, currentQuarter, lines, products, 
 
       {!editing && done.length > 0 && (
         <div data-done-goals>
-          <AssemblyTray label="Done" count={done.length} name={`Done ${q} goals of ${stream.label}`}>
+          <AssemblyTray label="Done" count={done.length} name={`Done ${q} goals of ${stream.label}`} flush>
             {done.map((line) => (
               <div key={line.id} data-goal={line.id} data-done className="flex min-h-7 items-center gap-1.5 px-1">
                 <Checkbox checked disabled={busy} label={`Goal reached: ${line.text}`} onChange={() => void tick(line.id, false)} />

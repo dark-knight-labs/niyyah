@@ -88,3 +88,20 @@ export function quarterSlot(goals: ChecklistItemData[], queued: PipelineItemData
 
 /** A #jan … #dec tag typed in the text (the API turns it into the month label). */
 export const hasMonthTag = (text: string): boolean => /(^|\s)#(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/iu.test(text);
+
+// A quarter goal demoted to Later carries its original goal id in its description, so nested goal_ref links survive a round-trip.
+const DEMOTED_RE = /^Later goal · ([a-z0-9]{4,12})(?:\n|$)/u;
+
+export function demotedGoalDescription(id: string): string {
+  return `Later goal · ${id}`;
+}
+
+/** The preserved goal id of a quarter goal demoted to Later, or null for an ordinary task. */
+export function demotedGoalId(item: Pick<PipelineItemData, "lane" | "done" | "goal_ref" | "description">): string | null {
+  if (columnOf(item) !== "someday" || item.goal_ref) return null;
+  return DEMOTED_RE.exec(item.description ?? "")?.[1] ?? null;
+}
+
+/** Nested items under a quarter goal expand by default when open items exist; an explicit toggle always wins. */
+export const shouldAutoExpandNested = (openCount: number, override?: boolean): boolean =>
+  override !== undefined ? override : openCount > 0;

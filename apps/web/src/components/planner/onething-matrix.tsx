@@ -5,15 +5,20 @@ import { Checkbox } from "@/components/routine/checkbox";
 import { CaptureLine, Sel, noteKey } from "@/components/planner/lane-board";
 import { AssemblyTray } from "@/components/planner/assembly-tray";
 import { NestedWork } from "@/components/planner/nested-work";
+import { QuarterBadgePicker } from "@/components/planner/quarter-picker";
 import { QuarterSlot } from "@/components/planner/quarter-slot";
 import { asLines } from "@/lib/goal-ops";
 import { extraTags, splitTags } from "@/lib/inline-tags";
+import { ordered } from "@/lib/onething";
 import { LabelFilter, columnOf, nestedCount, weekText } from "@/lib/plan-v2";
-import { pullHint, splitStage } from "@/lib/plan-assembly";
-import { addQuarterGoal, saveWithout, shiftTask, tickGoal as tickGoalWrite } from "@/lib/plan-assembly-writes";
+import { deleteWarning } from "@/lib/plan-v3";
+import { demotedGoalId, pullHint, shouldAutoExpandNested, splitStage, type QueuedGoal } from "@/lib/plan-assembly";
 import {
-  LATER, MatrixRow, doneGoals, groupByMonth, matrixQuarters, matrixRows, monthTag, parseMonthPrefix, quarterTag, rowCounts, rowProducts, shownQuarters,
-  somedayChoices,
+  addQuarterGoal, demoteGoalToLater, moveQuarterGoal, promoteLaterToQuarter, saveWithout, shiftTask, switchQueuedGoal, tickGoal as tickGoalWrite,
+} from "@/lib/plan-assembly-writes";
+import {
+  LATER, MatrixRow, doneGoals, groupByMonth, matrixQuarters, matrixRows, monthTag, parseMonthPrefix, quarterTag, quarterWindow,
+  reorderProductIds, rowCounts, rowProducts, shownQuarters, somedayChoices,
 } from "@/lib/onething-matrix";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
@@ -104,6 +109,10 @@ interface Props {
   onEdit: (id: string) => void;
   /** Tick (or reopen) an item. */
   onDone: (stream: string, item: PipelineItemData) => void;
+  /** Convert a notebook blocker into a pipeline task. */
+  onBlockerToTask?: (stream: string, entry: NotebookEntryData, lane?: "now" | "next" | "backlog") => void;
+  /** Convert a pipeline task into an open notebook blocker. */
+  onTaskToBlocker?: (stream: string, item: PipelineItemData) => void;
 }
 
 /**
@@ -111,7 +120,7 @@ interface Props {
  * Next ("DEC ☐ step #tag") | Now (★ the small domino on top). Empty quarters are hidden; each cell has one quiet + that opens a
  * single-line input. A title opens the item in the side inspector.
  */
-export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, tz, label, busy, run, sel, onSelect, onEdit, onDone }: Props) {
+export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, tz, label, busy, run, sel, onSelect, onEdit, onDone, onBlockerToTask, onTaskToBlocker }: Props) {
   const [allQ, setAllQ] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [focus, setFocus] = useState<Record<string, string | null>>({});
@@ -119,7 +128,10 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   const [adding, setAdding] = useState<string | null>(null);     // "<col>:<stream>:<row>" cell input, "prod:<stream>"
   const [choice, setChoice] = useState<string>(quarter.quarter); // the Someday input's quarter (or LATER)
   const [editing, setEditing] = useState<{ key: string; text: string } | null>(null);
-  const [nest, setNest] = useState<Record<string, boolean>>({});   // goal id -> its nested drawer is open
+  const [nest, setNest] = useState<Record<string, boolean>>({});    // explicit toggle override per goal id
+  const [nestAdd, setNestAdd] = useState<Record<string, boolean>>({}); // open inline nested add immediately on "+ nested"
+  const [renamingProd, setRenamingProd] = useState<{ id: number; name: string } | null>(null);
+  const [deletingProd, setDeletingProd] = useState<ProductData | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Show empty quarters survives a reload; the default hides them.
@@ -136,6 +148,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   const week = pipelines.week;
   const thisMonth = today.slice(0, 7);
   const quarters = matrixQuarters(current, pipelines.quarters);
+  const pickerQs = quarterWindow(current);
   const pipeOf = (id: string) => pipelines.streams.find((s) => s.stream === id);
   const productsOf = (id: string): ProductData[] => pipeOf(id)?.products ?? [];
   const entriesOf = (id: string): NotebookEntryData[] => notebooks?.streams.find((n) => n.stream === id)?.entries ?? [];
@@ -161,6 +174,54 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     run(() => vaultApi.setPlanGoals(s, q, asLines(linesOf(s, q)).map((l) => (l.id === g.id ? { ...l, text } : l))));
   const removeGoal = (s: string, q: string, g: ChecklistItemData) =>
     run(() => saveWithout(s, q, linesOf(s, q), g, asLines(linesOf(s, q)).filter((l) => l.id !== g.id), productsOf(s), itemsOf(s)));
+
+  /** B-180: switch a quarter goal to another quarter (WIP=1 aware) or demote it to plain Later. */
+  const switchGoal = (s: string, fromQ: string, g: ChecklistItemData, target: string) => {
+    if (target === LATER) {
+      void run(() => demoteGoalToLater(s, fromQ, linesOf(s, fromQ), g, productsOf(s), itemsOf(s))).then((ok) => {
+        if (ok) setNotice(`Moved "${g.text}" to Later`);
+      });
+      return;
+    }
+    let result: "active" | "queued" | "noop" = "noop";
+    void run(async () => {
+      result = await moveQuarterGoal(s, fromQ, target, linesOf(s, fromQ), linesOf(s, target), g, productsOf(s), itemsOf(s));
+    }).then((ok) => {
+      if (ok) setNotice(result === "queued" ? `${quarterTag(target)} slot active · queued in Later / Backlog` : null);
+    });
+  };
+  /** B-180: promote a loose LATER item to a quarter (active if slot free, else queued in Later / Backlog). */
+  const switchLaterItem = (s: string, row: MatrixRow, item: PipelineItemData, target: string) => {
+    if (target === LATER) return;
+    let result: "active" | "queued" = "active";
+    void run(async () => {
+      result = await promoteLaterToQuarter(s, target, linesOf(s, target), item, rowSlug(s, row), productsOf(s), itemsOf(s));
+    }).then((ok) => {
+      if (ok) setNotice(result === "queued" ? `${quarterTag(target)} slot active · queued in Later / Backlog` : null);
+    });
+  };
+  /** B-180: move a queued Later / Backlog goal to another quarter or demote it to plain Later. */
+  const switchQueued = (s: string, row: MatrixRow, fromQ: string, g: QueuedGoal, target: string) => {
+    let result: "active" | "queued" | "later" | "noop" = "noop";
+    void run(async () => {
+      result = await switchQueuedGoal(s, fromQ, target, linesOf(s, fromQ), target === LATER ? [] : linesOf(s, target), g, rowSlug(s, row), productsOf(s), itemsOf(s));
+    }).then((ok) => {
+      if (ok) {
+        if (result === "queued") setNotice(`${quarterTag(target)} slot active · queued in Later / Backlog`);
+        else if (result === "later") setNotice(`Moved "${g.text}" to Later`);
+        else setNotice(null);
+      }
+    });
+  };
+  /** B-180: product CRUD helpers (reorder & delete confirmation with fresh usage counts). */
+  const moveProduct = (s: string, prod: ProductData, direction: "up" | "down") => {
+    const ids = reorderProductIds(productsOf(s), prod.id, direction);
+    if (ids) void run(() => vaultApi.reorderProducts(s, ids));
+  };
+  async function askDeleteProduct(s: string, prod: ProductData) {
+    const fresh = (await vaultApi.products(s).catch(() => ({ products: [] }))).products.find((x) => x.id === prod.id);
+    setDeletingProd(fresh ?? prod);
+  }
 
   /** A new item of a row: its stream and product, nested under the row's focused goal (or `goal`), labelled with `month`. */
   const addTo = (s: string, row: MatrixRow, lane: ItemCreate["lane"], text: string, opts: { month?: string | null; goal?: string | null } = {}) => run(async () => {
@@ -204,16 +265,22 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     );
   }
 
-  /** The active goal of a quarter slot: tick, open, its nested drawer (n/N ▸), focus, → Next (WIP-gated), edit, remove. */
+  /** The active goal of a quarter slot: clickable quarter/Later tag, tick, open, visible nested drawer, focus, → Next (WIP-gated), edit, remove. */
   function goalLine(s: StreamMeta, row: MatrixRow, q: string, g: ChecklistItemData) {
     const key = `${s.id}:${row.slug ?? ""}`;
     const editKey = `${key}:${g.id}`;
     const on = focus[key] === g.id;
     const n = nestedCount(itemsOf(s.id), g.id);
+    const openNested = n.total - n.done;
     const isNow = q === current;
-    const drawer = !!nest[g.id];
+    const drawer = shouldAutoExpandNested(openNested, nest[g.id]);
     const hint = gate(s.id, row, "next");
-    const tag = <span className={`${lab} ${isNow ? "font-semibold text-[var(--accent)]" : "text-[var(--muted-foreground)]"}`}>{quarterTag(q)}</span>;
+    const tagTone = isNow ? "font-semibold text-[var(--accent)]" : "text-[var(--muted-foreground)]";
+    const tagStatic = <span className={`${lab} ${tagTone}`}>{quarterTag(q)}</span>;
+    const tagPicker = (
+      <QuarterBadgePicker value={q} currentQuarter={current} label={quarterTag(q)} ariaLabel={`Change quarter for ${g.text}: ${quarterTag(q)}`}
+        disabled={busy} className={`${lab} ${tagTone}`} onSelect={(target) => switchGoal(s.id, q, g, target)} />
+    );
     if (editing?.key === editKey) {
       return (
         <form key={g.id} className={row1} onSubmit={(e) => {
@@ -222,7 +289,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
           if (text && text !== g.text) void renameGoal(s.id, q, g, text).then((ok) => ok && setEditing(null));
           else setEditing(null);
         }}>
-          {tag}
+          {tagStatic}
           <input autoFocus value={editing.text} maxLength={300} aria-label={`Goal text: ${g.text}`} onChange={(e) => setEditing({ key: editKey, text: e.target.value })}
             onKeyDown={(e) => e.key === "Escape" && setEditing(null)} className={field} />
         </form>
@@ -233,16 +300,25 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
       <div key={g.id}>
         <div data-goal={g.id} data-picked={picked || undefined}
           className={`${row1} max-md:flex-wrap ${on ? "bg-[var(--accent-light)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? picked1 : ""}`}>
-          {tag}
+          {tagPicker}
           <Checkbox checked={g.done} disabled={busy} label={`Goal reached: ${g.text}`} onChange={() => void tickGoal(s.id, q, g)} />
           <button type="button" title="Open the goal" onClick={() => onSelect({ kind: "goal", stream: s.id, quarter: q, id: g.id })}
             className={`line-clamp-2 min-w-0 flex-1 text-left text-small leading-snug [overflow-wrap:anywhere] hover:text-[var(--accent)] ${g.done ? "text-[var(--muted-foreground)] line-through" : ""}`}>
             <span className="sr-only">{g.text}</span><span aria-hidden="true"><TagText text={g.text} /></span>
           </button>
-          <button type="button" aria-expanded={drawer} aria-label={`Nested work of ${g.text}: ${n.done} of ${n.total} done`} title="Nested work: open or close the drawer"
-            onClick={() => setNest({ ...nest, [g.id]: !drawer })}
-            className={`mono inline-flex min-h-5 shrink-0 items-center gap-0.5 px-1 text-[10px] tabular-nums hover:text-[var(--accent)] ${n.total || drawer ? "text-[var(--muted-foreground)]" : "text-[var(--muted-foreground)] opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-md:opacity-60"}`}>
-            {n.total ? `${n.done}/${n.total}` : "nest"}<span aria-hidden="true">{drawer ? "▾" : "▸"}</span>
+          <button type="button" aria-expanded={drawer} aria-label={`Nested work of ${g.text}: ${n.done} of ${n.total} done`}
+            title={n.total ? "Nested work: collapse or expand" : "Add nested items under this goal"}
+            onClick={() => {
+              if (!drawer && n.total === 0) {
+                setNest({ ...nest, [g.id]: true });
+                setNestAdd({ ...nestAdd, [g.id]: true });
+              } else {
+                setNest({ ...nest, [g.id]: !drawer });
+                setNestAdd({ ...nestAdd, [g.id]: false });
+              }
+            }}
+            className={`mono inline-flex min-h-5 shrink-0 items-center gap-0.5 px-1 text-[10px] tabular-nums hover:text-[var(--accent)] ${n.total || drawer ? "text-[var(--muted-foreground)]" : "text-[var(--muted-foreground)] opacity-55 hover:opacity-100 focus-visible:opacity-100 max-md:opacity-80"}`}>
+            {n.total ? <>{n.done}/{n.total}<span aria-hidden="true">{drawer ? "▾" : "▸"}</span></> : drawer ? <>nested<span aria-hidden="true">▾</span></> : "+ nested"}
           </button>
           {on && <span className="mono shrink-0 text-[10px] text-[var(--accent)]" aria-hidden="true">◎</span>}
           {/* On a phone the goal's actions take their own line, so the title keeps the row. */}
@@ -256,8 +332,10 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
           </span>
         </div>
         {drawer && (
-          <div className="mb-1 ml-11 border-l border-[var(--rule)] pl-2">
+          <div className="mb-1 ml-3 border-l border-[var(--rule)] pl-2">
             <NestedWork stream={s.id} goal={g} products={productsOf(s.id)} items={itemsOf(s.id)} today={today} busy={busy} run={run}
+              initialAdding={!!nestAdd[g.id]}
+              onCancelEmpty={() => { setNest({ ...nest, [g.id]: false }); setNestAdd({ ...nestAdd, [g.id]: false }); }}
               onOpenItem={(line) => onSelect({ kind: "item", stream: s.id, line })} />
           </div>
         )}
@@ -268,31 +346,59 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   function noteLine(s: StreamMeta, e: NotebookEntryData) {
     const key = noteKey(e);
     const blocker = e.kind === "blocker" && !!e.open;
+    const isBlocker = e.kind === "blocker";
     const picked = sel?.kind === "note" && sel.stream === s.id && sel.key === key;
     return (
       <div key={`n-${key}`} data-note={key} className={`${row1} ${blocker ? "bg-[var(--warn-light)]" : ""} ${picked ? picked1 : ""}`}>
         <span className={`${lab} ${blocker ? "text-[var(--destructive)]" : "text-[var(--muted-foreground)]"}`}>{blocker ? "⚠" : e.kind}</span>
         <button type="button" onClick={() => onSelect({ kind: "note", stream: s.id, key })} className="min-w-0 flex-1 truncate text-left text-xs leading-snug hover:text-[var(--accent)]">{e.title}</button>
+        {isBlocker && onBlockerToTask && (
+          <span className={ops}>
+            <button type="button" disabled={busy} className={op} aria-label={`Convert blocker to task: ${e.title}`} title="Convert to Next task"
+              onClick={() => onBlockerToTask(s.id, e, "next")}>→ Task</button>
+          </span>
+        )}
       </div>
     );
   }
 
-  /** A loose Someday task: tick, open, → Next (WIP-gated), and ↑ / ↓ inside the Pipeline. */
+  /** A loose Someday task: clickable LATER badge to promote to a quarter, tick, open, → Next (WIP-gated), convert to blocker, and ↑ / ↓ inside the Pipeline. */
   function somedayLine(s: StreamMeta, row: MatrixRow, x: PipelineItemData, list: PipelineItemData[], active: boolean) {
     const on = isPicked(s, x.line);
     const hint = gate(s.id, row, "next");
     const at = list.indexOf(x), up = active ? undefined : list[at - 1], down = active ? undefined : list[at + 1];
+    const demotedId = demotedGoalId(x);
+    const n = demotedId ? nestedCount(itemsOf(s.id), demotedId) : { done: 0, total: 0 };
+    const drawer = demotedId && n.total > 0 ? shouldAutoExpandNested(n.total - n.done, nest[demotedId]) : false;
     return (
-      <div key={x.line} data-task={x.line} data-stream={s.id} data-check-row data-stage={active ? "active" : "queued"} data-picked={on || undefined}
-        className={`${row1} hover:bg-[var(--surface)] ${on ? picked1 : ""}`}>
-        <span className={`${lab} text-[var(--muted-foreground)] ${active ? "" : "opacity-60"}`}>later</span>
-        <Checkbox checked={false} disabled={busy} label={`Done: ${x.text}`} onChange={() => onDone(s.id, x)} />
-        {title(s, row, x, "text-xs")}
-        <span className={ops}>
-          {up && <button type="button" disabled={busy} className={op} aria-label={`Move up: ${x.text}`} onClick={() => reorder(s.id, x, up)}>↑</button>}
-          {down && <button type="button" disabled={busy} className={op} aria-label={`Move down: ${x.text}`} onClick={() => reorder(s.id, x, down)}>↓</button>}
-          <button type="button" disabled={busy || !!hint} className={op} aria-label={`To Next: ${x.text}`} title={hint} onClick={() => toNext(s.id, x)}>→ Next</button>
-        </span>
+      <div key={x.line}>
+        <div data-task={x.line} data-stream={s.id} data-check-row data-stage={active ? "active" : "queued"} data-picked={on || undefined}
+          className={`${row1} hover:bg-[var(--surface)] ${on ? picked1 : ""}`}>
+          <QuarterBadgePicker value={LATER} currentQuarter={current} label="later" ariaLabel={`Change quarter for ${x.text}: Later`}
+            disabled={busy} className={`${lab} text-[var(--muted-foreground)] ${active ? "" : "opacity-60"}`}
+            onSelect={(target) => switchLaterItem(s.id, row, x, target)} />
+          <Checkbox checked={false} disabled={busy} label={`Done: ${x.text}`} onChange={() => onDone(s.id, x)} />
+          {title(s, row, x, "text-xs")}
+          {demotedId && n.total > 0 && (
+            <button type="button" aria-expanded={drawer} aria-label={`Nested work of ${x.text}: ${n.done} of ${n.total} done`}
+              onClick={() => setNest({ ...nest, [demotedId]: !drawer })}
+              className="mono inline-flex min-h-5 shrink-0 items-center gap-0.5 px-1 text-[10px] tabular-nums text-[var(--muted-foreground)] hover:text-[var(--accent)]">
+              {n.done}/{n.total}<span aria-hidden="true">{drawer ? "▾" : "▸"}</span>
+            </button>
+          )}
+          <span className={ops}>
+            {up && <button type="button" disabled={busy} className={op} aria-label={`Move up: ${x.text}`} onClick={() => reorder(s.id, x, up)}>↑</button>}
+            {down && <button type="button" disabled={busy} className={op} aria-label={`Move down: ${x.text}`} onClick={() => reorder(s.id, x, down)}>↓</button>}
+            <button type="button" disabled={busy || !!hint} className={op} aria-label={`To Next: ${x.text}`} title={hint} onClick={() => toNext(s.id, x)}>→ Next</button>
+            {onTaskToBlocker && <button type="button" disabled={busy} className={op} aria-label={`Convert to blocker: ${x.text}`} title="Convert to blocker" onClick={() => onTaskToBlocker(s.id, x)}>⚠</button>}
+          </span>
+        </div>
+        {demotedId && drawer && (
+          <div className="mb-1 ml-3 border-l border-[var(--rule)] pl-2">
+            <NestedWork stream={s.id} goal={{ id: demotedId, text: x.text, done: false, product: rowSlug(s.id, row) }} products={productsOf(s.id)} items={itemsOf(s.id)} today={today} busy={busy} run={run}
+              onOpenItem={(line) => onSelect({ kind: "item", stream: s.id, line })} />
+          </div>
+        )}
       </div>
     );
   }
@@ -307,22 +413,70 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     const firstGoal = quarters.map((q) => (row.goals[q] ?? []).find((g) => !g.done)).find(Boolean);
     const openAdd = (q: string) => { setChoice(q); setAdding(addKey); };
     const slug = rowSlug(s.id, row);
+    const orderedProds = ordered(productsOf(s.id));
+    const prod = row.slug && row.slug !== "none" ? orderedProds.find((p) => p.slug === row.slug) ?? null : null;
+    const prodIdx = prod ? orderedProds.findIndex((p) => p.id === prod.id) : -1;
     return (
       <td className="group/cell relative min-w-0 border-r border-[var(--rule)] px-2 py-1.5 align-top max-md:border-r-0">
         {row.name && (
-          <div className="flex items-center gap-2 pr-6">
-            <button type="button" aria-expanded={open} aria-label={`${row.name} in ${s.label}`} onClick={() => setCollapsed({ ...collapsed, [rowKey]: open })}
-              className="mono inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-[var(--foreground)] hover:text-[var(--accent)]">
-              <span aria-hidden="true">{open ? "▾" : "▸"}</span>{row.name}
-            </button>
-            <span className="mono text-[10px] text-[var(--muted-foreground)]" data-row-counts>{c.goals} goal{c.goals === 1 ? "" : "s"} · {c.next} next · {c.now} now</span>
+          <div className="group/prod flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-6">
+            {prod && renamingProd?.id === prod.id ? (
+              <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={(e) => {
+                e.preventDefault();
+                const next = renamingProd.name.trim();
+                if (next && next !== prod.name) void run(() => vaultApi.renameProduct(prod.id, next)).then((ok) => ok && setRenamingProd(null));
+                else setRenamingProd(null);
+              }}>
+                <input autoFocus value={renamingProd.name} maxLength={60} aria-label={`New name for ${prod.name}`}
+                  onChange={(e) => setRenamingProd({ id: prod.id, name: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setRenamingProd(null); } }}
+                  className={field} />
+                <button type="submit" disabled={busy || !renamingProd.name.trim()} className={op}>Save</button>
+                <button type="button" className={op} onClick={() => setRenamingProd(null)}>Cancel</button>
+              </form>
+            ) : (
+              <>
+                <button type="button" aria-expanded={open} aria-label={`${row.name} in ${s.label}`} onClick={() => setCollapsed({ ...collapsed, [rowKey]: open })}
+                  className="mono inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] text-[var(--foreground)] hover:text-[var(--accent)]">
+                  <span aria-hidden="true">{open ? "▾" : "▸"}</span>{row.name}
+                </button>
+                <span className="mono text-[10px] text-[var(--muted-foreground)]" data-row-counts>{c.goals} goal{c.goals === 1 ? "" : "s"} · {c.next} next · {c.now} now</span>
+                {prod && (
+                  <span data-product-ops={prod.slug} className="inline-flex items-center gap-0.5 opacity-45 transition-opacity group-hover/prod:opacity-100 focus-within:opacity-100 max-md:opacity-100">
+                    {prodIdx > 0 && (
+                      <button type="button" disabled={busy} className={op} aria-label={`Move product up: ${prod.name}`} title="Move product up"
+                        onClick={() => moveProduct(s.id, prod, "up")}>↑</button>
+                    )}
+                    {prodIdx >= 0 && prodIdx < orderedProds.length - 1 && (
+                      <button type="button" disabled={busy} className={op} aria-label={`Move product down: ${prod.name}`} title="Move product down"
+                        onClick={() => moveProduct(s.id, prod, "down")}>↓</button>
+                    )}
+                    <button type="button" disabled={busy} className={op} aria-label={`Rename product: ${prod.name}`} title="Rename product"
+                      onClick={() => { setDeletingProd(null); setRenamingProd({ id: prod.id, name: prod.name }); }}>✎</button>
+                    <button type="button" disabled={busy} className={op} aria-label={`Delete product: ${prod.name}`} title="Delete product"
+                      onClick={() => { setRenamingProd(null); void askDeleteProduct(s.id, prod); }}>×</button>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {prod && deletingProd?.id === prod.id && (
+          <div role="alertdialog" aria-label={`Delete ${deletingProd.name}?`} className="my-1 mr-5 grid gap-1 rounded border border-[var(--destructive)] bg-[var(--warn-light)] p-2 text-xs">
+            <p>{deleteWarning(deletingProd)}</p>
+            <span className="flex gap-3">
+              <button type="button" disabled={busy} className="mono text-[var(--destructive)] hover:underline"
+                onClick={() => void run(() => vaultApi.deleteProduct(deletingProd.id)).then((ok) => ok && setDeletingProd(null))}>Delete product</button>
+              <button type="button" className="mono text-[var(--accent)] hover:underline" onClick={() => setDeletingProd(null)}>Keep</button>
+            </span>
           </div>
         )}
         {open ? (
           <div className={`grid pr-5 ${row.name ? "ml-1 border-l border-[var(--rule)] pl-1.5" : ""}`}>
             {shownQuarters(row, quarters, allQ).map((q) => (
               <QuarterSlot key={q} stream={s.id} quarter={q} product={slug} goals={row.goals[q] ?? []} lines={linesOf(s.id, q)} items={itemsOf(s.id)} queued={row.queued}
-                busy={busy} run={run} renderGoal={(g) => goalLine(s, row, q, g)}
+                busy={busy} run={run} renderGoal={(g) => goalLine(s, row, q, g)} currentQuarter={current}
+                onSwitchQueued={(g, target) => switchQueued(s.id, row, q, g, target)}
                 empty={(
                   <button type="button" disabled={busy} onClick={() => openAdd(q)} aria-label={`Add a ${quarterTag(q)} goal in ${where(s, row)}`}
                     className={`${row1} w-full text-left text-[var(--muted-foreground)] opacity-60 hover:opacity-100`}>
@@ -333,16 +487,16 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
             {row.blockers.map((e) => noteLine(s, e))}
             {stage.active && <div data-station="someday">{somedayLine(s, row, stage.active, row.someday, true)}</div>}
             {(stage.pipeline.length > 0 || row.notes.length > 0) && (
-              <div className="pl-11" data-pipeline="someday">
-                <AssemblyTray label="Pipeline" count={stage.pipeline.length + row.notes.length} name={`Someday pipeline of ${where(s, row)}`}>
+              <div data-pipeline="someday">
+                <AssemblyTray label="Pipeline" count={stage.pipeline.length + row.notes.length} name={`Someday pipeline of ${where(s, row)}`} flush>
                   {stage.pipeline.map((x) => somedayLine(s, row, x, stage.pipeline, false))}
                   {row.notes.map((e) => noteLine(s, e))}
                 </AssemblyTray>
               </div>
             )}
             {done.length > 0 && (
-              <div className="pl-11" data-done-goals>
-                <AssemblyTray label="Done" count={done.length} name={`Done goals of ${where(s, row)}`}>
+              <div data-done-goals>
+                <AssemblyTray label="Done" count={done.length} name={`Done goals of ${where(s, row)}`} flush>
                   {done.map(({ quarter: q, goal: g }) => (
                     <div key={g.id} data-goal={g.id} data-done className={row1}>
                       <span className={`${lab} text-[var(--muted-foreground)]`}>{quarterTag(q)}</span>
@@ -361,7 +515,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         {open && adding === addKey && (
           <LineAdd label={`New Someday in ${where(s, row)}`} busy={busy} onClose={() => setAdding(null)}
             placeholder={choice === LATER ? "someday, no quarter… #tag" : `a ${quarterTag(choice)} goal… #tag`}
-            choices={somedayChoices(quarters).map((q) => ({ id: q, text: q === LATER ? "later" : quarterTag(q) }))} choice={choice} onChoice={setChoice}
+            choices={somedayChoices(pickerQs).map((q) => ({ id: q, text: q === LATER ? "later" : quarterTag(q) }))} choice={choice} onChoice={setChoice}
             choiceLabel={`Quarter for the new Someday in ${where(s, row)}`}
             onAdd={(text) => (choice === LATER ? addTo(s.id, row, "backlog", text) : addGoal(s.id, choice, row, text))} />
         )}
@@ -388,6 +542,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
           {down && <button type="button" disabled={busy} className={op} aria-label={`Move down: ${item.text}`} onClick={() => reorder(s.id, item, down)}>↓</button>}
           <button type="button" disabled={busy} className={op} aria-label={`To Someday: ${item.text}`} title="Back to Someday (Later)" onClick={() => move(s.id, item, "backlog")}>← Someday</button>
           <button type="button" disabled={busy || !!hint} className={op} aria-label={`To Now: ${item.text}`} title={hint} onClick={() => move(s.id, item, "now")}>→ Now</button>
+          {onTaskToBlocker && <button type="button" disabled={busy} className={op} aria-label={`Convert to blocker: ${item.text}`} title="Convert to blocker" onClick={() => onTaskToBlocker(s.id, item)}>⚠</button>}
         </span>
       </div>
     );
@@ -443,6 +598,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
           {s.weekly && !domino && <button type="button" disabled={busy} className={op} aria-label={`Make the small domino: ${item.text}`} onClick={() => void run(() => vaultApi.focusPipelineItem(s.id, item))}>★</button>}
           <button type="button" disabled={busy} className={op} aria-label={`Back to Next: ${item.text}`} onClick={() => move(s.id, item, "next")}>← Next</button>
           <button type="button" disabled={busy} className={op} aria-label={`To today: ${item.text}`} onClick={() => void run(() => vaultApi.patchItem(item.line, { day: today }))}>→ Today</button>
+          {onTaskToBlocker && <button type="button" disabled={busy} className={op} aria-label={`Convert to blocker: ${item.text}`} title="Convert to blocker" onClick={() => onTaskToBlocker(s.id, item)}>⚠</button>}
         </span>
       </div>
     );

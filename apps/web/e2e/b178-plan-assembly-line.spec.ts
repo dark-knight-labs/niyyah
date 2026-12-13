@@ -83,14 +83,14 @@ test("B-178 assembly line: 3-horizon capture, one goal per quarter + Later pull,
 
     // ---- 2. Quick Capture: Task by default, the three horizons always shown, a Product pick for a stream with products ----
     await page.getByLabel("Block", { exact: true }).selectOption("studio");
-    await expect(page.getByRole("group", { name: "Kind" }).getByRole("button", { name: "Task" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByLabel("Kind", { exact: true })).toHaveValue("task");
     const horizon = page.getByRole("group", { name: "Horizon" });
-    await expect(horizon.getByRole("button")).toHaveText(["Now (this week)", "Next", "Someday"]);
-    await expect(horizon.getByRole("button", { name: "Now (this week)" })).toHaveAttribute("aria-pressed", "true");
+    await expect(horizon.getByRole("button")).toHaveText(["Now", "Next", "Someday"]);
+    await expect(horizon.getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Product", exact: true }).click();
     await page.getByRole("menuitemradio", { name: prodName }).click();
     const capture = page.getByLabel("Capture", { exact: true });
-    for (const [h, text] of [["Someday", cSome], ["Next", cNext], ["Now (this week)", cNow]] as const) {
+    for (const [h, text] of [["Someday", cSome], ["Next", cNext], ["Now", cNow]] as const) {
       await horizon.getByRole("button", { name: h, exact: true }).click();
       await capture.fill(text);
       await capture.press("Enter");
@@ -124,7 +124,8 @@ test("B-178 assembly line: 3-horizon capture, one goal per quarter + Later pull,
     // ---- 5. 12 books nested under the goal, pasted at once ----
     await row.getByRole("button", { name: new RegExp(`^Nested work of ${g1}`) }).click();
     const drawer = row.getByRole("group", { name: `Nested under ${g1}` });
-    await drawer.getByRole("button", { name: "+ Add nested" }).click();
+    const addNestedBtn = drawer.getByRole("button", { name: "+ Add nested" });
+    if (await addNestedBtn.isVisible()) await addNestedBtn.click();
     await drawer.getByRole("textbox").fill(books.join("\n"));
     await drawer.getByRole("button", { name: "Add 12 nested" }).click();
     await expect.poll(async () => (await studio(request)).items.filter((i) => i.goal_ref === g1Id && i.lane === "backlog").length, { timeout: 30_000 }).toBe(12);
