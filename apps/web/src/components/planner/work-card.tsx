@@ -111,7 +111,7 @@ export function ItemCard({ row, meta, months, goals, blockers, week, busy, run, 
         <div role="group" aria-label="Status" className="flex w-max max-w-full border border-[var(--rule)]">
           {TABS.filter((t) => t.id !== "notes").map((t) => (
             <button key={t.id} type="button" disabled={busy} aria-pressed={tab === t.id} onClick={() => void run(() => vaultApi.movePipelineItem(stream, item, LANE_FOR[t.id as Exclude<typeof t.id, "notes">]))}
-              className="mono min-h-8 border-r border-[var(--rule)] px-3 text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)] aria-pressed:shadow-[inset_0_-2px_0_var(--accent)]">{t.id === "someday" ? "Someday (Later)" : t.label}</button>
+              className="mono min-h-8 border-r border-[var(--rule)] px-3 text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--muted)] aria-pressed:bg-[var(--muted)] aria-pressed:text-[var(--foreground)] aria-pressed:shadow-[inset_0_-2px_0_var(--accent)]">{t.id === "someday" ? "Someday (Backlog)" : t.label}</button>
           ))}
         </div>
       </div>

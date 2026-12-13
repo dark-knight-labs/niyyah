@@ -21,7 +21,7 @@ export type AddColumn = "now" | "next" | "someday";
 const HORIZONS: { value: AddColumn; label: string; title: string }[] = [
   { value: "now", label: "Now", title: "This week" },
   { value: "next", label: "Next", title: "This month" },
-  { value: "someday", label: "Someday", title: "Later" },
+  { value: "someday", label: "Someday", title: "Backlog" },
 ];
 const MONTH_TAGS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 

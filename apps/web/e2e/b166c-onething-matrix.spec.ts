@@ -113,9 +113,9 @@ test("ONE Thing Matrix is the default /plan: 4 columns, multi-quarter stack per 
     await next.getByRole("button", { name: `Add to Next in Studio · ${prodName}` }).click();
     await next.getByLabel(`New Next in Studio · ${prodName}`).fill(`JAN - ${janText}`);
     await next.getByLabel(`New Next in Studio · ${prodName}`).press("Enter");
-    // B-178: Next holds one active milestone; the second one waits in the collapsed Pipeline
-    await next.getByRole("button", { name: "Pipeline (1)" }).click();
-    await expect(next.locator(`[data-pipeline="next"] [data-month="${jan}"]`)).toContainText(janText);
+    // B-178 / B-181: Next holds one active milestone; the second one waits in the collapsed Backlog
+    await next.getByRole("button", { name: "Backlog (1)" }).click();
+    await expect(next.locator(`[data-backlog="next"] [data-month="${jan}"]`)).toContainText(janText);
     await expect.poll(async () => (await studio(request)).items.find((x) => x.text === janText)?.label_month ?? null).toBe(jan);
 
     // → Now, then the small domino pins it on top of Now

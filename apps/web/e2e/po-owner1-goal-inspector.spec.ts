@@ -112,7 +112,7 @@ test("every goal opens the Goal Inspector, and a click on another goal or an ite
     await body.locator('[data-col="now"] [data-task]').filter({ hasText: itemText }).getByRole("button", { name: itemText, exact: true }).click();
     await expect(inspector(page)).toHaveAttribute("data-inspector", /^item:studio:/);
     await expect(inspector(page).getByRole("textbox", { name: "Title" })).toHaveValue(itemText);
-    await expect(inspector(page).getByRole("group", { name: "Status" }).getByRole("button", { name: "Someday (Later)" })).toBeVisible();
+    await expect(inspector(page).getByRole("group", { name: "Status" }).getByRole("button", { name: "Someday (Backlog)" })).toBeVisible();
     // and back to a goal
     await body.locator(`[data-goal="${f.A.id}"]`).getByRole("button", { name: f.A.text, exact: true }).click();
     await expect(inspector(page).getByRole("textbox", { name: "Title" })).toHaveValue(f.A.text);
@@ -185,7 +185,7 @@ test("Goal Inspector: move to the next quarter, reorder, month milestone; Next â
     await expect.poll(async () => (await stream(request, "shop")).items.find((x) => x.text === nextText)?.lane).toBe("backlog");
     await page.reload();
     await expect(shop.locator('[data-col="next"] [data-task]').filter({ hasText: nextText })).toHaveCount(0);
-    await expect(await showTask(shop, nextText)).toContainText(/later/i);
+    await expect(await showTask(shop, nextText)).toContainText(/backlog/i);
   } finally {
     await f.restore();
   }

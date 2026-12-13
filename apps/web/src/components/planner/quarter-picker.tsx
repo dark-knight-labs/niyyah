@@ -7,9 +7,9 @@ import { LATER, quarterTag, quarterWindow } from "@/lib/onething-matrix";
 interface Props {
   /** Current value: a quarter ("2026-Q4") or LATER ("later"). */
   value: string;
-  /** The real current quarter ("2026-Q4"); offers strictly current + 3 next quarters + Later. */
+  /** The real current quarter ("2026-Q4"); offers strictly current + 3 next quarters + Backlog. */
   currentQuarter: string;
-  /** Visible badge label (e.g. "26'Q4" or "later"). */
+  /** Visible badge label (e.g. "26'Q4" or "Backlog"). */
   label: string;
   /** Screen-reader name for the badge button. */
   ariaLabel: string;
@@ -21,14 +21,14 @@ interface Props {
 const itemCls = "mono flex min-h-7 cursor-pointer items-center justify-between gap-2 px-2.5 py-1 text-[11px] text-[var(--foreground)] outline-none data-[highlighted]:bg-[var(--muted)] data-[state=checked]:font-semibold data-[state=checked]:text-[var(--accent)]";
 
 /**
- * B-180: clickable Quarter / LATER badge popover. Offers strictly current quarter + 3 next quarters + Later.
+ * B-180 / B-181: clickable Quarter / Backlog badge popover. Offers strictly current quarter + 3 next quarters + Backlog.
  */
 export function QuarterBadgePicker({ value, currentQuarter, label, ariaLabel, disabled, className = "", onSelect }: Props) {
   const options = quarterWindow(currentQuarter);
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button type="button" disabled={disabled} aria-label={ariaLabel} title="Change quarter or move to Later" data-quarter-trigger
+        <button type="button" disabled={disabled} aria-label={ariaLabel} title="Change quarter or move to Backlog" data-quarter-trigger
           className={`mono inline-flex min-h-5 shrink-0 cursor-pointer items-center rounded-sm text-left tabular-nums transition-colors hover:bg-[var(--muted)] hover:text-[var(--accent)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--accent)] disabled:cursor-default disabled:opacity-50 ${className}`}>
           {label}
         </button>
@@ -45,7 +45,7 @@ export function QuarterBadgePicker({ value, currentQuarter, label, ariaLabel, di
             ))}
             <DropdownMenu.Separator className="my-1 h-px bg-[var(--rule)]" />
             <DropdownMenu.RadioItem value={LATER} className={itemCls}>
-              <span>Later</span>
+              <span>Backlog</span>
               <DropdownMenu.ItemIndicator><Check size={12} aria-hidden="true" className="text-[var(--accent)]" /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>
           </DropdownMenu.RadioGroup>

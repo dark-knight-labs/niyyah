@@ -106,6 +106,7 @@ export function matrixRows(f: MatrixInput): MatrixRow[] {
     const queued = all.filter((i) => { const g = laterGoal(i); return !!g && quarters.includes(g.quarter); });
     const homes = new Set([
       ...quarters.flatMap((q) => quarterSlot(goals[q], queued, q).active?.id ?? []),
+      ...queued.flatMap((i) => laterGoal(i)?.id ?? []),
       ...all.flatMap((i) => (!queued.includes(i) ? demotedGoalId(i) ?? [] : [])),
     ]);
     const someday = cols.someday.filter((i) => !queued.includes(i) && !(i.goal_ref && homes.has(i.goal_ref)));
