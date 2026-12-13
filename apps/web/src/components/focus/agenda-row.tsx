@@ -11,7 +11,7 @@ import { dayLabel, formatEstimate, hhmm, readEstimate } from "@/lib/quick-captur
 import { colorVar } from "@/lib/streams";
 import type { ItemData } from "@/lib/vault-types";
 
-const ICON_BTN = "grid h-7 w-7 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]";
+const ICON_BTN = "grid h-6 w-6 place-items-center text-[var(--muted-foreground)] hover:bg-[var(--background)] hover:text-[var(--foreground)]";
 
 export function Pips({ item, stream, today, nowMs, liveTick, tz }: { item: ItemData; stream?: { name: string; color: string }; today: string; nowMs: number; liveTick: boolean; tz: string }) {
   const est = item.est_minutes ?? readEstimate(item.description);
@@ -27,7 +27,7 @@ export function Pips({ item, stream, today, nowMs, liveTick, tz }: { item: ItemD
   const deadlineOverdue = Boolean(deadline?.overdue && item.status === "open");
   const due = dueBadge(item, today);
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro text-[var(--muted-foreground)]">
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[0.6875rem] leading-tight text-[var(--muted-foreground)]">
       {stream && (
         <span className="inline-flex items-center gap-1.5 normal-case">
           <span className="h-2 w-2 rounded-full" style={{ background: colorVar(stream.color) }} aria-hidden="true" />
@@ -125,7 +125,7 @@ export function EditTitle({ item, onDone, onCancel, big = false }: { item: ItemD
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done.current = true; onCancel(); }
       }}
       onBlur={() => { if (!done.current) onDone(item, text); }}
-      className={`min-w-0 flex-1 border-0 border-b border-[var(--control-border)] bg-transparent outline-none ${big ? "font-serif text-[1.5rem] leading-tight" : "py-0.5 text-[0.9375rem]"}`}
+      className={`min-w-0 flex-1 border-0 border-b border-[var(--control-border)] bg-transparent outline-none ${big ? "text-sm font-semibold leading-snug" : "py-0 text-small leading-snug"}`}
     />
   );
 }
@@ -208,22 +208,22 @@ export function Row({
       onClick={(e) => onSelect(e.shiftKey)}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={`group relative flex items-start gap-2 border-b border-[var(--border)] px-1 py-2 ${selected || picked ? "bg-[var(--surface)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--surface)]"} ${picked ? "outline outline-1 -outline-offset-1 outline-[var(--accent)]" : ""} ${slot === "past" && !selected && !picked ? "opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none" : ""} ${slot === "now" ? "before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:bg-[var(--accent)]" : ""}`}
+      className={`group relative flex items-start gap-2 border-b border-[var(--border)] px-3.5 py-1.5 last:border-b-0 ${selected || picked ? "bg-[var(--muted)] shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-[var(--muted)]"} ${picked ? "outline outline-1 -outline-offset-1 outline-[var(--accent)]" : ""} ${slot === "past" && !selected && !picked ? "opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none" : ""} ${slot === "now" ? "before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:bg-[var(--accent)]" : ""}`}
     >
-      <span className="pt-1">
+      <span className="pt-[0.1875rem]">
         <Checkbox checked={item.done} label={`Done: ${item.title}`} onChange={onToggle} />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         {editing
           ? <EditTitle item={item} onDone={onRename} onCancel={onCancelEdit} />
-          : <p onDoubleClick={onEdit} className={`break-words text-[0.9375rem] leading-snug ${done ? "text-[var(--muted-foreground)] line-through" : ""}`}>{domino && <span className="mr-1 text-[var(--accent)]" aria-label="Small domino">★</span>}{item.title}{item.status === "skipped" ? " (skipped)" : ""}</p>}
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2"><span className="mono border border-[var(--border)] px-1 text-[10px] text-[var(--muted-foreground)]">{onToday ? "Today" : item.scheduled_on ? dayLabel(item.scheduled_on, today) : item.lane === "now" ? "Now" : "This week"}</span><Pips item={item} today={today} nowMs={nowMs} liveTick={liveTick} tz={tz} /></div>
+          : <p onDoubleClick={onEdit} className={`min-w-0 break-words text-small leading-snug ${done ? "text-[var(--muted-foreground)] line-through" : "text-[var(--foreground)]"}`}>{domino && <span className="mr-1 text-[var(--accent)]" aria-label="Small domino">★</span>}{item.title}{item.status === "skipped" ? " (skipped)" : ""}</p>}
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"><span className="border border-[var(--border)] bg-[var(--background)] px-1 py-px font-mono text-[0.6875rem] uppercase leading-tight tracking-[0.06em] text-[var(--muted-foreground)]">{onToday ? "Today" : item.scheduled_on ? dayLabel(item.scheduled_on, today) : item.lane === "now" ? "Now" : "This week"}</span><Pips item={item} today={today} nowMs={nowMs} liveTick={liveTick} tz={tz} /></div>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {!done && !onToday && <button type="button" className="mono min-h-7 px-1 text-[var(--accent)]" aria-label={`Today: ${item.title}`} onClick={e => { e.stopPropagation(); onMove("today"); }}>→ Today</button>}
-        {!done && !isTimed(item) && <button type="button" className={ICON_BTN} data-timebox={item.id} aria-label={`Timebox: ${item.title}`} title="Timebox (Shift+T)" onClick={e => { e.stopPropagation(); onTimebox(); }}><ClockPlus size={14} /></button>}
+      <div className="flex shrink-0 items-center gap-0.5">
+        {!done && !onToday && <button type="button" className="mono min-h-6 px-1 text-[var(--accent)] hover:underline" aria-label={`Today: ${item.title}`} onClick={e => { e.stopPropagation(); onMove("today"); }}>→ Today</button>}
+        {!done && !isTimed(item) && <button type="button" className={ICON_BTN} data-timebox={item.id} aria-label={`Timebox: ${item.title}`} title="Timebox (Shift+T)" onClick={e => { e.stopPropagation(); onTimebox(); }}><ClockPlus size={13} /></button>}
         <DropdownMenu.Root><DropdownMenu.Trigger asChild>
-          <button type="button" className={ICON_BTN} aria-label={`Actions: ${item.title}`} onClick={e => e.stopPropagation()}><MoreHorizontal size={16} /></button>
+          <button type="button" className={ICON_BTN} aria-label={`Actions: ${item.title}`} onClick={e => e.stopPropagation()}><MoreHorizontal size={14} /></button>
         </DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={3} className="z-40 min-w-36 border border-[var(--control-border)] bg-[var(--surface)] p-1 text-small shadow-lg">
           {actions.map(([label, action]) => <DropdownMenu.Item key={label} onSelect={action}
             className="cursor-pointer px-2 py-1.5 outline-none data-[highlighted]:bg-[var(--muted)]">{label}</DropdownMenu.Item>)}
