@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 export const quietAction = "mono inline-flex min-h-6 shrink-0 items-center px-1 text-left text-[10px] text-[var(--accent)] hover:underline disabled:cursor-not-allowed disabled:text-[var(--muted-foreground)] disabled:no-underline disabled:opacity-60";
 
 /**
- * B-178: a quiet collapsed tray ("Pipeline (3) ▸", "Later / Backlog (2) ▸", "Done (5) ▸"): closed by default, one click opens it.
+ * B-178 / B-181: a quiet collapsed tray ("Backlog (3) ▸", "Done (5) ▸"): closed by default, one click opens it.
  * Nothing renders when it would be empty. `flush`: the open tray keeps the full cell width (narrow Next and Now columns).
  */
 export function AssemblyTray({ label, count, name, flush = false, children }: { label: string; count: number; name?: string; flush?: boolean; children: ReactNode }) {

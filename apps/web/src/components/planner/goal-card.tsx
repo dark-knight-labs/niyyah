@@ -65,7 +65,7 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
       result = await moveQuarterGoal(stream, quarter, to, linesOf(quarter), linesOf(to), goal, products, items);
     }).then((ok) => {
       if (!ok || result === "noop") return;
-      setNotice(result === "queued" ? `${quarterTag(to)} slot active · queued in Later / Backlog` : null);
+      setNotice(result === "queued" ? `${quarterTag(to)} slot active · queued in Backlog` : null);
       onMoved(to);
     });
   };
@@ -104,7 +104,7 @@ export function GoalCard({ meta, goal, quarter, currentQuarter, quarters, linesO
               title={q === quarter ? `In ${quarterText(q)}` : `Move to ${quarterText(q)}`}>{quarterTag(q)}</button>
           ))}
           <button type="button" disabled={busy} aria-pressed={false} onClick={demote} className={chipBtn}
-            title="Demote out of this quarter into Later">Later</button>
+            title="Demote out of this quarter into Backlog">Backlog</button>
         </div>
         {notice && <p role="status" className="mono mt-1 text-[10px] text-[var(--muted-foreground)]">{notice}</p>}
       </div>

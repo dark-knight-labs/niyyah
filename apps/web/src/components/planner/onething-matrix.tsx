@@ -6,13 +6,13 @@ import { CaptureLine, Sel, noteKey } from "@/components/planner/lane-board";
 import { AssemblyTray } from "@/components/planner/assembly-tray";
 import { NestedWork } from "@/components/planner/nested-work";
 import { QuarterBadgePicker } from "@/components/planner/quarter-picker";
-import { QuarterSlot } from "@/components/planner/quarter-slot";
+import { QuarterSlot, QueuedGoalList } from "@/components/planner/quarter-slot";
 import { asLines } from "@/lib/goal-ops";
 import { extraTags, splitTags } from "@/lib/inline-tags";
 import { ordered } from "@/lib/onething";
 import { LabelFilter, columnOf, nestedCount, weekText } from "@/lib/plan-v2";
 import { deleteWarning } from "@/lib/plan-v3";
-import { demotedGoalId, pullHint, shouldAutoExpandNested, splitStage, type QueuedGoal } from "@/lib/plan-assembly";
+import { demotedGoalId, pullHint, quarterSlot, shouldAutoExpandNested, splitStage, type QueuedGoal } from "@/lib/plan-assembly";
 import {
   addQuarterGoal, demoteGoalToLater, moveQuarterGoal, promoteLaterToQuarter, saveWithout, shiftTask, switchQueuedGoal, tickGoal as tickGoalWrite,
 } from "@/lib/plan-assembly-writes";
@@ -40,7 +40,8 @@ const op = "mono inline-flex min-h-5 shrink-0 items-center px-1 text-[10px] text
 const ops = "pointer-events-none absolute bottom-full right-0 z-20 flex shrink-0 items-center border border-[var(--rule)] bg-[var(--surface)] opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 max-md:pointer-events-auto max-md:static max-md:border-0 max-md:bg-transparent max-md:opacity-100";
 const row1 = "group/row relative flex min-h-6 min-w-0 items-center gap-1.5 px-1";
 const picked1 = "outline outline-2 outline-offset-[-2px] outline-[var(--accent)]";
-const lab = "mono w-10 shrink-0 text-[10px] tabular-nums";
+const lab = "mono w-14 shrink-0 text-[10px] tabular-nums";
+const nextLab = "mono w-10 shrink-0 text-[10px] tabular-nums";
 const field = "min-w-0 flex-1 border-0 border-b border-[var(--accent)] bg-transparent px-1 py-0.5 text-xs outline-none";
 const tool = "mono inline-flex min-h-7 items-center border border-[var(--rule)] bg-[var(--surface)] px-2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] aria-pressed:border-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:text-[var(--background)]";
 /** The one whisper-quiet + of a cell: faint until the cell is hovered or it has focus. */
@@ -164,22 +165,22 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   const itemsOf = (s: string): PipelineItemData[] => pipeOf(s)?.items ?? [];
   const rowSlug = (s: string, row: MatrixRow): string | null => rowProducts(row, productsOf(s))[0] ?? null;
   const tickGoal = (s: string, q: string, g: ChecklistItemData) => run(() => tickGoalWrite(s, q, current, linesOf(s, q), g, productsOf(s), itemsOf(s)));
-  /** B-178: a new goal takes the row's quarter slot when it is free, else it waits in Later / Backlog (said calmly, nothing refused). */
+  /** B-178 / B-181: a new goal takes the row's quarter slot when it is free, else it waits in Backlog (said calmly, nothing refused). */
   const addGoal = (s: string, q: string, row: MatrixRow, text: string) => {
     let queued = false;
     return run(async () => { queued = (await addQuarterGoal(s, q, linesOf(s, q), text, rowSlug(s, row), productsOf(s), itemsOf(s))) === "queued"; })
-      .then((ok) => { if (ok) setNotice(queued ? `${quarterTag(q)} slot active · queued in Later / Backlog` : null); return ok; });
+      .then((ok) => { if (ok) setNotice(queued ? `${quarterTag(q)} slot active · queued in Backlog` : null); return ok; });
   };
   const renameGoal = (s: string, q: string, g: ChecklistItemData, text: string) =>
     run(() => vaultApi.setPlanGoals(s, q, asLines(linesOf(s, q)).map((l) => (l.id === g.id ? { ...l, text } : l))));
   const removeGoal = (s: string, q: string, g: ChecklistItemData) =>
     run(() => saveWithout(s, q, linesOf(s, q), g, asLines(linesOf(s, q)).filter((l) => l.id !== g.id), productsOf(s), itemsOf(s)));
 
-  /** B-180: switch a quarter goal to another quarter (WIP=1 aware) or demote it to plain Later. */
+  /** B-180 / B-181: switch a quarter goal to another quarter (WIP=1 aware) or demote it to plain Backlog. */
   const switchGoal = (s: string, fromQ: string, g: ChecklistItemData, target: string) => {
     if (target === LATER) {
       void run(() => demoteGoalToLater(s, fromQ, linesOf(s, fromQ), g, productsOf(s), itemsOf(s))).then((ok) => {
-        if (ok) setNotice(`Moved "${g.text}" to Later`);
+        if (ok) setNotice(`Moved "${g.text}" to Backlog`);
       });
       return;
     }
@@ -187,28 +188,28 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     void run(async () => {
       result = await moveQuarterGoal(s, fromQ, target, linesOf(s, fromQ), linesOf(s, target), g, productsOf(s), itemsOf(s));
     }).then((ok) => {
-      if (ok) setNotice(result === "queued" ? `${quarterTag(target)} slot active · queued in Later / Backlog` : null);
+      if (ok) setNotice(result === "queued" ? `${quarterTag(target)} slot active · queued in Backlog` : null);
     });
   };
-  /** B-180: promote a loose LATER item to a quarter (active if slot free, else queued in Later / Backlog). */
+  /** B-180 / B-181: promote a loose Backlog item to a quarter (active if slot free, else queued in Backlog). */
   const switchLaterItem = (s: string, row: MatrixRow, item: PipelineItemData, target: string) => {
     if (target === LATER) return;
     let result: "active" | "queued" = "active";
     void run(async () => {
       result = await promoteLaterToQuarter(s, target, linesOf(s, target), item, rowSlug(s, row), productsOf(s), itemsOf(s));
     }).then((ok) => {
-      if (ok) setNotice(result === "queued" ? `${quarterTag(target)} slot active · queued in Later / Backlog` : null);
+      if (ok) setNotice(result === "queued" ? `${quarterTag(target)} slot active · queued in Backlog` : null);
     });
   };
-  /** B-180: move a queued Later / Backlog goal to another quarter or demote it to plain Later. */
+  /** B-180 / B-181: move a queued Backlog goal to another quarter or demote it to plain Backlog. */
   const switchQueued = (s: string, row: MatrixRow, fromQ: string, g: QueuedGoal, target: string) => {
     let result: "active" | "queued" | "later" | "noop" = "noop";
     void run(async () => {
       result = await switchQueuedGoal(s, fromQ, target, linesOf(s, fromQ), target === LATER ? [] : linesOf(s, target), g, rowSlug(s, row), productsOf(s), itemsOf(s));
     }).then((ok) => {
       if (ok) {
-        if (result === "queued") setNotice(`${quarterTag(target)} slot active · queued in Later / Backlog`);
-        else if (result === "later") setNotice(`Moved "${g.text}" to Later`);
+        if (result === "queued") setNotice(`${quarterTag(target)} slot active · queued in Backlog`);
+        else if (result === "later") setNotice(`Moved "${g.text}" to Backlog`);
         else setNotice(null);
       }
     });
@@ -374,7 +375,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
       <div key={x.line}>
         <div data-task={x.line} data-stream={s.id} data-check-row data-stage={active ? "active" : "queued"} data-picked={on || undefined}
           className={`${row1} hover:bg-[var(--surface)] ${on ? picked1 : ""}`}>
-          <QuarterBadgePicker value={LATER} currentQuarter={current} label="later" ariaLabel={`Change quarter for ${x.text}: Later`}
+          <QuarterBadgePicker value={LATER} currentQuarter={current} label="Backlog" ariaLabel={`Change quarter for ${x.text}: Backlog`}
             disabled={busy} className={`${lab} text-[var(--muted-foreground)] ${active ? "" : "opacity-60"}`}
             onSelect={(target) => switchLaterItem(s.id, row, x, target)} />
           <Checkbox checked={false} disabled={busy} label={`Done: ${x.text}`} onChange={() => onDone(s.id, x)} />
@@ -416,8 +417,17 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     const orderedProds = ordered(productsOf(s.id));
     const prod = row.slug && row.slug !== "none" ? orderedProds.find((p) => p.slug === row.slug) ?? null : null;
     const prodIdx = prod ? orderedProds.findIndex((p) => p.id === prod.id) : -1;
+    const visibleQs = shownQuarters(row, quarters, allQ);
+    const qSlots = visibleQs.map((q) => {
+      const goals = row.goals[q] ?? [];
+      const lines = linesOf(s.id, q);
+      const slot = quarterSlot(goals, row.queued, q);
+      return { q, goals, lines, slot };
+    });
+    const queuedGoalCount = qSlots.reduce((n, x) => n + x.slot.queue.length, 0);
+    const backlogCount = queuedGoalCount + stage.pipeline.length + row.notes.length;
     return (
-      <td className="group/cell relative min-w-0 border-r border-[var(--rule)] px-2 py-1.5 align-top max-md:border-r-0">
+      <td data-col="someday" className="group/cell relative min-w-0 border-r border-[var(--rule)] px-2 py-1.5 align-top max-md:border-r-0">
         {row.name && (
           <div className="group/prod flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-6">
             {prod && renamingProd?.id === prod.id ? (
@@ -473,10 +483,10 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         )}
         {open ? (
           <div className={`grid pr-5 ${row.name ? "ml-1 border-l border-[var(--rule)] pl-1.5" : ""}`}>
-            {shownQuarters(row, quarters, allQ).map((q) => (
-              <QuarterSlot key={q} stream={s.id} quarter={q} product={slug} goals={row.goals[q] ?? []} lines={linesOf(s.id, q)} items={itemsOf(s.id)} queued={row.queued}
+            {qSlots.map(({ q, goals, lines }) => (
+              <QuarterSlot key={q} stream={s.id} quarter={q} product={slug} goals={goals} lines={lines} items={itemsOf(s.id)} queued={row.queued}
                 busy={busy} run={run} renderGoal={(g) => goalLine(s, row, q, g)} currentQuarter={current}
-                onSwitchQueued={(g, target) => switchQueued(s.id, row, q, g, target)}
+                onSwitchQueued={(g, target) => switchQueued(s.id, row, q, g, target)} hideTray
                 empty={(
                   <button type="button" disabled={busy} onClick={() => openAdd(q)} aria-label={`Add a ${quarterTag(q)} goal in ${where(s, row)}`}
                     className={`${row1} w-full text-left text-[var(--muted-foreground)] opacity-60 hover:opacity-100`}>
@@ -486,9 +496,14 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
             ))}
             {row.blockers.map((e) => noteLine(s, e))}
             {stage.active && <div data-station="someday">{somedayLine(s, row, stage.active, row.someday, true)}</div>}
-            {(stage.pipeline.length > 0 || row.notes.length > 0) && (
-              <div data-pipeline="someday">
-                <AssemblyTray label="Pipeline" count={stage.pipeline.length + row.notes.length} name={`Someday pipeline of ${where(s, row)}`} flush>
+            {backlogCount > 0 && (
+              <div data-backlog="someday" data-pipeline="someday">
+                <AssemblyTray label="Backlog" count={backlogCount} name={`Backlog of ${where(s, row)}`} flush>
+                  {qSlots.map(({ q, lines, slot }) => (
+                    <QueuedGoalList key={q} stream={s.id} quarter={q} product={slug} lines={lines} items={itemsOf(s.id)}
+                      active={!!slot.active} queue={slot.queue} busy={busy} run={run}
+                      currentQuarter={current} onSwitchQueued={(g, target) => switchQueued(s.id, row, q, g, target)} />
+                  ))}
                   {stage.pipeline.map((x) => somedayLine(s, row, x, stage.pipeline, false))}
                   {row.notes.map((e) => noteLine(s, e))}
                 </AssemblyTray>
@@ -514,8 +529,8 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         )}
         {open && adding === addKey && (
           <LineAdd label={`New Someday in ${where(s, row)}`} busy={busy} onClose={() => setAdding(null)}
-            placeholder={choice === LATER ? "someday, no quarter… #tag" : `a ${quarterTag(choice)} goal… #tag`}
-            choices={somedayChoices(pickerQs).map((q) => ({ id: q, text: q === LATER ? "later" : quarterTag(q) }))} choice={choice} onChoice={setChoice}
+            placeholder={choice === LATER ? "backlog, no quarter… #tag" : `a ${quarterTag(choice)} goal… #tag`}
+            choices={somedayChoices(pickerQs).map((q) => ({ id: q, text: q === LATER ? "Backlog" : quarterTag(q) }))} choice={choice} onChoice={setChoice}
             choiceLabel={`Quarter for the new Someday in ${where(s, row)}`}
             onAdd={(text) => (choice === LATER ? addTo(s.id, row, "backlog", text) : addGoal(s.id, choice, row, text))} />
         )}
@@ -533,14 +548,14 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     return (
       <div key={item.line} data-task={item.line} data-stream={s.id} data-check-row data-stage={active ? "active" : "queued"} data-picked={on || undefined}
         className={`${row1} hover:bg-[var(--surface)] ${on ? picked1 : ""}`}>
-        <span className={`${lab} text-[var(--muted-foreground)] ${active ? "" : "opacity-60"}`}>{month ? monthTag(month) : "—"}</span>
+        <span className={`${nextLab} text-[var(--muted-foreground)] ${active ? "" : "opacity-60"}`}>{month ? monthTag(month) : "—"}</span>
         <Checkbox checked={false} disabled={busy} label={`Done: ${item.text}`} onChange={() => onDone(s.id, item)} />
         {title(s, row, item, active ? "" : "text-xs")}
         {(item.timer_started_at || item.deadline_at || item.link) && <span className="shrink-0 text-[10px]"><CaptureLine item={item} tz={tz} /></span>}
         <span className={ops}>
           {up && <button type="button" disabled={busy} className={op} aria-label={`Move up: ${item.text}`} onClick={() => reorder(s.id, item, up)}>↑</button>}
           {down && <button type="button" disabled={busy} className={op} aria-label={`Move down: ${item.text}`} onClick={() => reorder(s.id, item, down)}>↓</button>}
-          <button type="button" disabled={busy} className={op} aria-label={`To Someday: ${item.text}`} title="Back to Someday (Later)" onClick={() => move(s.id, item, "backlog")}>← Someday</button>
+          <button type="button" disabled={busy} className={op} aria-label={`To Someday: ${item.text}`} title="Back to Someday (Backlog)" onClick={() => move(s.id, item, "backlog")}>← Someday</button>
           <button type="button" disabled={busy || !!hint} className={op} aria-label={`To Now: ${item.text}`} title={hint} onClick={() => move(s.id, item, "now")}>→ Now</button>
           {onTaskToBlocker && <button type="button" disabled={busy} className={op} aria-label={`Convert to blocker: ${item.text}`} title="Convert to blocker" onClick={() => onTaskToBlocker(s.id, item)}>⚠</button>}
         </span>
@@ -561,8 +576,8 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         <div className="pr-5">
           {active && <div data-station="next" data-month={active.label_month ?? active.label_date?.slice(0, 7) ?? "none"}>{nextLine(s, row, active, items, true, plain)}</div>}
           {pipeline.length > 0 && (
-            <div data-pipeline="next">
-              <AssemblyTray label="Pipeline" count={pipeline.length} name={`Next pipeline of ${where(s, row)}`} flush>
+            <div data-backlog="next" data-pipeline="next">
+              <AssemblyTray label="Backlog" count={pipeline.length} name={`Next backlog of ${where(s, row)}`} flush>
                 {groupByMonth(pipeline).map((g) => (
                   <div key={g.month ?? "none"} data-month={g.month ?? "none"}>{g.items.map((item) => nextLine(s, row, item, pipeline, false, plain))}</div>
                 ))}
@@ -616,8 +631,8 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
         <div className="pr-5">
           {active && <div data-station="now">{nowLine(s, row, active, items, true)}</div>}
           {pipeline.length > 0 && (
-            <div data-pipeline="now">
-              <AssemblyTray label="Pipeline" count={pipeline.length} name={`Now pipeline of ${where(s, row)}`} flush>
+            <div data-backlog="now" data-pipeline="now">
+              <AssemblyTray label="Backlog" count={pipeline.length} name={`Now backlog of ${where(s, row)}`} flush>
                 {pipeline.map((item) => nowLine(s, row, item, pipeline, false))}
               </AssemblyTray>
             </div>

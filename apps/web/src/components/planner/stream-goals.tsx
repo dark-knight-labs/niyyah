@@ -127,10 +127,10 @@ export function StreamGoals({ stream, quarter, currentQuarter, lines, products, 
   function addGoal() {
     const text = draft.trim();
     if (!text) return;
-    // B-178: one active goal per quarter and product; a second one waits in Later / Backlog.
+    // B-178 / B-181: one active goal per quarter and product; a second one waits in Backlog.
     let queued = false;
     void run(async () => { queued = (await addQuarterGoal(stream.id, quarter, lines, text, draftProduct || null, products, items)) === "queued"; })
-      .then((ok) => { if (ok) { setDraft(""); setAdding(false); setNotice(queued ? `${q} slot active · queued in Later / Backlog` : null); } });
+      .then((ok) => { if (ok) { setDraft(""); setAdding(false); setNotice(queued ? `${q} slot active · queued in Backlog` : null); } });
   }
 
   // Product groups in order, then stream-level goals; a picked product pill keeps only its group.

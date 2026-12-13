@@ -82,7 +82,9 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
   const lActive = `Active Later ${t}`, lPipe1 = `Pipe Later 1 ${t}`, lPipe2 = `Pipe Later 2 ${t}`;
   const books = [`Book One ${t}`, `Book Two ${t}`, `Book Three ${t}`];
   const shots = process.env.B180_SHOTS?.trim();
+  const b181Shots = process.env.B181_SHOTS?.trim();
   if (shots) await mkdir(shots, { recursive: true });
+  if (b181Shots) await mkdir(b181Shots, { recursive: true });
 
   // Seed product + active goal + done goal + occupied q2 goal + 3 loose Someday items (1 active + 2 in Pipeline)
   expect((await request.post(`${V}/products`, { headers: headers(), data: { block: "studio", name: prodName } })).ok()).toBe(true);
@@ -126,20 +128,20 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     await expect(capInput).toBeFocused();
     await page.keyboard.press("Escape");
 
-    // ---- Req 1: Flush-left Pipeline and Done trays on Someday row ----
+    // ---- Req 1: Flush-left Backlog and Done trays on Someday row ----
     const row = page.locator(`[data-matrix-stream="studio"] [data-matrix-row="${slug}"]`);
     await expect(row.locator(`[data-goal="${gActiveId}"]`)).toBeVisible();
     const goalBadgeBox = (await row.locator(`[data-goal="${gActiveId}"] [data-quarter-trigger]`).boundingBox())!;
     const laterBadgeBox = (await row.locator('[data-station="someday"] [data-quarter-trigger]').boundingBox())!;
-    const pipeBtn = row.locator('[data-pipeline="someday"]').getByRole("button", { name: "Pipeline (2)" });
+    const pipeBtn = row.locator('[data-backlog="someday"]').getByRole("button", { name: "Backlog (2)" });
     const doneBtn = row.locator("[data-done-goals]").getByRole("button", { name: "Done (1)" });
     const pipeBtnBox = (await pipeBtn.boundingBox())!;
     const doneBtnBox = (await doneBtn.boundingBox())!;
-    expect(Math.abs(pipeBtnBox.x - laterBadgeBox.x), "Pipeline header flush with LATER").toBeLessThanOrEqual(4);
+    expect(Math.abs(pipeBtnBox.x - laterBadgeBox.x), "Backlog header flush with BACKLOG badge").toBeLessThanOrEqual(4);
     expect(Math.abs(doneBtnBox.x - goalBadgeBox.x), "Done header flush with quarter tag").toBeLessThanOrEqual(4);
     await pipeBtn.click();
-    const pipeChildBadgeBox = (await row.locator('[data-pipeline="someday"] [data-task]').first().locator("[data-quarter-trigger]").boundingBox())!;
-    expect(Math.abs(pipeChildBadgeBox.x - laterBadgeBox.x), "Pipeline child row flush with active LATER row").toBeLessThanOrEqual(4);
+    const pipeChildBadgeBox = (await row.locator('[data-backlog="someday"] [data-task]').first().locator("[data-quarter-trigger]").boundingBox())!;
+    expect(Math.abs(pipeChildBadgeBox.x - laterBadgeBox.x), "Backlog child row flush with active BACKLOG row").toBeLessThanOrEqual(4);
 
     // ---- Req 3: Quiet inline "+ nested" on 0-item goal, then visibly expanded nested items on table by default ----
     const nestBtn = row.locator(`[data-goal="${gActiveId}"]`).getByRole("button", { name: `Nested work of ${gActive}: 0 of 0 done` });
@@ -163,8 +165,8 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     await expect(drawerAfterReload).toBeVisible();
     await expect(drawerAfterReload.locator("[data-nested-item]")).toHaveCount(3);
     await expect(drawerAfterReload).toContainText(books[0]);
-    // Open Someday pipeline too for crisp screenshot showing flush-left Pipeline + visible nested items + spacious CaptureBar
-    await rowAfterReload.locator('[data-pipeline="someday"]').getByRole("button", { name: "Pipeline (2)" }).click();
+    // Open Someday Backlog too for crisp screenshot showing flush-left Backlog + visible nested items + spacious CaptureBar
+    await rowAfterReload.locator('[data-backlog="someday"]').getByRole("button", { name: "Backlog (2)" }).click();
 
     if (shots) {
       await page.evaluate(() => scrollTo(0, 0));
@@ -183,20 +185,20 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(drawerAfterReload).toBeVisible();
 
-    // ---- Req 2: Clickable Quarter / LATER badge popover (current + strictly 3 next quarters + Later) ----
+    // ---- Req 2: Clickable Quarter / Backlog badge popover (current + strictly 3 next quarters + Backlog) ----
     // Also check cell "+" choices follow the same concise window
     await rowAfterReload.getByRole("button", { name: `Add to Someday in Studio · ${prodName}` }).click();
     const cellChoices = rowAfterReload.getByRole("group", { name: `Quarter for the new Someday in Studio · ${prodName}` }).getByRole("button");
-    await expect(cellChoices).toHaveText([qTag(quarter), qTag(q1), qTag(q2), qTag(q3), "later"]);
+    await expect(cellChoices).toHaveText([qTag(quarter), qTag(q1), qTag(q2), qTag(q3), "Backlog"]);
     await rowAfterReload.getByRole("textbox", { name: `New Someday in Studio · ${prodName}` }).press("Escape");
 
-    // Open Quarter badge popover on gActive -> strictly 4 quarters + Later (NEVER q4!)
+    // Open Quarter badge popover on gActive -> strictly 4 quarters + Backlog (NEVER q4!)
     const goalBadge = rowAfterReload.locator(`[data-goal="${gActiveId}"] [data-quarter-trigger]`);
     await goalBadge.click();
     const menu = page.locator("[data-quarter-menu]");
     await expect(menu).toBeVisible();
     const menuItems = menu.getByRole("menuitemradio");
-    await expect(menuItems).toHaveText([qTag(quarter), qTag(q1), qTag(q2), qTag(q3), "Later"]);
+    await expect(menuItems).toHaveText([qTag(quarter), qTag(q1), qTag(q2), qTag(q3), "Backlog"]);
     await expect(menu.getByRole("menuitemradio", { name: qTag(q4) })).toHaveCount(0);
 
     if (shots) {
@@ -210,55 +212,69 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     await expect(rowAfterReload.locator(`[data-quarter="${q1}"] [data-goal="${gActiveId}"]`)).toBeVisible();
     await expect(rowAfterReload.getByRole("group", { name: `Nested under ${gActive}` }).locator("[data-nested-item]")).toHaveCount(3);
 
-    // Goal Inspector also shows strictly 4 quarters + Later
+    // Goal Inspector also shows strictly 4 quarters + Backlog
     await rowAfterReload.locator(`[data-goal="${gActiveId}"]`).getByRole("button", { name: gActive, exact: true }).click();
     const inspector = page.locator("aside[data-inspector]");
-    await expect(inspector.getByRole("group", { name: "Quarter" }).getByRole("button")).toHaveText([qTag(quarter), qTag(q1), qTag(q2), qTag(q3), "Later"]);
+    await expect(inspector.getByRole("group", { name: "Quarter" }).getByRole("button")).toHaveText([qTag(quarter), qTag(q1), qTag(q2), qTag(q3), "Backlog"]);
     await inspector.getByRole("button", { name: "Close" }).click();
 
-    // Move Quarter Goal -> occupied quarter (q2): WIP=1 respected -> queues in q2's Later / Backlog with calm notice
+    // Move Quarter Goal -> occupied quarter (q2): WIP=1 respected -> queues in the single Backlog tray with calm notice
     await rowAfterReload.locator(`[data-goal="${gActiveId}"] [data-quarter-trigger]`).click();
     await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: qTag(q2), exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "queued in Later / Backlog" })).toContainText(qTag(q2));
+    await expect(page.getByRole("status").filter({ hasText: "queued in Backlog" })).toContainText(qTag(q2));
     const q2Slot = rowAfterReload.locator(`[data-quarter="${q2}"]`);
     await expect(q2Slot.locator("[data-goal]")).toHaveCount(1);
     await expect(q2Slot.locator("[data-goal]")).toContainText(gOccupied);
-    // Check flush-left alignment of Later / Backlog header too!
-    const laterTrayBtn = q2Slot.getByRole("button", { name: "Later / Backlog (1)" });
+    // B-181: ONE single consolidated Backlog tray per Someday cell (1 queued q2 goal + 2 queued Someday tasks = Backlog (3))
+    await expect(rowAfterReload.locator('[data-col="someday"] [data-tray="Backlog"]')).toHaveCount(1);
+    const backlogTray = rowAfterReload.locator('[data-backlog="someday"]');
+    const backlogTrayBtn = backlogTray.getByRole("button", { name: "Backlog (3)" });
     const q2BadgeBox = (await q2Slot.locator("[data-goal] [data-quarter-trigger]").boundingBox())!;
-    const laterTrayBox = (await laterTrayBtn.boundingBox())!;
-    expect(Math.abs(laterTrayBox.x - q2BadgeBox.x), "Later / Backlog flush with quarter tag").toBeLessThanOrEqual(4);
-    await laterTrayBtn.click();
-    await expect(q2Slot.locator(`[data-later-goal="${gActiveId}"]`)).toBeVisible();
+    const backlogTrayBox = (await backlogTrayBtn.boundingBox())!;
+    expect(Math.abs(backlogTrayBox.x - q2BadgeBox.x), "Backlog tray flush with quarter tag").toBeLessThanOrEqual(4);
+    if ((await backlogTrayBtn.getAttribute("aria-expanded")) === "false") await backlogTrayBtn.click();
+    await expect(backlogTray.locator(`[data-later-goal="${gActiveId}"]`)).toBeVisible();
+    // Never renders legacy Later / Backlog or Pipeline ( copy
+    await expect(page.getByText(/Later\s*\/\s*Backlog|Pipeline\s*\(/i)).toHaveCount(0);
 
-    // Switch queued Later goal back to q1 (free) via its clickable badge!
-    await q2Slot.locator(`[data-later-goal="${gActiveId}"] [data-quarter-trigger]`).click();
+    if (b181Shots) {
+      await page.evaluate(() => scrollTo(0, 0));
+      await shoot(page, b181Shots, "b181-desktop-light.png");
+      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+      await shoot(page, b181Shots, "b181-desktop-dark.png");
+      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    }
+
+    // Switch queued Backlog goal back to q1 (free) via its clickable badge!
+    await backlogTray.locator(`[data-later-goal="${gActiveId}"] [data-quarter-trigger]`).click();
     await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: qTag(q1), exact: true }).click();
     await expect(rowAfterReload.locator(`[data-quarter="${q1}"] [data-goal="${gActiveId}"]`)).toBeVisible();
 
-    // Demote Quarter Goal -> Later: moves out of q1 into loose LATER keeping product & nested link intact!
+    // Demote Quarter Goal -> Backlog: moves out of q1 into loose BACKLOG keeping product & nested link intact!
     await rowAfterReload.locator(`[data-goal="${gActiveId}"] [data-quarter-trigger]`).click();
-    await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: "Later", exact: true }).click();
+    await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: "Backlog", exact: true }).click();
     await expect.poll(async () => (await goalsOf(request, q1)).some((g) => g.id === gActiveId)).toBe(false);
     await expect.poll(async () => (await itemOf(request, gActive))?.lane ?? null).toBe("backlog");
     const demotedRow = await showTask(rowAfterReload, gActive);
-    await expect(demotedRow).toContainText(/later/i);
+    await expect(demotedRow).toContainText(/backlog/i);
     // Nested 3 books still linked to gActiveId (zero data loss!)
     expect((await studio(request)).items.filter((i) => i.goal_ref === gActiveId)).toHaveLength(3);
 
-    // Promote LATER item back to free quarter (q1): re-attaches its 3 nested items and removes loose task (no duplicate)
+    // Promote BACKLOG item back to free quarter (q1): re-attaches its 3 nested items and removes loose task (no duplicate)
     await demotedRow.locator("[data-quarter-trigger]").click();
     await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: qTag(q1), exact: true }).click();
     await expect.poll(async () => (await goalsOf(request, q1)).some((g) => g.id === gActiveId && g.text === gActive)).toBe(true);
     await expect.poll(async () => (await itemOf(request, gActive)) ?? null).toBeNull();
     await expect(rowAfterReload.getByRole("group", { name: `Nested under ${gActive}` }).locator("[data-nested-item]")).toHaveCount(3);
 
-    // Promote another loose LATER item to occupied quarter (q1): queues in q1 Later / Backlog with calm notice, zero duplicate in loose Someday
+    // Promote another loose BACKLOG item to occupied quarter (q1): queues in unified Backlog tray with calm notice, zero duplicate in loose Someday
     const looseRow = await showTask(rowAfterReload, lActive);
     await looseRow.locator("[data-quarter-trigger]").click();
     await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: qTag(q1), exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: "queued in Later / Backlog" })).toContainText(qTag(q1));
-    await expect(rowAfterReload.locator(`[data-quarter="${q1}"]`).getByRole("button", { name: "Later / Backlog (1)" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "queued in Backlog" })).toContainText(qTag(q1));
+    await expect(rowAfterReload.locator('[data-col="someday"] [data-tray="Backlog"]')).toHaveCount(1);
+    await expect(backlogTray.getByRole("button", { name: "Backlog (2)" })).toBeVisible();
+    await expect(backlogTray.locator("[data-later-goal]").filter({ hasText: lActive })).toBeVisible();
 
     if (shots) {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -291,7 +307,9 @@ test("B-180 reqs 4 & 6: full Product CRUD on /plan (Matrix & Cards) and two-way 
   const blockerBody = `Waiting on NDA review ${t}`;
   const depTask = `Launch partner ${t}`;
   const shots = process.env.B180_SHOTS?.trim();
+  const b181Shots = process.env.B181_SHOTS?.trim();
   if (shots) await mkdir(shots, { recursive: true });
+  if (b181Shots) await mkdir(b181Shots, { recursive: true });
 
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
