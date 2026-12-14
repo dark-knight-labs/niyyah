@@ -1,8 +1,8 @@
 /**
- * B-184: Zero-dependency 3D perspective engine & Mission/Vision-driven support-flow graph
- * for Super Objective per Identity.
+ * B-184 + B-186: Zero-dependency 3D astronomical orrery engine & Mission/Vision-driven
+ * support-flow graph for Super Objective per Identity.
  *
- * Pure TypeScript math & layout helpers — no WebGL, no external 3D libs, no raw color literals.
+ * Pure TypeScript math & orbital mechanics — no WebGL, no external 3D libs, no raw color literals.
  */
 import type { CompassData, RoleData } from "@/lib/compass-api";
 import { roleAccentColor, streamTelemetry, type StreamTelemetry } from "@/lib/onething";
@@ -35,10 +35,10 @@ export interface Camera3D {
 }
 
 export const DEFAULT_CAMERA: Camera3D = {
-  yaw: 0.22,
-  pitch: 0.34,
+  yaw: 0.24,
+  pitch: 0.44,
   zoom: 1,
-  distance: 5.6,
+  distance: 5.8,
 };
 
 export const MIN_PITCH = 0.08;
@@ -64,15 +64,42 @@ export type IdentityArchetype =
   | "finance"
   | "custom";
 
+export interface OrbitParams3D {
+  /** Semi-major axis a in world units (staggered per identity). */
+  semiMajor: number;
+  /** Eccentricity e in [0.12, 0.22] for genuine Keplerian ellipses. */
+  eccentricity: number;
+  /** Semi-minor axis b = a * sqrt(1 - e^2). */
+  semiMinor: number;
+  /** Orbital plane inclination relative to the ecliptic XZ plane (radians). */
+  inclination: number;
+  /** Longitude of ascending node Ω — rotates the tilted orbital plane around Y (radians). */
+  ascendingNode: number;
+  /** Argument of periapsis ω — rotates the ellipse inside its orbital plane (radians). */
+  argPeriapsis: number;
+  /** Initial orbital anomaly at t = 0 (radians). */
+  initialPhase: number;
+  /** Orbital direction: +1 (prograde) or -1 (retrograde) — alternates so bodies counter-orbit. */
+  direction: 1 | -1;
+  /** Angular velocity in radians/second (Kepler-inspired: inner orbits turn slightly faster). */
+  angularSpeed: number;
+}
+
+export type IdentityActivityStatus = "active" | "quiet";
+
 export interface GraphNode3D {
   id: string;
   kind: "north-star" | "identity";
-  /** World-space 3D coordinates (Y-down: negative Y is higher toward the apex). */
+  /** Initial (t = 0) world-space 3D coordinates around central North Star (0, 0, 0). */
   pos: Vec3;
-  /** Base screen radius in CSS pixels at neutral depth (BIG, bold sculptural spheres). */
+  /** Distinct 3D inclined elliptical orbit around the central North Star (identity bodies only). */
+  orbit?: OrbitParams3D;
+  /** Base screen radius in CSS pixels at neutral depth (bold, flat celestial bodies). */
   baseRadius: number;
   label: string;
   objective: string;
+  /** Optional Arabic subtitle displayed inside the central North Star centerpiece. */
+  objectiveAr?: string;
   subtitle: string;
   /** CSS variable reference (e.g. `var(--stream-emerald)` or `var(--accent)`). */
   colorVar: string;
@@ -81,6 +108,38 @@ export interface GraphNode3D {
   archetype?: IdentityArchetype;
   streamLabel?: string;
   telemetry?: StreamTelemetry | null;
+  /** Derived live alignment activity ("active" = doing work now/next/goals done; "quiet" = dormant/unlinked). */
+  activityStatus?: IdentityActivityStatus;
+  /** Concise 1-line alignment status for the Support Drawer (e.g. "Active · 1 Now · 1 Next" vs "Quiet · no active work yet"). */
+  activitySummary?: string;
+}
+
+/**
+ * Derive whether an Identity currently has active work ("what I do") vs quiet/dormant orbit ("what I don't")
+ * cleanly from its linked stream's live telemetry.
+ */
+export function deriveIdentityActivity(telemetry: StreamTelemetry | null | undefined): {
+  status: IdentityActivityStatus;
+  summary: string;
+} {
+  if (!telemetry) {
+    return { status: "quiet", summary: "Quiet · no active work yet" };
+  }
+  const hasActiveWork =
+    telemetry.nowCount > 0 || telemetry.nextCount > 0 || telemetry.goalsDone > 0;
+  if (!hasActiveWork) {
+    return { status: "quiet", summary: "Quiet · no active work yet" };
+  }
+  const parts: string[] = [];
+  if (telemetry.nowCount > 0) parts.push(`${telemetry.nowCount} Now`);
+  if (telemetry.nextCount > 0) parts.push(`${telemetry.nextCount} Next`);
+  if (telemetry.goalsDone > 0 && parts.length < 2) {
+    parts.push(`${telemetry.goalsDone}/${telemetry.goalsTotal} Goals`);
+  }
+  return {
+    status: "active",
+    summary: `Active · ${parts.join(" · ")}`,
+  };
 }
 
 export interface SupportEdge {
@@ -156,17 +215,84 @@ export function projectPoint3D(
     return { x: width / 2, y: height / 2, depth, scale: 0, visible: false };
   }
   const persp = camera.distance / depth;
-  // Wide desktop screens spread horizontally cleanly while keeping compact viewports centered and unclipped.
-  const baseScale = Math.min(width / (width < 560 ? 4.15 : 4.45), height / 2.65) * camera.zoom;
-  const xStretch = clamp(width / Math.max(height, 1) / 1.95, 1.0, 1.42);
+  // Wide desktop screens spread horizontally cleanly while compact square viewports spread vertically to avoid overlap.
+  const compact = width < 560;
+  const baseScale = Math.min(width / (compact ? 4.0 : 4.55), height / 2.85) * camera.zoom;
+  const xStretch = compact ? 1.0 : clamp(width / Math.max(height, 1) / 1.95, 1.0, 1.38);
+  const yStretch = compact ? 1.24 : 1.0;
   const cx = width / 2;
-  const cy = height * 0.44;
+  const cy = height * 0.49;
   return {
     x: cx + rotated.x * baseScale * xStretch * persp,
-    y: cy + rotated.y * baseScale * persp,
+    y: cy + rotated.y * baseScale * yStretch * persp,
     depth,
     scale: persp * clamp(camera.zoom, 0.78, 1.45),
     visible: true,
+  };
+}
+
+/**
+ * Evaluate a 3D point on a tilted Keplerian elliptical orbit at a given orbital anomaly (radians).
+ * The central North Star sits at the ellipse's focal region `(0, 0, 0)`, and the orbital plane is
+ * rotated by argument of periapsis `ω`, inclination `i`, and ascending node `Ω`.
+ */
+export function orbitPointAtAngle(orbit: OrbitParams3D, anomaly: number): Vec3 {
+  const { semiMajor: a, semiMinor: b, eccentricity: e, inclination, ascendingNode, argPeriapsis } = orbit;
+  // Local orbital-plane coordinates with subtle Keplerian focal offset so the ellipse feels genuinely astronomical.
+  const x0 = a * Math.cos(anomaly) - a * e * 0.55;
+  const z0 = b * Math.sin(anomaly);
+
+  // Rotate inside orbital plane by argument of periapsis (ω).
+  const cw = Math.cos(argPeriapsis);
+  const sw = Math.sin(argPeriapsis);
+  const x1 = x0 * cw - z0 * sw;
+  const z1 = x0 * sw + z0 * cw;
+
+  // Tilt orbital plane by inclination (i) around X axis (Y-down world coordinates).
+  const ci = Math.cos(inclination);
+  const si = Math.sin(inclination);
+  const y2 = -z1 * si;
+  const z2 = z1 * ci;
+
+  // Rotate orbital plane around vertical Y axis by longitude of ascending node (Ω).
+  const co = Math.cos(ascendingNode);
+  const so = Math.sin(ascendingNode);
+  return {
+    x: x1 * co - z2 * so,
+    y: y2,
+    z: x1 * so + z2 * co,
+  };
+}
+
+/**
+ * Evaluate the live 3D world position of an orbiting body at elapsed simulation time `tSeconds`.
+ * Prograde (`+1`) and retrograde (`-1`) bodies smoothly counter-orbit against one another.
+ */
+export function orbitPositionAt(orbit: OrbitParams3D, tSeconds: number): Vec3 {
+  const anomaly = orbit.initialPhase + orbit.direction * orbit.angularSpeed * tSeconds;
+  return orbitPointAtAngle(orbit, anomaly);
+}
+
+/** Sample a complete closed 3D elliptical orbital track into `segments + 1` points. */
+export function sampleOrbitTrack3D(orbit: OrbitParams3D, segments = 96): Vec3[] {
+  const count = Math.max(16, segments);
+  const pts: Vec3[] = [];
+  for (let i = 0; i <= count; i++) {
+    pts.push(orbitPointAtAngle(orbit, (i / count) * Math.PI * 2));
+  }
+  return pts;
+}
+
+/** Unit normal vector of an orbit's 3D plane (useful for verifying distinct intersecting orbital planes). */
+export function orbitPlaneNormal(orbit: OrbitParams3D): Vec3 {
+  const si = Math.sin(orbit.inclination);
+  const ci = Math.cos(orbit.inclination);
+  const so = Math.sin(orbit.ascendingNode);
+  const co = Math.cos(orbit.ascendingNode);
+  return {
+    x: -si * so,
+    y: ci,
+    z: si * co,
   };
 }
 
@@ -187,14 +313,14 @@ export function computeArcControlPoint(
   const mz = (from.z + to.z) / 2;
 
   if (kind === "north-star") {
-    // Sweeps slightly outward and arched upward into the North Star apex like a cathedral vault.
+    // Graceful curved astronomical tether sweeping gently from an orbiting body into the central North Star.
     const radialLen = Math.hypot(from.x, from.z) || 1;
-    const outX = (from.x / radialLen) * 0.34;
-    const outZ = (from.z / radialLen) * 0.34;
+    const perpX = (-from.z / radialLen) * 0.22 * bowSign;
+    const perpZ = (from.x / radialLen) * 0.22 * bowSign;
     return {
-      x: mx + outX,
-      y: my - 0.24,
-      z: mz + outZ,
+      x: mx + perpX,
+      y: my - 0.22,
+      z: mz + perpZ,
     };
   }
 
@@ -629,10 +755,14 @@ export function saveSupportPrefs(prefs: SupportGraphPrefs): void {
   }
 }
 
+const ORBIT_ECCENTRICITIES = [0.14, 0.19, 0.16, 0.21, 0.13, 0.18, 0.15, 0.2];
+const ORBIT_INCLINATIONS = [0.22, -0.32, 0.38, -0.25, 0.31, -0.36, 0.2, -0.28];
+
 /**
- * Build the complete 3D constellation graph:
- * - Central North Star Apex Orb elevated at the top center `(0, -0.76, 0)`
- * - Large Identity 3D Orbs distributed around an inclined 3D elliptic ring below the apex
+ * Build the complete 3D astronomical orrery graph:
+ * - Central North Star primary star fixed at the origin `(0, 0, 0)`
+ * - Large matte Identity bodies on distinct staggered 3D inclined elliptical orbits
+ * - Counter-orbiting motion (`+1` prograde / `-1` retrograde alternating across identities)
  * - Directed Mission/Vision-driven support flows merged with user overrides
  */
 export function buildIdentityGraph(params: {
@@ -646,7 +776,8 @@ export function buildIdentityGraph(params: {
   const { roles, quarter, compass, streams, pipelines, prefs = EMPTY_SUPPORT_PREFS } = params;
   const mission = compass?.mission?.trim() ?? "";
   const vision = compass?.vision?.trim() ?? "";
-  const topObjective = quarter.objective.trim() || "Your Super Objective";
+  const topObjective = quarter.objective.trim() || "Allah SWT's satisfaction";
+  const topObjectiveAr = quarter.objective_ar?.trim() || "";
   const subtitle = mission
     ? "Mission & Vision"
     : vision
@@ -657,21 +788,21 @@ export function buildIdentityGraph(params: {
     {
       id: NORTH_STAR_ID,
       kind: "north-star",
-      pos: { x: 0, y: -0.76, z: 0 },
-      baseRadius: 48,
+      pos: { x: 0, y: 0, z: 0 },
+      baseRadius: 50,
       label: "North Star",
       objective: topObjective,
+      objectiveAr: topObjectiveAr || undefined,
       subtitle,
       colorVar: "var(--accent)",
     },
   ];
 
   const count = roles.length;
-  // Wide elliptic orbit with 26-degree phase offset keeps all 4+ BIG 3D spheres in distinct X lanes on desktop & mobile.
-  const radiusX = count <= 2 ? 1.38 : count <= 4 ? 1.72 : 1.84;
-  const radiusZ = count <= 2 ? 0.45 : count <= 4 ? 1.02 : 1.08;
-  const ringY = 0.38;
-  const startAngle = count === 2 ? 0.14 : 0.24;
+  const innerA = count <= 2 ? 1.24 : 1.08;
+  const outerA = count <= 2 ? 1.62 : count <= 4 ? 1.88 : 2.02;
+  // Balanced initial target azimuths so at t = 0 all bodies sit cleanly clear of the central North Star meridian.
+  const fourBodyAzimuths = [0.34, 2.24, 3.52, 5.56];
 
   roles.forEach((role, idx) => {
     const linked = streams.find((s) => s.id === role.stream);
@@ -679,24 +810,51 @@ export function buildIdentityGraph(params: {
     const telemetry = streamTelemetry(role.stream, quarter, pipelines);
     const archetype = classifyIdentityArchetype(role);
 
-    let pos: Vec3;
-    if (count === 1) {
-      pos = { x: 0, y: 0.46, z: 0.35 };
+    const frac = count <= 1 ? 0.45 : idx / (count - 1);
+    const semiMajor = innerA + frac * (outerA - innerA);
+    const eccentricity = ORBIT_ECCENTRICITIES[idx % ORBIT_ECCENTRICITIES.length];
+    const semiMinor = semiMajor * Math.sqrt(1 - eccentricity * eccentricity);
+    const inclination = ORBIT_INCLINATIONS[idx % ORBIT_INCLINATIONS.length];
+    const ascendingNode = (0.38 + idx * 1.18) % (Math.PI * 2);
+    const argPeriapsis = (0.42 + idx * 1.37) % (Math.PI * 2);
+    const direction: 1 | -1 = idx % 2 === 0 ? 1 : -1;
+    // Kepler-inspired orbital periods: inner bodies turn slightly faster (~22s) than outer bodies (~46s).
+    const periodSeconds = clamp(22 * Math.pow(semiMajor / 1.05, 1.32), 20, 48);
+    const angularSpeed = (Math.PI * 2) / periodSeconds;
+
+    let targetAzimuth: number;
+    if (count === 4) {
+      targetAzimuth = fourBodyAzimuths[idx];
+    } else if (count === 1) {
+      targetAzimuth = 0.45;
     } else {
-      const angle = startAngle + (2 * Math.PI * idx) / count;
-      const waveY = count >= 4 ? Math.sin(angle * 2) * 0.08 : 0;
-      pos = {
-        x: Math.cos(angle) * radiusX,
-        y: ringY + waveY,
-        z: Math.sin(angle) * radiusZ,
-      };
+      const raw = 0.36 + (Math.PI * 2 * idx) / count;
+      // Nudge slightly away from exact ±π/2 meridian so no body starts directly over the central star.
+      const cosA = Math.cos(raw);
+      targetAzimuth = Math.abs(cosA) < 0.32 ? raw + (cosA >= 0 ? 0.28 : -0.28) : raw;
     }
+    const initialPhase = targetAzimuth - argPeriapsis - ascendingNode;
+
+    const orbit: OrbitParams3D = {
+      semiMajor,
+      eccentricity,
+      semiMinor,
+      inclination,
+      ascendingNode,
+      argPeriapsis,
+      initialPhase,
+      direction,
+      angularSpeed,
+    };
+    const pos = orbitPositionAt(orbit, 0);
+    const activity = deriveIdentityActivity(telemetry);
 
     nodes.push({
       id: roleNodeId(role.id),
       kind: "identity",
       pos,
-      baseRadius: count >= 7 ? 35 : 39,
+      orbit,
+      baseRadius: count >= 7 ? 36 : 39,
       label: role.name,
       objective: role.one_thing?.trim() || "Set a Super Objective",
       subtitle: linked ? linked.label : role.eventually?.trim() || "",
@@ -706,6 +864,8 @@ export function buildIdentityGraph(params: {
       archetype,
       streamLabel: linked?.label,
       telemetry,
+      activityStatus: activity.status,
+      activitySummary: activity.summary,
     });
   });
 
