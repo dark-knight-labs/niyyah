@@ -21,12 +21,12 @@ const proposal = (id: number, over: Record<string, unknown> = {}) => ({
 });
 const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
-interface Mock { asks: string[]; pipelinesLoads: number; decisions: string[]; proposalGets: number }
+interface Mock { asks: string[]; askBodies: { question: string; model?: string }[]; pipelinesLoads: number; decisions: string[]; proposalGets: number }
 
 /** Mock the advisor routes; `behave` overrides any route by "METHOD /path". */
 async function mockAdvisor(page: Page, behave: Record<string, (route: Route) => Promise<void> | void> = {}): Promise<Mock> {
   await page.route("**/api/v1/plugins", (route) => json(route, 200, [{ name: "advisor", api_version: 1 }]));
-  const seen: Mock = { asks: [], pipelinesLoads: 0, decisions: [], proposalGets: 0 };
+  const seen: Mock = { asks: [], askBodies: [], pipelinesLoads: 0, decisions: [], proposalGets: 0 };
   let list = [proposal(1), proposal(2, { kind: "stream_checkpoint_set", payload: { text: "Router live" }, text: "Router live", summary: "Router live", reason: null }), proposal(9, { status: "rejected", summary: "Old idea", text: "Old idea" })];
   page.on("request", (r) => { if (new URL(r.url()).pathname.endsWith("/vault/pipelines")) seen.pipelinesLoads++; });
   await page.route("**/api/v1/advisor/**", async (route) => {
@@ -36,8 +36,9 @@ async function mockAdvisor(page: Page, behave: Record<string, (route: Route) => 
     if (behave[key]) return behave[key](route);
     if (key === "GET /proposals") { seen.proposalGets++; return json(route, 200, list); }
     if (key === "POST /ask") {
-      const q = req.postDataJSON().question as string;
-      seen.asks.push(q);
+      const body = req.postDataJSON() as { question: string; model?: string };
+      seen.asks.push(body.question);
+      seen.askBodies.push(body);
       return json(route, 200, { answer: "## Week\n\nYou kept **three** streams moving.\n\n- Router: on track\n- Shop: <script>window.__xss=1</script>\n\n[bad](javascript:void) [ok](https://example.com)", proposals_pending: 2, filtered: true, removed: 2 });
     }
     const m = path.match(/^\/proposals\/(\d+)\/(approve|reject)$/);
@@ -218,4 +219,63 @@ test("leaving the page aborts an ask in flight", async ({ page }) => {
   await expect(panel(page).getByRole("status")).toBeVisible();
   await page.getByRole("link", { name: "Focus" }).first().click();
   await expect.poll(() => aborted).toBe(true);
+});
+
+test("model type selector defaults to Auto, persists selection, sends model in POST /ask, and shows served/fallback tag", async ({ page }) => {
+  const bodies: { question: string; model?: string }[] = [];
+  let reply: { answer: string; proposals_pending: number; filtered: boolean; removed: number; model?: string | null; switched?: boolean } = {
+    answer: "Deep analysis complete.",
+    proposals_pending: 0,
+    filtered: false,
+    removed: 0,
+    model: "ag:neon-high",
+    switched: false,
+  };
+  await mockAdvisor(page, {
+    "POST /ask": (route) => {
+      bodies.push(route.request().postDataJSON() as { question: string; model?: string });
+      return json(route, 200, reply);
+    },
+  });
+  await openPlan(page);
+
+  const select = panel(page).getByLabel("Model type");
+  await expect(select).toBeVisible();
+  await expect(select).toHaveValue("auto");
+
+  await select.selectOption("deep");
+  await expect(select).toHaveValue("deep");
+  await page.reload();
+  await expect(panel(page).getByLabel("Model type")).toHaveValue("deep");
+
+  await panel(page).getByLabel("Ask the advisor").fill("Audit my quarter");
+  await panel(page).getByRole("button", { name: "Send" }).click();
+  await expect(panel(page).getByText("Deep analysis complete.")).toBeVisible();
+  await expect(panel(page).getByTestId("advisor-model-tag").first()).toHaveText("Deep · Gemini 4 Neon (High)");
+  expect(bodies[0]).toEqual({ question: "Audit my quarter", model: "deep" });
+
+  // Switched fallback renders "Fallback · <model>"
+  reply = {
+    answer: "Answered via fallback.",
+    proposals_pending: 0,
+    filtered: false,
+    removed: 0,
+    model: "claude:sonnet",
+    switched: true,
+  };
+  await panel(page).getByLabel("Ask the advisor").fill("Second question");
+  await panel(page).getByRole("button", { name: "Send" }).click();
+  await expect(panel(page).getByText("Answered via fallback.")).toBeVisible();
+  await expect(panel(page).getByTestId("advisor-model-tag").first()).toHaveText("Fallback · Claude Sonnet 5.5");
+
+  // Negative control: bogus localStorage value falls back to "auto" and omitted model renders no tag
+  await page.evaluate(() => localStorage.setItem("niyyah.advisor.model", "invalid-model-xyz"));
+  await page.reload();
+  await expect(panel(page).getByLabel("Model type")).toHaveValue("auto");
+  reply = { answer: "Legacy answer.", proposals_pending: 0, filtered: false, removed: 0 };
+  await panel(page).getByLabel("Ask the advisor").fill("Legacy check");
+  await panel(page).getByRole("button", { name: "Send" }).click();
+  await expect(panel(page).getByText("Legacy answer.")).toBeVisible();
+  await expect(panel(page).getByTestId("advisor-model-tag")).toHaveCount(0);
+  expect(bodies[2]).toEqual({ question: "Legacy check", model: "auto" });
 });

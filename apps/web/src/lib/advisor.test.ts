@@ -1,6 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Proposal } from "@/lib/advisor-api";
-import { advisorStatus, advisorTabShown, askErrorMessage, askWithTimeout, decide, decisionErrorMessage, filteredNote } from "@/lib/advisor";
+import { advisorApi, type Proposal } from "@/lib/advisor-api";
+import { api } from "@/lib/api-client";
+import {
+  ADVISOR_MODEL_KEY,
+  MODEL_OPTIONS,
+  advisorStatus,
+  advisorTabShown,
+  askErrorMessage,
+  askWithTimeout,
+  decide,
+  decisionErrorMessage,
+  filteredNote,
+  formatAdvisorModel,
+  formatAdvisorTurnTag,
+  parseAdvisorModel,
+  readStoredAdvisorModel,
+  writeStoredAdvisorModel,
+} from "@/lib/advisor";
 
 const prop = (id: number, status = "pending"): Proposal => ({ id, kind: "note_add", payload: {}, text: "t", summary: "t", reason: null, status, created_at: null, decided_at: null });
 const fail = (status: number | undefined, message = "x") => Object.assign(new Error(message), { status });
@@ -130,5 +146,98 @@ describe("PO-8 advisorStatus and the nav tab", () => {
     expect(advisorTabShown("unknown", "missing")).toBe(false);
     expect(advisorTabShown("pending", "denied")).toBe(false);
     expect(advisorTabShown("pending", "on")).toBe(true);
+  });
+});
+
+describe("advisor model types and formatting", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("exposes the 5 canonical model options with labels and hints", () => {
+    expect(MODEL_OPTIONS.map((o) => o.value)).toEqual(["auto", "fast", "balanced", "deep", "coding"]);
+    expect(MODEL_OPTIONS.map((o) => o.label)).toEqual(["Auto", "Fast", "Balanced", "Deep", "Coding"]);
+    for (const o of MODEL_OPTIONS) {
+      expect(o.hint.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("formats known ag:* and claude:* backend specs cleanly", () => {
+    expect(formatAdvisorModel("ag:carbon-low")).toBe("Gemini 4 Carbon (Low)");
+    expect(formatAdvisorModel("ag:flash-3")).toBe("Gemini 3 Flash");
+    expect(formatAdvisorModel("ag:carbon-med")).toBe("Gemini 4 Carbon (Med)");
+    expect(formatAdvisorModel("ag:neon-med")).toBe("Gemini 4 Neon (Med)");
+    expect(formatAdvisorModel("ag:neon-high")).toBe("Gemini 4 Neon (High)");
+    expect(formatAdvisorModel("ag:hydrogen-hi")).toBe("Gemini 4 Hydrogen (High)");
+    expect(formatAdvisorModel("ag:sonnet-med")).toBe("Claude Sonnet 5.5 (Med)");
+    expect(formatAdvisorModel("ag:sonnet-hi")).toBe("Claude Sonnet 5.5 (High)");
+    expect(formatAdvisorModel("ag:opus-high")).toBe("Claude Opus 5.5 (High)");
+    expect(formatAdvisorModel("claude:haiku")).toBe("Claude Haiku 5.5");
+    expect(formatAdvisorModel("claude:sonnet")).toBe("Claude Sonnet 5.5");
+    expect(formatAdvisorModel("claude:opus")).toBe("Claude Opus 5.5");
+    expect(formatAdvisorModel("  ag:neon-med  ")).toBe("Gemini 4 Neon (Med)");
+  });
+
+  it("falls back to raw spec on unknown models and empty string on null/blank (negative control)", () => {
+    expect(formatAdvisorModel("custom:model-v2")).toBe("custom:model-v2");
+    expect(formatAdvisorModel("  ag:future-tier  ")).toBe("ag:future-tier");
+    expect(formatAdvisorModel(null)).toBe("");
+    expect(formatAdvisorModel(undefined)).toBe("");
+    expect(formatAdvisorModel("")).toBe("");
+    expect(formatAdvisorModel("   ")).toBe("");
+  });
+
+  it("formats turn tags for normal, fallback, unknown, and absent served models", () => {
+    expect(formatAdvisorTurnTag("fast", "ag:carbon-low", false)).toBe("Fast · Gemini 4 Carbon (Low)");
+    expect(formatAdvisorTurnTag("auto", "ag:neon-med", false)).toBe("Auto · Gemini 4 Neon (Med)");
+    expect(formatAdvisorTurnTag("deep", "claude:sonnet", true)).toBe("Fallback · Claude Sonnet 5.5");
+    expect(formatAdvisorTurnTag("coding", "custom:coder", false)).toBe("Coding · custom:coder");
+    expect(formatAdvisorTurnTag("balanced", null, false)).toBeNull();
+    expect(formatAdvisorTurnTag("balanced", "", true)).toBeNull();
+    expect(formatAdvisorTurnTag("balanced", "   ", false)).toBeNull();
+  });
+
+  it("validates and persists stored model types, sanitizing bogus values back to auto (negative control)", () => {
+    const store = new Map<string, string>();
+    const storage: Pick<Storage, "getItem" | "setItem"> = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, v); },
+    };
+
+    expect(readStoredAdvisorModel(storage)).toBe("auto");
+
+    for (const valid of ["auto", "fast", "balanced", "deep", "coding"] as const) {
+      writeStoredAdvisorModel(valid, storage);
+      expect(store.get(ADVISOR_MODEL_KEY)).toBe(valid);
+      expect(readStoredAdvisorModel(storage)).toBe(valid);
+    }
+
+    // Negative controls: bogus, legacy, wrong-case, and non-string values must sanitize to "auto"
+    for (const bogus of ["bogus", "sonnet", "opus", "haiku", "DEEP", "", " ", "__proto__"]) {
+      store.set(ADVISOR_MODEL_KEY, bogus);
+      expect(parseAdvisorModel(bogus)).toBe("auto");
+      expect(readStoredAdvisorModel(storage)).toBe("auto");
+    }
+    expect(parseAdvisorModel(null)).toBe("auto");
+    expect(parseAdvisorModel(undefined)).toBe("auto");
+    expect(parseAdvisorModel(42)).toBe("auto");
+
+    // Storage access errors (e.g. private browsing) degrade silently to "auto"
+    const broken: Pick<Storage, "getItem" | "setItem"> = {
+      getItem: () => { throw new Error("SecurityError"); },
+      setItem: () => { throw new Error("QuotaExceededError"); },
+    };
+    expect(readStoredAdvisorModel(broken)).toBe("auto");
+    expect(() => writeStoredAdvisorModel("deep", broken)).not.toThrow();
+    expect(readStoredAdvisorModel(null)).toBe("auto");
+  });
+
+  it("posts { question, model } via advisorApi.ask with auto default and explicit override", async () => {
+    const spy = vi.spyOn(api, "post").mockResolvedValue({ answer: "ok", proposals_pending: 0, filtered: false, removed: 0, model: "ag:neon-med", switched: false });
+    const ac = new AbortController();
+
+    await advisorApi.ask("Review my week", ac.signal);
+    expect(spy).toHaveBeenNthCalledWith(1, "/advisor/ask", { question: "Review my week", model: "auto" }, { signal: ac.signal });
+
+    await advisorApi.ask("Audit plan", ac.signal, "deep");
+    expect(spy).toHaveBeenNthCalledWith(2, "/advisor/ask", { question: "Audit plan", model: "deep" }, { signal: ac.signal });
   });
 });

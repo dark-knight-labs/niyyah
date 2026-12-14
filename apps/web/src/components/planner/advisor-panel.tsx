@@ -1,8 +1,22 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { advisorApi, type Proposal } from "@/lib/advisor-api";
-import { ASK_TIMEOUT_MS, QUICK_PROMPTS, askErrorMessage, askWithTimeout, decide, filteredNote, isAbort, kindLabel } from "@/lib/advisor";
+import { advisorApi, type AdvisorModelType, type Proposal } from "@/lib/advisor-api";
+import {
+  ASK_TIMEOUT_MS,
+  MODEL_OPTIONS,
+  QUICK_PROMPTS,
+  askErrorMessage,
+  askWithTimeout,
+  decide,
+  filteredNote,
+  formatAdvisorTurnTag,
+  isAbort,
+  kindLabel,
+  parseAdvisorModel,
+  readStoredAdvisorModel,
+  writeStoredAdvisorModel,
+} from "@/lib/advisor";
 import { setAdvisorList, useAdvisor } from "@/hooks/use-advisor";
 import { parseMarkdown, type Block, type Span } from "@/lib/markdown";
 
@@ -14,6 +28,9 @@ const MAX_WAIT = ASK_TIMEOUT_MS / 1000;
 interface Turn {
   id: number;
   question: string;
+  requestedModel: AdvisorModelType;
+  servedModel?: string | null;
+  switched?: boolean;
   state: "waiting" | "done" | "error";
   answer?: string;
   note?: string | null;
@@ -61,6 +78,7 @@ export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => 
   const proposals = advisor.state === "on" ? advisor.list : null;
   const probed = advisor.state !== "pending";
   const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && localStorage.getItem(COLLAPSED_KEY) === "1");
+  const [model, setModel] = useState<AdvisorModelType>(() => readStoredAdvisorModel(typeof window !== "undefined" ? window.localStorage : null));
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [elapsed, setElapsed] = useState(0);
@@ -103,17 +121,30 @@ export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => 
     try { localStorage.setItem(COLLAPSED_KEY, next ? "1" : "0"); } catch { /* private mode: the state just does not persist */ }
   }
 
+  function selectModel(nextRaw: string) {
+    const next = parseAdvisorModel(nextRaw);
+    setModel(next);
+    writeStoredAdvisorModel(next, typeof window !== "undefined" ? window.localStorage : null);
+  }
+
   async function send() {
     const q = question.trim();
     if (!q || inFlight.current) return;
     inFlight.current = true;
     const id = nextId.current++;
-    setTurns((t) => [{ id, question: q, state: "waiting" }, ...t]);
+    const requestedModel = model;
+    setTurns((t) => [{ id, question: q, requestedModel, state: "waiting" }, ...t]);
     setQuestion("");
     setAsking(true);
     try {
-      const r = await askWithTimeout((signal) => advisorApi.ask(q, signal), page.current?.signal);
-      setTurns((t) => t.map((x) => (x.id === id ? { ...x, state: "done", answer: r.answer, note: filteredNote(r) } : x)));
+      const r = await askWithTimeout((signal) => advisorApi.ask(q, signal, requestedModel), page.current?.signal);
+      setTurns((t) =>
+        t.map((x) =>
+          x.id === id
+            ? { ...x, state: "done", answer: r.answer, note: filteredNote(r), servedModel: r.model ?? null, switched: Boolean(r.switched) }
+            : x,
+        ),
+      );
       if (r.proposals_pending > 0) await refresh();
     } catch (err) {
       if (isAbort(err) && page.current?.signal.aborted) return; // the page is gone: nothing to show
@@ -159,8 +190,22 @@ export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => 
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
               className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm focus:border-[var(--accent)]" />
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button type="submit" disabled={asking || !question.trim()} className="min-h-9 rounded-lg bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-fg)] disabled:opacity-50">Send</button>
+              <select
+                aria-label="Model type"
+                value={model}
+                disabled={asking}
+                title={MODEL_OPTIONS.find((o) => o.value === model)?.hint}
+                onChange={(e) => selectModel(e.target.value)}
+                className="mono min-h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 text-xs normal-case tracking-normal text-[var(--foreground)] focus:border-[var(--accent)] disabled:opacity-50"
+              >
+                {MODEL_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value} title={o.hint}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
               <span className="mono text-[var(--muted-foreground)]">Ctrl/Cmd + Enter</span>
               {asking && <span role="status" className="mono text-xs text-[var(--muted-foreground)]">Thinking · {elapsed}s of up to {MAX_WAIT}s</span>}
             </div>
@@ -168,19 +213,34 @@ export function AdvisorPanel({ onApplied, fallback = null }: { onApplied: () => 
 
           {turns.length > 0 && (
             <ol aria-label="Conversation" className="grid gap-3">
-              {turns.map((t) => (
-                <li key={t.id} className="grid gap-1.5 border-t border-[var(--border)] pt-3">
-                  <p className="text-sm font-semibold">{t.question}</p>
-                  {t.state === "waiting" && <p className="text-xs text-[var(--muted-foreground)]">Waiting for the answer.</p>}
-                  {t.state === "error" && <p role="alert" className="border border-[var(--destructive)] px-3 py-2 text-xs text-[var(--destructive)]">{t.error}</p>}
-                  {t.state === "done" && (
-                    <>
-                      <Answer source={t.answer ?? ""} />
-                      {t.note && <p className="mono text-[var(--muted-foreground)]">{t.note}</p>}
-                    </>
-                  )}
-                </li>
-              ))}
+              {turns.map((t) => {
+                const modelTag = t.state === "done" ? formatAdvisorTurnTag(t.requestedModel, t.servedModel, t.switched) : null;
+                return (
+                  <li key={t.id} className="grid gap-1.5 border-t border-[var(--border)] pt-3">
+                    <p className="text-sm font-semibold">{t.question}</p>
+                    {t.state === "waiting" && <p className="text-xs text-[var(--muted-foreground)]">Waiting for the answer.</p>}
+                    {t.state === "error" && <p role="alert" className="border border-[var(--destructive)] px-3 py-2 text-xs text-[var(--destructive)]">{t.error}</p>}
+                    {t.state === "done" && (
+                      <>
+                        <Answer source={t.answer ?? ""} />
+                        {(modelTag || t.note) && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {modelTag && (
+                              <span
+                                data-testid="advisor-model-tag"
+                                className="mono rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[11px] normal-case tracking-normal text-[var(--muted-foreground)]"
+                              >
+                                {modelTag}
+                              </span>
+                            )}
+                            {t.note && <p className="mono text-[var(--muted-foreground)]">{t.note}</p>}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           )}
 

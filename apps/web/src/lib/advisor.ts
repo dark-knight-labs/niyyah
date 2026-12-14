@@ -1,4 +1,4 @@
-import type { AskResult, Proposal } from "@/lib/advisor-api";
+import type { AdvisorModelType, AskResult, Proposal } from "@/lib/advisor-api";
 
 /** The slice of the API this module needs, so tests can pass a fake. */
 export interface AdvisorCalls {
@@ -139,3 +139,80 @@ export const KIND_LABEL: Record<string, string> = {
 export const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind.replace(/_/g, " ");
 
 export const QUICK_PROMPTS = ["Review my week", "What should I focus on next?", "Break down this month's checkpoint"];
+
+export const ADVISOR_MODEL_KEY = "niyyah.advisor.model";
+
+export interface AdvisorModelOption {
+  value: AdvisorModelType;
+  label: string;
+  hint: string;
+}
+
+export const MODEL_OPTIONS: readonly AdvisorModelOption[] = [
+  { value: "auto", label: "Auto", hint: "Smart default (Balanced)" },
+  { value: "fast", label: "Fast", hint: "Quick lookups & checks" },
+  { value: "balanced", label: "Balanced", hint: "Everyday advice & plans" },
+  { value: "deep", label: "Deep", hint: "Hardest decisions & audits" },
+  { value: "coding", label: "Coding", hint: "Scripts, formulas & config" },
+] as const;
+
+const MODEL_LABEL: Record<AdvisorModelType, string> = {
+  auto: "Auto",
+  fast: "Fast",
+  balanced: "Balanced",
+  deep: "Deep",
+  coding: "Coding",
+};
+
+const ALLOWED_MODELS = new Set<string>(MODEL_OPTIONS.map((o) => o.value));
+
+/** Validate a stored or user-supplied model type key, falling back to "auto". */
+export function parseAdvisorModel(raw: unknown): AdvisorModelType {
+  return typeof raw === "string" && ALLOWED_MODELS.has(raw) ? (raw as AdvisorModelType) : "auto";
+}
+
+export function readStoredAdvisorModel(storage?: Pick<Storage, "getItem"> | null): AdvisorModelType {
+  try {
+    return parseAdvisorModel(storage?.getItem(ADVISOR_MODEL_KEY));
+  } catch {
+    return "auto";
+  }
+}
+
+export function writeStoredAdvisorModel(model: AdvisorModelType, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    storage?.setItem(ADVISOR_MODEL_KEY, model);
+  } catch {
+    /* private mode: the selection just does not persist */
+  }
+}
+
+const MODEL_NAMES: Record<string, string> = {
+  "ag:carbon-low": "Gemini 4 Carbon (Low)",
+  "ag:flash-3": "Gemini 3 Flash",
+  "ag:carbon-med": "Gemini 4 Carbon (Med)",
+  "ag:neon-med": "Gemini 4 Neon (Med)",
+  "ag:neon-high": "Gemini 4 Neon (High)",
+  "ag:hydrogen-hi": "Gemini 4 Hydrogen (High)",
+  "ag:sonnet-med": "Claude Sonnet 5.5 (Med)",
+  "ag:sonnet-hi": "Claude Sonnet 5.5 (High)",
+  "ag:opus-high": "Claude Opus 5.5 (High)",
+  "claude:haiku": "Claude Haiku 5.5",
+  "claude:sonnet": "Claude Sonnet 5.5",
+  "claude:opus": "Claude Opus 5.5",
+};
+
+/** Format a served backend spec (`ag:*` / `claude:*`) into a readable label, falling back to the raw spec. */
+export function formatAdvisorModel(spec?: string | null): string {
+  const trimmed = typeof spec === "string" ? spec.trim() : "";
+  if (!trimmed) return "";
+  return MODEL_NAMES[trimmed] ?? trimmed;
+}
+
+/** Quiet turn tag shown next to an answer when the server reports which model answered. */
+export function formatAdvisorTurnTag(requested: AdvisorModelType, servedModel?: string | null, switched?: boolean): string | null {
+  const formatted = formatAdvisorModel(servedModel);
+  if (!formatted) return null;
+  const prefix = switched ? "Fallback" : MODEL_LABEL[requested];
+  return `${prefix} · ${formatted}`;
+}
