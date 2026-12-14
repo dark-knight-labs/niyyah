@@ -151,7 +151,7 @@ test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities
     if (await pauseBtn.count()) await pauseBtn.click();
     await page.waitForTimeout(180);
 
-    // Verify canvas is non-blank (contains rich color variance across rendered 3D spheres & arcs)
+    // Verify canvas is non-blank (contains anti-aliased monochrome variance across rendered 3D bodies & arcs)
     const distinctColors = await canvas.evaluate((el: HTMLCanvasElement) => {
       const ctx = el.getContext("2d");
       if (!ctx) return 0;
@@ -162,7 +162,7 @@ test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities
       }
       return buckets.size;
     });
-    expect(distinctColors).toBeGreaterThan(15);
+    expect(distinctColors).toBeGreaterThan(8);
 
     // Live stream telemetry renders on stream-linked identity node card
     const builderRow = ids.locator("[data-identity]").filter({ hasText: specs[2].name });
