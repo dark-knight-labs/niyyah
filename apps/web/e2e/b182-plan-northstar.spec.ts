@@ -1,7 +1,9 @@
 /**
- * B-182: Redefined /plan First Section (OneThingBanner) — visual ordered Super Objectives cascade,
- * unlimited identities (no free-tier cap), full inline edit/reorder/delete/clear (zero prompt/alert),
- * live linked-stream telemetry, and light/dark/mobile overflow + screenshot verification.
+ * B-182 + B-184: /plan First Section (OneThingBanner) — Interactive 3D Super Objective per Identity
+ * Support Graph (default) + List cascade toggle, unlimited identities (no free-tier cap),
+ * Mission/Vision-driven support flows (`Feeds ->` / `<- Supported by`), custom support links,
+ * 3D drag-orbit, full inline edit/reorder/delete/clear (zero prompt/alert), live telemetry,
+ * and light/dark/selected/mobile visual screenshot verification.
  */
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -34,7 +36,7 @@ async function studioItems(request: APIRequestContext): Promise<{ week: string; 
 }
 
 async function saveShot(page: Page, filename: string) {
-  const dir = process.env.B182_SHOTS?.trim();
+  const dir = (process.env.B184_SHOTS ?? process.env.B182_SHOTS)?.trim();
   if (!dir) return;
   await mkdir(dir, { recursive: true });
   await page.mouse.move(4, 4);
@@ -42,7 +44,7 @@ async function saveShot(page: Page, filename: string) {
   const banner = page.getByTestId("one-thing-banner");
   const box = await banner.boundingBox();
   const vp = page.viewportSize()!;
-  const clipHeight = box ? Math.min(Math.max(Math.ceil(box.y + box.height + 160), vp.height), 1400) : vp.height;
+  const clipHeight = box ? Math.min(Math.max(Math.ceil(box.y + box.height + 40), vp.height), 1600) : vp.height;
   await page.screenshot({ path: join(dir, filename), fullPage: true, clip: { x: 0, y: 0, width: vp.width, height: clipHeight } });
 }
 
@@ -69,18 +71,19 @@ test.afterEach(() => {
   expect(errors, "zero browser console errors").toEqual([]);
 });
 
-test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and light/dark/mobile visual check", async ({ page, request }) => {
+test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities, drag-orbit, support drawer & custom links, inline CRUD, and light/dark/selected/mobile screenshots", async ({ page, request }) => {
   const t = tag();
-  const createdNames: string[] = [];
+  const createdIds: number[] = [];
   const specs = [
-    { name: `Soul ${t}`, objective: "Hajj with my Mother", stream: "", color: "emerald" },
-    { name: `Builder ${t}`, objective: "Ship Niyyah North Star", stream: "studio", color: "teal" },
-    { name: `Merchant ${t}`, objective: "Launch Sustainable Store", stream: "shop", color: "amber" },
-    { name: `Guardian ${t}`, objective: "Entrepreneurial Mindset at Home", stream: "", color: "violet" },
+    { name: "Soul", objective: "Hajj with my Mother", stream: "", color: "emerald" },
+    { name: "Athlete", objective: "Injury-Free Strength & Stamina", stream: "", color: "cyan" },
+    { name: "Builder", objective: "Ship Niyyah North Star", stream: "studio", color: "teal" },
+    { name: "Guardian", objective: "Entrepreneurial Mindset at Home", stream: "shop", color: "violet" },
   ];
   const renamed = `Studio Lead ${t}`;
   const updatedObjective = `Zero-Friction Release ${t}`;
   const existingBefore = await listPersonas(request);
+  const existingIdSet = new Set(existingBefore.map((p) => p.id));
   const origCompass = await (await request.get(`${API}/compass`, { headers: headers() })).json();
   const origObjs = await (await request.get(`${V}/objectives`, { headers: headers() })).json();
   const prevObj = (origObjs.items as { stream: string; text: string; done: boolean; checkpoint: string | null }[]).find((o) => o.stream === "studio");
@@ -88,7 +91,7 @@ test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and
   const prevFocus = prevStudio.items.find((i) => i.focus === prevStudio.week);
 
   try {
-    // Give the screenshots rich, realistic Mission/Vision + an active Small Domino so light/dark/mobile inspection covers every band
+    // Rich Mission/Vision + active Small Domino + completed quarter goal for telemetry & Mission-driven arcs
     await request.put(`${API}/compass`, {
       headers: headers(),
       data: {
@@ -113,7 +116,12 @@ test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and
     const ids = banner.getByRole("region", { name: "Identities" });
     await expect(ids).toBeVisible();
 
-    // Add 4 identities inline (guaranteed 4+ total even on a free-tier user — zero free-tier cap!)
+    // Default view is 3D Graph with List 1 click away
+    const viewToggle = ids.getByRole("group", { name: "Identities view" });
+    await expect(viewToggle.getByRole("button", { name: "3D Graph" })).toHaveAttribute("aria-pressed", "true");
+    await expect(viewToggle.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "false");
+
+    // Add 4 identities inline directly inside 3D Graph mode (zero free-tier cap)
     for (const spec of specs) {
       await ids.getByRole("button", { name: "+ Identity" }).click();
       await ids.getByLabel("Identity name").fill(spec.name);
@@ -121,16 +129,43 @@ test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and
       if (spec.stream) await ids.getByLabel("Block for the new identity").selectOption(spec.stream);
       await ids.getByRole("group", { name: "Accent color for the new identity" }).getByRole("button", { name: `Accent ${spec.color}`, exact: true }).click();
       await ids.getByRole("button", { name: "Add", exact: true }).click();
-      createdNames.push(spec.name);
       const row = ids.locator("[data-identity]").filter({ hasText: spec.name });
       await expect(row.locator("[data-identity-objective]")).toHaveText(spec.objective);
+      const createdId = Number(await row.getAttribute("data-identity"));
+      if (createdId && !existingIdSet.has(createdId)) createdIds.push(createdId);
     }
 
     await expect(ids.getByText(/free tier/i)).toHaveCount(0);
     expect(await ids.locator("[data-identity]").count()).toBe(existingBefore.length + 4);
 
-    // Live stream telemetry renders on stream-linked identity cards
-    const builderRow = ids.locator("[data-identity]").filter({ hasText: specs[1].name });
+    // 3D Graph canvas rendered cleanly with big nodes, Mission/Vision arcs, and real non-blank painted pixels
+    const canvas = ids.getByTestId("identity-graph-3d-canvas");
+    await expect(canvas).toBeVisible();
+    await expect(canvas).toHaveAttribute("data-frames", /^[1-9]/);
+    await expect(canvas).toHaveAttribute("data-node-count", String(existingBefore.length + 5));
+    const edgeCount = Number(await canvas.getAttribute("data-edge-count"));
+    expect(edgeCount).toBeGreaterThanOrEqual(8);
+
+    // Pause auto-orbit for crisp deterministic visual screenshots
+    const pauseBtn = ids.getByRole("button", { name: "Pause orbit" });
+    if (await pauseBtn.count()) await pauseBtn.click();
+    await page.waitForTimeout(180);
+
+    // Verify canvas is non-blank (contains rich color variance across rendered 3D spheres & arcs)
+    const distinctColors = await canvas.evaluate((el: HTMLCanvasElement) => {
+      const ctx = el.getContext("2d");
+      if (!ctx) return 0;
+      const { data } = ctx.getImageData(0, 0, el.width, el.height);
+      const buckets = new Set<string>();
+      for (let i = 0; i < data.length; i += 400) {
+        buckets.add(`${data[i] >> 4},${data[i + 1] >> 4},${data[i + 2] >> 4}`);
+      }
+      return buckets.size;
+    });
+    expect(distinctColors).toBeGreaterThan(15);
+
+    // Live stream telemetry renders on stream-linked identity node card
+    const builderRow = ids.locator("[data-identity]").filter({ hasText: specs[2].name });
     const builderId = await builderRow.getAttribute("data-identity");
     expect(builderId).toBeTruthy();
     const builderCard = ids.locator(`[data-identity="${builderId}"]`);
@@ -138,36 +173,90 @@ test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and
     await expect(builderCard.locator('[data-identity-telemetry="studio"]')).toContainText("goals");
     await expect(builderCard.locator('[data-identity-telemetry="studio"]')).toContainText("now");
 
-    // Capture crisp screenshots at 1440x900 light, 1440x900 dark, and 390x844 mobile + assert zero overflow
+    // 1. Capture 1440x900 Light screenshot
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await saveShot(page, "b182-desktop-light.png");
+    await saveShot(page, "b184-3d-light.png");
 
+    // 2. Capture 1440x900 Dark screenshot
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await saveShot(page, "b182-desktop-dark.png");
+    await saveShot(page, "b184-3d-dark.png");
 
+    // 3. Select Builder identity -> opens Support Drawer showing Feeds -> & <- Supported by + capture Selected screenshot
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(160);
+    await builderCard.getByRole("button", { name: new RegExp(specs[2].name) }).first().click();
+    const drawer = ids.getByTestId("identity-support-drawer");
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText("Feeds →");
+    await expect(drawer).toContainText("← Supported by");
+    await page.waitForTimeout(200);
+    await saveShot(page, "b184-3d-selected.png");
+
+    // Test adding a custom support link + editing + removing + Reset defaults inside Support Drawer
+    const addLinkBtn = drawer.getByRole("button", { name: /Add support link/i });
+    if (await addLinkBtn.count()) {
+      await addLinkBtn.click();
+      await drawer.getByLabel("Support reason").fill("funds family & studio resilience");
+      await drawer.getByRole("button", { name: "Add link", exact: true }).click();
+      await expect(drawer).toContainText("funds family & studio resilience");
+      await expect(drawer.getByRole("button", { name: "Reset defaults" })).toBeVisible();
+      await drawer.getByRole("button", { name: "Reset defaults" }).click();
+      await expect(drawer).not.toContainText("funds family & studio resilience");
+    }
+    await drawer.getByRole("button", { name: "Close support flow drawer" }).click();
+    await expect(drawer).toHaveCount(0);
+
+    // 4. Capture 390x844 Mobile screenshot (centered on Identities 3D graph cleanly above bottom nav) + assert zero overflow
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(220);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await saveShot(page, "b182-mobile.png");
+    if ((process.env.B184_SHOTS ?? process.env.B182_SHOTS)?.trim()) {
+      const dir = (process.env.B184_SHOTS ?? process.env.B182_SHOTS)!.trim();
+      await mkdir(dir, { recursive: true });
+      const idsTop = await ids.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+      await page.evaluate((y) => window.scrollTo(0, Math.max(0, y - 64)), idsTop);
+      await page.waitForTimeout(140);
+      await page.screenshot({ path: join(dir, "b184-mobile.png") });
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
 
+    // Back to desktop: verify pointer drag-orbit changes 3D camera yaw/pitch
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(120);
+    const yawBefore = Number(await canvas.getAttribute("data-yaw"));
+    const pitchBefore = Number(await canvas.getAttribute("data-pitch"));
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5 + 140, box.y + box.height * 0.5 + 45, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const yawAfter = Number(await canvas.getAttribute("data-yaw"));
+    const pitchAfter = Number(await canvas.getAttribute("data-pitch"));
+    expect(Math.abs(yawAfter - yawBefore)).toBeGreaterThan(0.3);
+    expect(Math.abs(pitchAfter - pitchBefore)).toBeGreaterThan(0.08);
 
-    // Edit an identity inline (name, super objective, accent color)
-    await builderCard.getByRole("button", { name: `Edit Super Objective of ${specs[1].name}` }).click();
-    await builderCard.getByLabel(`Name for ${specs[1].name}`).fill(renamed);
-    await builderCard.getByLabel(`Super Objective for ${specs[1].name}`).fill(updatedObjective);
-    await builderCard.getByRole("group", { name: `Accent color for ${specs[1].name}` }).getByRole("button", { name: "Accent rose", exact: true }).click();
+    // Reset 3D view brings camera cleanly back to defaults
+    await ids.getByRole("button", { name: "Reset 3D view" }).click();
+
+    // Edit an identity inline inside 3D Graph mode (name, super objective, accent color)
+    await builderCard.getByRole("button", { name: `Edit Super Objective of ${specs[2].name}` }).click();
+    await builderCard.getByLabel(`Name for ${specs[2].name}`).fill(renamed);
+    await builderCard.getByLabel(`Super Objective for ${specs[2].name}`).fill(updatedObjective);
+    await builderCard.getByRole("group", { name: `Accent color for ${specs[2].name}` }).getByRole("button", { name: "Accent rose", exact: true }).click();
     await builderCard.getByRole("button", { name: "Save" }).click();
-    createdNames.push(renamed);
     await expect(builderCard).toContainText(renamed);
     await expect(builderCard.locator("[data-identity-objective]")).toHaveText(updatedObjective);
 
-    // Reorder: move the 4th created identity (Guardian) up and verify reload persistence
+    // Switch to List view (classic vertical cascade from B-182) and verify reorder + delete + persistence
+    await viewToggle.getByRole("button", { name: "List" }).click();
+    await expect(viewToggle.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "true");
+    await expect(ids.getByTestId("identity-graph-3d-canvas")).toHaveCount(0);
+
     const guardianRow = ids.locator("[data-identity]").filter({ hasText: specs[3].name });
     const orderBefore = Number(await guardianRow.getAttribute("data-identity-order"));
     await guardianRow.getByRole("button", { name: `Move ${specs[3].name} up` }).click();
@@ -175,6 +264,8 @@ test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and
 
     await page.reload();
     const ids2 = page.getByTestId("one-thing-banner").getByRole("region", { name: "Identities" });
+    // After reload defaults back to 3D Graph with updated order & edited objective persisted
+    await expect(ids2.getByTestId("identity-graph-3d-canvas")).toBeVisible();
     await expect(ids2.locator("[data-identity]").filter({ hasText: specs[3].name })).toHaveAttribute("data-identity-order", String(orderBefore - 1));
     await expect(ids2.locator("[data-identity]").filter({ hasText: renamed }).locator("[data-identity-objective]")).toHaveText(updatedObjective);
 
@@ -191,9 +282,8 @@ test("unlimited identities (4+), inline edit/reorder/delete, live telemetry, and
     await page.reload();
     await expect(page.getByTestId("one-thing-banner").getByRole("region", { name: "Identities" }).locator("[data-identity]").filter({ hasText: specs[3].name })).toHaveCount(0);
   } finally {
-    const all = await listPersonas(request);
-    for (const p of all.filter((x) => createdNames.includes(x.name))) {
-      await request.delete(`${API}/personas/${p.id}`, { headers: headers() });
+    for (const id of createdIds) {
+      await request.delete(`${API}/personas/${id}`, { headers: headers() }).catch(() => null);
     }
     const qReset = await (await request.get(`${V}/quarter`, { headers: headers() })).json();
     const gReset = qReset.streams.find((s: { stream: string }) => s.stream === "studio")?.goal_checklist?.[0];
