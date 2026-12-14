@@ -227,6 +227,9 @@ test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities
     // Back to desktop: verify pointer drag-orbit changes 3D camera yaw/pitch
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(120);
+    // Without B184_SHOTS the page stays scrolled from the mobile step; bring the canvas into view before dragging.
+    await canvas.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(100);
     const yawBefore = Number(await canvas.getAttribute("data-yaw"));
     const pitchBefore = Number(await canvas.getAttribute("data-pitch"));
     const box = (await canvas.boundingBox())!;
