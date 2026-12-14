@@ -8,14 +8,18 @@ import {
   buildIdentityGraph,
   classifyIdentityArchetype,
   computeArcControlPoint,
+  deriveIdentityActivity,
   edgeKey,
   hasCustomSupportPrefs,
   hitTestNode,
   inferSupportLinks,
+  orbitPlaneNormal,
+  orbitPositionAt,
   placeLabelRect,
   projectPoint3D,
   roleNodeId,
   sampleBezier3D,
+  sampleOrbitTrack3D,
   sortByDepthDesc,
   type SupportGraphPrefs,
 } from "./identity-graph-3d";
@@ -268,5 +272,127 @@ describe("B-184 3D Perspective Engine & Support Flow Graph", () => {
       openCount: 2,
     });
     expect(edges.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it("B-186: assigns distinct inclined Keplerian elliptical orbits that counter-orbit around central North Star", () => {
+    const roles = [
+      makeRole(1, "Soul", "Hajj with Mother", { color: "emerald" }),
+      makeRole(2, "Athlete", "Injury-free strength", { color: "cyan" }),
+      makeRole(3, "Builder", "Ship Niyyah", { stream: "studio", color: "teal" }),
+      makeRole(4, "Guardian", "Calm home", { color: "violet" }),
+    ];
+    const { nodes } = buildIdentityGraph({
+      roles,
+      quarter: sampleQuarter,
+      compass: null,
+      streams: sampleStreams,
+      pipelines: samplePipelines,
+    });
+
+    const north = nodes.find((n) => n.id === NORTH_STAR_ID)!;
+    expect(north.pos).toEqual({ x: 0, y: 0, z: 0 });
+    expect(north.orbit).toBeUndefined();
+
+    const planets = nodes.filter((n) => n.kind === "identity");
+    expect(planets).toHaveLength(4);
+
+    // Adjacent identities counter-orbit (+1, -1, +1, -1) with staggered semi-major axes and Keplerian speed ordering.
+    expect(planets.map((p) => p.orbit?.direction)).toEqual([1, -1, 1, -1]);
+    for (let i = 0; i < planets.length; i++) {
+      const orbit = planets[i].orbit!;
+      expect(orbit.eccentricity).toBeGreaterThanOrEqual(0.12);
+      expect(orbit.eccentricity).toBeLessThanOrEqual(0.22);
+      expect(orbit.semiMinor).toBeCloseTo(orbit.semiMajor * Math.sqrt(1 - orbit.eccentricity ** 2), 6);
+
+      if (i > 0) {
+        const prevOrbit = planets[i - 1].orbit!;
+        expect(orbit.semiMajor).toBeGreaterThan(prevOrbit.semiMajor);
+        expect(orbit.angularSpeed).toBeLessThan(prevOrbit.angularSpeed);
+      }
+
+      // Every sampled point at different times t lies strictly on the orbit's 3D inclined plane (n · p == 0).
+      const normal = orbitPlaneNormal(orbit);
+      const p0 = orbitPositionAt(orbit, 0);
+      const p1 = orbitPositionAt(orbit, 3.5);
+      const p2 = orbitPositionAt(orbit, 9.0);
+      expect(p0).toEqual(planets[i].pos);
+
+      for (const p of [p0, p1, p2]) {
+        const dot = normal.x * p.x + normal.y * p.y + normal.z * p.z;
+        expect(dot).toBeCloseTo(0, 6);
+      }
+      // Body actually moves in 3D space over time t and completes a closed orbit after one full period.
+      expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeGreaterThan(0.2);
+      const fullPeriod = (Math.PI * 2) / orbit.angularSpeed;
+      const pFull = orbitPositionAt(orbit, fullPeriod);
+      expect(pFull.x).toBeCloseTo(p0.x, 5);
+      expect(pFull.y).toBeCloseTo(p0.y, 5);
+      expect(pFull.z).toBeCloseTo(p0.z, 5);
+
+      // Orbit track is a closed 3D ellipse lying on the same tilted plane.
+      const track = sampleOrbitTrack3D(orbit, 48);
+      expect(track).toHaveLength(49);
+      expect(track[0].x).toBeCloseTo(track[48].x, 5);
+      expect(track[0].y).toBeCloseTo(track[48].y, 5);
+      expect(track[0].z).toBeCloseTo(track[48].z, 5);
+    }
+
+    // Verify orbital planes are genuinely distinct in 3D (pairwise plane normals not colinear)
+    // and adjacent bodies sweep in opposite rotational sense around their respective normals.
+    for (let i = 1; i < planets.length; i++) {
+      const nA = orbitPlaneNormal(planets[i - 1].orbit!);
+      const nB = orbitPlaneNormal(planets[i].orbit!);
+      const cosBetween = Math.abs(nA.x * nB.x + nA.y * nB.y + nA.z * nB.z);
+      expect(cosBetween).toBeLessThan(0.99);
+
+      const senseOf = (orbit: NonNullable<typeof planets[number]["orbit"]>) => {
+        const n = orbitPlaneNormal(orbit);
+        const a = orbitPositionAt(orbit, 0);
+        const b = orbitPositionAt(orbit, 0.25);
+        // Cross product (a × b) dotted with orbital plane normal gives signed sweep sense.
+        const cx = a.y * b.z - a.z * b.y;
+        const cy = a.z * b.x - a.x * b.z;
+        const cz = a.x * b.y - a.y * b.x;
+        return cx * n.x + cy * n.y + cz * n.z;
+      };
+      expect(Math.sign(senseOf(planets[i - 1].orbit!))).toBe(-Math.sign(senseOf(planets[i].orbit!)));
+    }
+  });
+
+  it("B-186: centers Allah SWT's satisfaction as North Star and distinguishes Active vs Quiet orbits from live telemetry", () => {
+    const roles = [
+      makeRole(1, "Soul", "Hajj with Mother", { color: "emerald" }),
+      makeRole(2, "Builder", "Ship Niyyah", { stream: "studio", color: "teal" }),
+      makeRole(3, "Guardian", "Calm home", { stream: "shop", color: "violet" }),
+    ];
+    // Empty quarter objective gracefully falls back to "Allah SWT's satisfaction"
+    const fallbackGraph = buildIdentityGraph({
+      roles,
+      quarter: { objective: "   ", objective_ar: "رضا الله", streams: sampleQuarter.streams },
+      compass: null,
+      streams: sampleStreams,
+      pipelines: samplePipelines,
+    });
+    const north = fallbackGraph.nodes.find((n) => n.id === NORTH_STAR_ID)!;
+    expect(north.objective).toBe("Allah SWT's satisfaction");
+    expect(north.objectiveAr).toBe("رضا الله");
+
+    // Linked studio stream has 1 Now + 1 Next + 1/2 Goals -> Active
+    const builder = fallbackGraph.nodes.find((n) => n.id === roleNodeId(2))!;
+    expect(builder.activityStatus).toBe("active");
+    expect(builder.activitySummary).toBe("Active · 1 Now · 1 Next");
+
+    // Unlinked role (Soul) and linked stream with 0 active work (Guardian/shop) -> Quiet
+    const soul = fallbackGraph.nodes.find((n) => n.id === roleNodeId(1))!;
+    const guardian = fallbackGraph.nodes.find((n) => n.id === roleNodeId(3))!;
+    expect(soul.activityStatus).toBe("quiet");
+    expect(soul.activitySummary).toBe("Quiet · no active work yet");
+    expect(guardian.activityStatus).toBe("quiet");
+    expect(guardian.activitySummary).toBe("Quiet · no active work yet");
+
+    // Direct helper check for goalsDone-only active case
+    expect(
+      deriveIdentityActivity({ goalsDone: 1, goalsTotal: 3, goalsPct: 33, nowCount: 0, nextCount: 0, openCount: 0 }),
+    ).toEqual({ status: "active", summary: "Active · 1/3 Goals" });
   });
 });

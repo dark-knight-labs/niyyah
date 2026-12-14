@@ -36,7 +36,7 @@ async function studioItems(request: APIRequestContext): Promise<{ week: string; 
 }
 
 async function saveShot(page: Page, filename: string) {
-  const dir = (process.env.B184_SHOTS ?? process.env.B182_SHOTS)?.trim();
+  const dir = (process.env.B186_SHOTS ?? process.env.B184_SHOTS ?? process.env.B182_SHOTS)?.trim();
   if (!dir) return;
   await mkdir(dir, { recursive: true });
   await page.mouse.move(4, 4);
@@ -173,17 +173,19 @@ test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities
     await expect(builderCard.locator('[data-identity-telemetry="studio"]')).toContainText("goals");
     await expect(builderCard.locator('[data-identity-telemetry="studio"]')).toContainText("now");
 
+    const shotPrefix = process.env.B186_SHOTS ? "b186-orrery" : "b184-3d";
+
     // 1. Capture 1440x900 Light screenshot
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await saveShot(page, "b184-3d-light.png");
+    await saveShot(page, `${shotPrefix}-light.png`);
 
     // 2. Capture 1440x900 Dark screenshot
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await saveShot(page, "b184-3d-dark.png");
+    await saveShot(page, `${shotPrefix}-dark.png`);
 
     // 3. Select Builder identity -> opens Support Drawer showing Feeds -> & <- Supported by + capture Selected screenshot
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
@@ -191,10 +193,12 @@ test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities
     await builderCard.getByRole("button", { name: new RegExp(specs[2].name) }).first().click();
     const drawer = ids.getByTestId("identity-support-drawer");
     await expect(drawer).toBeVisible();
+    await expect(ids.getByTestId("orrery-legend")).toBeVisible();
+    await expect(drawer.getByTestId("identity-alignment-status")).toContainText("Active ·");
     await expect(drawer).toContainText("Feeds →");
     await expect(drawer).toContainText("← Supported by");
     await page.waitForTimeout(200);
-    await saveShot(page, "b184-3d-selected.png");
+    await saveShot(page, `${shotPrefix}-selected.png`);
 
     // Test adding a custom support link + editing + removing + Reset defaults inside Support Drawer
     const addLinkBtn = drawer.getByRole("button", { name: /Add support link/i });
@@ -214,13 +218,14 @@ test("3D Identity Support Graph (default) + List toggle, 4+ unlimited identities
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(220);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    if ((process.env.B184_SHOTS ?? process.env.B182_SHOTS)?.trim()) {
-      const dir = (process.env.B184_SHOTS ?? process.env.B182_SHOTS)!.trim();
+    if ((process.env.B186_SHOTS ?? process.env.B184_SHOTS ?? process.env.B182_SHOTS)?.trim()) {
+      const dir = (process.env.B186_SHOTS ?? process.env.B184_SHOTS ?? process.env.B182_SHOTS)!.trim();
+      const mobileName = process.env.B186_SHOTS ? "b186-orrery-mobile.png" : "b184-mobile.png";
       await mkdir(dir, { recursive: true });
       const idsTop = await ids.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
       await page.evaluate((y) => window.scrollTo(0, Math.max(0, y - 64)), idsTop);
       await page.waitForTimeout(140);
-      await page.screenshot({ path: join(dir, "b184-mobile.png") });
+      await page.screenshot({ path: join(dir, mobileName) });
       await page.evaluate(() => window.scrollTo(0, 0));
     }
 
