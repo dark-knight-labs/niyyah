@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_MATRIX_VARIANT,
   MATRIX_DENSITY_KEY,
+  MATRIX_VARIANTS,
+  MATRIX_VARIANT_KEY,
+  MATRIX_VARIANT_OPTIONS,
   defaultRailTab,
   matrixRowKey,
   matrixRows,
   parseMatrixDensity,
+  parseMatrixVariant,
   pickRowKey,
   primaryRowGoal,
+  resolveMatrixVariant,
   revealRowKey,
   rowHiddenDepth,
   rowQuarterTabs,
@@ -48,6 +54,55 @@ describe("B-190 density persistence & negative controls", () => {
     expect(parseMatrixDensity("expanded")).toBe("compact");
     expect(parseMatrixDensity("true")).toBe("compact");
     expect(parseMatrixDensity("full")).toBe("full");
+  });
+});
+
+describe("B-190 dual-variant layout preference & URL override", () => {
+  it("parses valid variants and short aliases, falling back to accordion default on bogus values", () => {
+    expect(MATRIX_VARIANT_KEY).toBe("niy-plan-matrix-variant-v1");
+    expect(DEFAULT_MATRIX_VARIANT).toBe("accordion");
+    expect(parseMatrixVariant(null)).toBe("accordion");
+    expect(parseMatrixVariant(undefined)).toBe("accordion");
+    expect(parseMatrixVariant("")).toBe("accordion");
+    expect(parseMatrixVariant("accordion")).toBe("accordion");
+    expect(parseMatrixVariant("a")).toBe("accordion");
+    expect(parseMatrixVariant("A")).toBe("accordion");
+    expect(parseMatrixVariant("stream-groups")).toBe("stream-groups");
+    expect(parseMatrixVariant("d")).toBe("stream-groups");
+    expect(parseMatrixVariant("D")).toBe("stream-groups");
+    expect(parseMatrixVariant("  stream-groups  ")).toBe("stream-groups");
+    // Negative controls: unknown variants always default to accordion
+    expect(parseMatrixVariant("b")).toBe("accordion");
+    expect(parseMatrixVariant("c")).toBe("accordion");
+    expect(parseMatrixVariant("cards")).toBe("accordion");
+    expect(parseMatrixVariant("full")).toBe("accordion");
+  });
+
+  it("resolves explicit ?variant=a|d overrides read-only without dropping stored preference on invalid params", () => {
+    // Explicit URL override wins over stored value
+    expect(resolveMatrixVariant("accordion", "d")).toBe("stream-groups");
+    expect(resolveMatrixVariant("accordion", "stream-groups")).toBe("stream-groups");
+    expect(resolveMatrixVariant("stream-groups", "a")).toBe("accordion");
+    expect(resolveMatrixVariant("stream-groups", "accordion")).toBe("accordion");
+    // Missing or invalid URL param preserves stored preference
+    expect(resolveMatrixVariant("stream-groups", null)).toBe("stream-groups");
+    expect(resolveMatrixVariant("stream-groups", undefined)).toBe("stream-groups");
+    expect(resolveMatrixVariant("stream-groups", "")).toBe("stream-groups");
+    expect(resolveMatrixVariant("stream-groups", "b")).toBe("stream-groups");
+    expect(resolveMatrixVariant("stream-groups", "invalid")).toBe("stream-groups");
+    expect(resolveMatrixVariant("accordion", "invalid")).toBe("accordion");
+  });
+
+  it("exposes MATRIX_VARIANT_OPTIONS covering every MatrixVariant with Row accordion first and clean copy", () => {
+    expect(MATRIX_VARIANT_OPTIONS.map((o) => o.id)).toEqual([...MATRIX_VARIANTS]);
+    expect(MATRIX_VARIANT_OPTIONS[0].id).toBe("accordion");
+    expect(MATRIX_VARIANT_OPTIONS[0].label).toBe("Row accordion");
+    expect(MATRIX_VARIANT_OPTIONS[1].id).toBe("stream-groups");
+    expect(MATRIX_VARIANT_OPTIONS[1].label).toBe("Stream groups");
+    for (const opt of MATRIX_VARIANT_OPTIONS) {
+      expect(opt.hint.trim().length).toBeGreaterThan(0);
+      expect(opt.hint).not.toMatch(/\bOverview\b|\bLater\b/i);
+    }
   });
 });
 

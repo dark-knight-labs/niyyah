@@ -171,6 +171,33 @@ export function parseMatrixDensity(raw: string | null | undefined): MatrixDensit
   return raw === "full" ? "full" : "compact";
 }
 
+/** B-190: persisted layout variant for the compact /plan Matrix ("accordion" Variant A default vs "stream-groups" Variant D). */
+export const MATRIX_VARIANT_KEY = "niy-plan-matrix-variant-v1";
+export const MATRIX_VARIANTS = ["accordion", "stream-groups"] as const;
+export type MatrixVariant = (typeof MATRIX_VARIANTS)[number];
+export const DEFAULT_MATRIX_VARIANT: MatrixVariant = "accordion";
+
+export const MATRIX_VARIANT_OPTIONS: readonly { id: MatrixVariant; label: string; hint: string }[] = [
+  { id: "accordion", label: "Row accordion", hint: "6-column grid with stream rail and aligned inline drawer" },
+  { id: "stream-groups", label: "Stream groups", hint: "Horizontal stream headers with tabbed quarter workspace" },
+];
+
+/** Parse a stored or raw matrix layout variant; supports short aliases ("a", "d") and falls back to "accordion". */
+export function parseMatrixVariant(raw: string | null | undefined): MatrixVariant {
+  const v = raw?.trim().toLowerCase();
+  if (v === "stream-groups" || v === "d") return "stream-groups";
+  if (v === "accordion" || v === "a") return "accordion";
+  return DEFAULT_MATRIX_VARIANT;
+}
+
+/** Resolve effective matrix variant: explicit valid URL `?variant=a|d|accordion|stream-groups` overrides stored preference read-only. */
+export function resolveMatrixVariant(stored: MatrixVariant, urlParam: string | null | undefined): MatrixVariant {
+  const v = urlParam?.trim().toLowerCase();
+  if (v === "stream-groups" || v === "d") return "stream-groups";
+  if (v === "accordion" || v === "a") return "accordion";
+  return stored;
+}
+
 /** Stable key identifying a single row within the Matrix (product slug, "none" for stream-level, or "stream" for productless). */
 export const matrixRowKey = (streamId: string, slug: string | null): string => `${streamId}:${slug ?? "stream"}`;
 
