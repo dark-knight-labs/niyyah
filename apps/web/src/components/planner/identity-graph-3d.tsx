@@ -25,22 +25,24 @@ import {
   MIN_PITCH,
   MIN_ZOOM,
   NORTH_STAR_ID,
+  PARTICLE_COUNT_DESKTOP,
+  PARTICLE_COUNT_MOBILE,
+  PARTICLE_LINK_DIST,
+  createParticleField,
   buildIdentityGraph,
   clamp,
-  computeArcControlPoint,
   edgeKey,
   hasCustomSupportPrefs,
   hitTestNode,
   loadSupportPrefs,
-  orbitPointAtAngle,
   orbitPositionAt,
   placeLabelRect,
   projectPoint3D,
+  projectXYZInto,
   roleNodeId,
-  sampleBezier3D,
-  sampleOrbitTrack3D,
   saveSupportPrefs,
   sortByDepthDesc,
+  stepParticleField,
   type Camera3D,
   type GraphNode3D,
   type HitTarget,
@@ -48,7 +50,7 @@ import {
   type SupportEdge,
   type SupportGraphPrefs,
 } from "@/lib/identity-graph-3d";
-import { IDENTITY_COLORS, roleAccentColor, streamTelemetry } from "@/lib/onething";
+import { roleAccentColor, streamTelemetry } from "@/lib/onething";
 import type { StreamMeta } from "@/lib/streams";
 import type { PipelinesData, QuarterData } from "@/lib/vault-types";
 import {
@@ -73,115 +75,44 @@ interface Props {
   onMoveRole: (roleId: number, direction: "up" | "down") => Promise<boolean>;
 }
 
-interface BodyColors {
-  mid: string;
-  /** Solid matte fill for North Star & Active ("doing") planetary bodies. */
-  activeFill: string;
-  activeInk: string;
-  activeInnerRing: string;
-  /** Dignified hollow/outline surface for Quiet ("not active yet") planetary bodies. */
-  quietFill: string;
-  quietFillActive: string;
-  quietRim: string;
-  quietOrbitTrack: string;
-  rim: string;
-  innerRing: string;
-  saturnRing: string;
-  pillBorder: string;
-  stepInk: string;
-  ink: string;
-}
-
 interface CanvasPalette {
-  isDark: boolean;
   background: string;
   surface: string;
-  muted: string;
   foreground: string;
   mutedForeground: string;
-  border: string;
-  rule: string;
-  accent: string;
-  accentFg: string;
-  gridLine: string;
-  gridTick: string;
-  starDot: string;
-  ringSoft: string;
-  ringAccent: string;
-  pillBg: string;
-  edgePillBg: string;
   fontSans: string;
   fontSerif: string;
-  fontMono: string;
-  bodies: Map<string, BodyColors>;
 }
 
-/** Deterministic flat star-chart coordinate dots & fiducial crosses (zero glow, pure star-chart plate). */
-const STAR_CHART_MARKS: readonly { u: number; v: number; kind: "dot" | "cross"; size: number }[] = (() => {
-  const marks: { u: number; v: number; kind: "dot" | "cross"; size: number }[] = [];
-  let seed = 18641;
-  const next = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < 42; i++) {
-    const u = 0.04 + next() * 0.92;
-    const v = 0.13 + next() * 0.82;
-    // Keep central North Star zone clear of background clutter.
-    if (Math.hypot(u - 0.5, v - 0.49) < 0.16) continue;
-    const kind = i % 7 === 0 ? "cross" : "dot";
-    const size = kind === "cross" ? 3 : next() > 0.65 ? 1.5 : 1;
-    marks.push({ u, v, kind, size });
-  }
-  return marks;
-})();
+/** Max hairline links stored per frame (preallocated). */
+const MAX_LINKS = PARTICLE_COUNT_DESKTOP * 6;
+/** Alpha buckets so proximity links batch into a handful of strokes per frame. */
+const LINK_BUCKETS = 6;
+/** World-space reach of the faint tethers that stitch each node into the ambient mesh. */
+const TETHER_DIST = 1.25;
+const MAX_TETHERS_PER_NODE = 4;
 
-/** Deterministic 0..1 animation phase from string id so directional pulses glide organically. */
-function hashPhase(id: string): number {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) {
-    h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  }
-  return (h % 997) / 997;
-}
-
-/** Measure perceptual luminance (0..1) of any resolved CSS color via a 1x1 canvas pixel readback (zero raw color literals). */
-function colorLuminance(probeCtx: CanvasRenderingContext2D | null, cssColor: string): number {
-  if (!probeCtx || !cssColor) return 0.5;
-  try {
-    probeCtx.clearRect(0, 0, 1, 1);
-    probeCtx.fillStyle = cssColor;
-    probeCtx.fillRect(0, 0, 1, 1);
-    const data = probeCtx.getImageData(0, 0, 1, 1).data;
-    return (0.299 * data[0] + 0.587 * data[1] + 0.114 * data[2]) / 255;
-  } catch {
-    return 0.5;
-  }
-}
-
-/** Resolve any CSS color expression (including `var(...)` and `color-mix(...)`) using a hidden DOM probe element. */
+/** Resolve any CSS color expression (including `var(...)`) using a hidden DOM probe element. */
 function resolveCssColor(probe: HTMLElement, expr: string): string {
   probe.style.color = "";
   probe.style.color = expr;
   return getComputedStyle(probe).color;
 }
 
-function drawRoundedRect(
+/** Borderless text with a soft background-colored knockout halo so it stays legible over hairlines. */
+function drawHaloText(
   ctx: CanvasRenderingContext2D,
+  text: string,
   x: number,
   y: number,
-  w: number,
-  h: number,
-  radius: number,
+  ink: string,
+  halo: string,
 ): void {
-  const r = Math.min(radius, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+  ctx.strokeStyle = halo;
+  ctx.lineWidth = 3.5;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = ink;
+  ctx.fillText(text, x, y);
 }
 
 /** Wrap text cleanly into at most `maxLines` fitting within `maxWidth`, ellipsizing the final line if needed. */
@@ -235,24 +166,6 @@ function wrapTextLines(
   return lines.slice(0, maxLines);
 }
 
-/** Draw a crisp geometric 4-point North Star emblem inside the central apex orb. */
-function drawNorthStarEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, fill: string): void {
-  ctx.save();
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const angle = (i * Math.PI) / 4 - Math.PI / 2;
-    const r = i % 2 === 0 ? size : size * 0.34;
-    const px = cx + Math.cos(angle) * r;
-    const py = cy + Math.sin(angle) * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
 export function IdentityGraph3D({
   roles,
   quarter,
@@ -267,7 +180,6 @@ export function IdentityGraph3D({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const probeRef = useRef<HTMLSpanElement | null>(null);
-  const lumCanvasRef = useRef<CanvasRenderingContext2D | null>(null);
 
   const [prefs, setPrefs] = useState<SupportGraphPrefs>(() => loadSupportPrefs());
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -307,6 +219,8 @@ export function IdentityGraph3D({
   const cameraRef = useRef<Camera3D>({ ...DEFAULT_CAMERA });
   const targetCameraRef = useRef<Camera3D>({ ...DEFAULT_CAMERA });
   const velocityRef = useRef<{ yaw: number; pitch: number }>({ yaw: 0, pitch: 0 });
+  const parallaxRef = useRef<{ yaw: number; pitch: number }>({ yaw: 0, pitch: 0 });
+  const parallaxTargetRef = useRef<{ yaw: number; pitch: number }>({ yaw: 0, pitch: 0 });
   const simTimeRef = useRef(0);
   const orbitSpeedScaleRef = useRef(1);
   const canvasHoveredRef = useRef(false);
@@ -345,116 +259,16 @@ export function IdentityGraph3D({
     const container = containerRef.current;
     const probe = probeRef.current;
     if (!container || !probe) return null;
-
-    if (!lumCanvasRef.current) {
-      const off = document.createElement("canvas");
-      off.width = 1;
-      off.height = 1;
-      lumCanvasRef.current = off.getContext("2d", { willReadFrequently: true });
-    }
-    const lumCtx = lumCanvasRef.current;
     const style = getComputedStyle(container);
     const css = (expr: string) => resolveCssColor(probe, expr);
-
-    const background = css("var(--background)");
-    const surface = css("var(--surface)");
-    const muted = css("var(--muted)");
-    const foreground = css("var(--foreground)");
-    const mutedForeground = css("var(--muted-foreground)");
-    const border = css("var(--border)");
-    const rule = css("var(--rule)");
-    const accent = css("var(--accent)");
-    const accentFg = css("var(--accent-fg)");
-    const isDark = colorLuminance(lumCtx, surface) < 0.45;
-
-    const buildBodyColors = (colorVar: string): BodyColors => {
-      const mid = css(colorVar);
-      const isNorthStar = colorVar === "var(--accent)";
-      const activeFill = isNorthStar
-        ? mid
-        : css(`color-mix(in srgb, ${colorVar} ${isDark ? 82 : 88}%, var(--surface))`);
-      const activeLum = colorLuminance(lumCtx, activeFill);
-      const useDarkInkOnActive = activeLum > 0.5;
-      const activeInk = isNorthStar
-        ? accentFg
-        : useDarkInkOnActive
-          ? isDark
-            ? background
-            : foreground
-          : isDark
-            ? foreground
-            : surface;
-      const activeInkVar = isNorthStar
-        ? "var(--accent-fg)"
-        : useDarkInkOnActive
-          ? isDark
-            ? "var(--background)"
-            : "var(--foreground)"
-          : isDark
-            ? "var(--foreground)"
-            : "var(--surface)";
-      const activeInnerRing = css(`color-mix(in srgb, ${activeInkVar} ${isDark ? 34 : 30}%, transparent)`);
-      const quietFill = css(`color-mix(in srgb, ${colorVar} ${isDark ? 7 : 5}%, var(--background))`);
-      const quietFillActive = css(`color-mix(in srgb, ${colorVar} ${isDark ? 16 : 11}%, var(--surface))`);
-      const quietRim = css(`color-mix(in srgb, ${colorVar} ${isDark ? 68 : 62}%, var(--rule))`);
-      const quietOrbitTrack = css(`color-mix(in srgb, ${colorVar} ${isDark ? 36 : 32}%, var(--rule))`);
-      const rim = isNorthStar
-        ? css("color-mix(in srgb, var(--accent) 80%, var(--foreground))")
-        : mid;
-      const innerRing = css(`color-mix(in srgb, ${colorVar} ${isDark ? 36 : 28}%, transparent)`);
-      const saturnRing = css(`color-mix(in srgb, ${colorVar} ${isDark ? 70 : 62}%, var(--border))`);
-      const pillBorder = css(`color-mix(in srgb, ${colorVar} ${isDark ? 56 : 48}%, var(--border))`);
-      const stepInk = isDark
-        ? mid
-        : css(`color-mix(in srgb, ${colorVar} 82%, var(--foreground))`);
-      const ink = isNorthStar ? accentFg : foreground;
-      return {
-        mid,
-        activeFill,
-        activeInk,
-        activeInnerRing,
-        quietFill,
-        quietFillActive,
-        quietRim,
-        quietOrbitTrack,
-        rim,
-        innerRing,
-        saturnRing,
-        pillBorder,
-        stepInk,
-        ink,
-      };
-    };
-
-    const bodies = new Map<string, BodyColors>();
-    const colorVars = new Set<string>(["var(--accent)", ...IDENTITY_COLORS.map((k) => `var(--stream-${k})`)]);
-    for (const node of nodesRef.current) colorVars.add(node.colorVar);
-    for (const cv of colorVars) bodies.set(cv, buildBodyColors(cv));
-
     const palette: CanvasPalette = {
-      isDark,
-      background,
-      surface,
-      muted,
-      foreground,
-      mutedForeground,
-      border,
-      rule,
-      accent,
-      accentFg,
-      gridLine: css(`color-mix(in srgb, var(--rule) ${isDark ? 44 : 48}%, transparent)`),
-      gridTick: css(`color-mix(in srgb, var(--muted-foreground) ${isDark ? 48 : 44}%, transparent)`),
-      starDot: css(`color-mix(in srgb, var(--muted-foreground) ${isDark ? 36 : 30}%, transparent)`),
-      ringSoft: css(`color-mix(in srgb, var(--rule) ${isDark ? 52 : 58}%, transparent)`),
-      ringAccent: css(`color-mix(in srgb, var(--accent) ${isDark ? 50 : 40}%, transparent)`),
-      pillBg: css(`color-mix(in srgb, var(--surface) ${isDark ? 94 : 96}%, transparent)`),
-      edgePillBg: css(`color-mix(in srgb, var(--surface) ${isDark ? 92 : 95}%, transparent)`),
+      background: css("var(--background)"),
+      surface: css("var(--surface)"),
+      foreground: css("var(--foreground)"),
+      mutedForeground: css("var(--muted-foreground)"),
       fontSans: style.getPropertyValue("--font-sans").trim() || "system-ui, sans-serif",
       fontSerif: style.getPropertyValue("--font-serif").trim() || "Georgia, serif",
-      fontMono: style.getPropertyValue("--font-mono").trim() || "ui-monospace, monospace",
-      bodies,
     };
-
     paletteRef.current = palette;
     return palette;
   }, []);
@@ -481,6 +295,15 @@ export function IdentityGraph3D({
     let releaseVyaw = 0;
     let releaseVpitch = 0;
 
+    // Preallocated ambient particle field + scratch buffers (reused every frame).
+    const particles = createParticleField(PARTICLE_COUNT_DESKTOP);
+    const particleScreen = new Float32Array(PARTICLE_COUNT_DESKTOP * 4);
+    const particleVisible = new Uint8Array(PARTICLE_COUNT_DESKTOP);
+    const linkA = new Uint16Array(MAX_LINKS);
+    const linkB = new Uint16Array(MAX_LINKS);
+    const linkBucket = new Uint8Array(MAX_LINKS);
+    const drawCam: Camera3D = { ...DEFAULT_CAMERA };
+
     const reduceQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const schemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -490,7 +313,7 @@ export function IdentityGraph3D({
       canvas.dataset.animating = "false";
     };
 
-    const paint = (now: number) => {
+    const paint = () => {
       const pal = paletteRef.current ?? resolvePalette();
       if (!pal || width <= 0 || height <= 0) return;
 
@@ -503,15 +326,21 @@ export function IdentityGraph3D({
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const cam = cameraRef.current;
+      // Draw camera = orbit camera + gentle pointer parallax (data-yaw/pitch keep reporting the orbit camera).
+      const baseCam = cameraRef.current;
+      const par = parallaxRef.current;
+      drawCam.yaw = baseCam.yaw + par.yaw;
+      drawCam.pitch = clamp(baseCam.pitch + par.pitch, MIN_PITCH, MAX_PITCH);
+      drawCam.zoom = baseCam.zoom;
+      drawCam.distance = baseCam.distance;
+      const cam = drawCam;
+
       const simTime = simTimeRef.current;
       const currentNodes = nodesRef.current;
       const currentEdges = edgesRef.current;
       const focusId = hoveredRef.current ?? selectedRef.current;
       const compactScreen = width < 560;
-      const radiusFactor = compactScreen ? 0.66 : 1;
 
-      // Precompute connected node set for spotlight mode.
       const spotlightNodes = new Set<string>();
       if (focusId) {
         spotlightNodes.add(focusId);
@@ -523,796 +352,407 @@ export function IdentityGraph3D({
         }
       }
 
-      // 1. Clean flat star-chart plate backdrop (zero gradients, zero radial washes).
+      // 1. Flat paper/ink surface.
       ctx.fillStyle = pal.background;
       ctx.fillRect(0, 0, width, height);
 
-      // Subtle flat celestial star & fiducial coordinate marks.
-      ctx.save();
-      ctx.fillStyle = pal.starDot;
-      ctx.strokeStyle = pal.starDot;
-      ctx.lineWidth = 0.75;
-      for (const mark of STAR_CHART_MARKS) {
-        const mx = mark.u * width;
-        const my = mark.v * height;
-        if (mark.kind === "dot") {
-          ctx.fillRect(mx - mark.size / 2, my - mark.size / 2, mark.size, mark.size);
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(mx - mark.size, my);
-          ctx.lineTo(mx + mark.size, my);
-          ctx.moveTo(mx, my - mark.size);
-          ctx.lineTo(mx, my + mark.size);
-          ctx.stroke();
+      // 2. Ambient particle field: project into preallocated buffers (zero per-frame allocations).
+      const count = compactScreen ? PARTICLE_COUNT_MOBILE : PARTICLE_COUNT_DESKTOP;
+      const pos = particles.positions;
+      for (let i = 0; i < count; i++) {
+        particleVisible[i] = projectXYZInto(
+          particleScreen,
+          i * 4,
+          pos[i * 3],
+          pos[i * 3 + 1],
+          pos[i * 3 + 2],
+          cam,
+          width,
+          height,
+        )
+          ? 1
+          : 0;
+      }
+
+      // 2a. Straight hairline proximity links, alpha fading with 3D distance (batched into alpha buckets).
+      const maxD2 = PARTICLE_LINK_DIST * PARTICLE_LINK_DIST;
+      let linkCount = 0;
+      for (let i = 0; i < count && linkCount < MAX_LINKS; i++) {
+        if (!particleVisible[i]) continue;
+        const ix = pos[i * 3];
+        const iy = pos[i * 3 + 1];
+        const iz = pos[i * 3 + 2];
+        for (let j = i + 1; j < count && linkCount < MAX_LINKS; j++) {
+          if (!particleVisible[j]) continue;
+          const dx = ix - pos[j * 3];
+          const dy = iy - pos[j * 3 + 1];
+          const dz = iz - pos[j * 3 + 2];
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 >= maxD2) continue;
+          const fade = 1 - Math.sqrt(d2) / PARTICLE_LINK_DIST;
+          linkA[linkCount] = i;
+          linkB[linkCount] = j;
+          linkBucket[linkCount] = Math.min(LINK_BUCKETS - 1, Math.floor(fade * LINK_BUCKETS));
+          linkCount++;
         }
       }
-      ctx.restore();
-
-      // 2. Crisp 3D Polar / Ecliptic Reference Grid on the y = 0 ecliptic plane + cardinal ticks (0°/90°/180°/270°).
-      const eclipticRadii = [0.92, 1.5, 2.08];
-      for (let rIdx = 0; rIdx < eclipticRadii.length; rIdx++) {
-        const r = eclipticRadii[rIdx];
-        ctx.save();
-        ctx.strokeStyle = pal.gridLine;
-        ctx.lineWidth = 0.75;
-        if (rIdx === eclipticRadii.length - 1) ctx.setLineDash([3, 5]);
+      ctx.strokeStyle = pal.foreground;
+      ctx.lineWidth = 0.7;
+      for (let b = 0; b < LINK_BUCKETS; b++) {
+        ctx.globalAlpha = ((b + 0.5) / LINK_BUCKETS) * 0.13;
         ctx.beginPath();
-        let started = false;
-        for (let i = 0; i <= 96; i++) {
-          const a = (i / 96) * Math.PI * 2;
-          const pt = projectPoint3D({ x: Math.cos(a) * r, y: 0, z: Math.sin(a) * r }, cam, width, height);
-          if (!pt.visible) {
-            started = false;
-            continue;
-          }
-          if (started) ctx.lineTo(pt.x, pt.y);
-          else ctx.moveTo(pt.x, pt.y);
-          started = true;
+        for (let l = 0; l < linkCount; l++) {
+          if (linkBucket[l] !== b) continue;
+          const a = linkA[l] * 4;
+          const c = linkB[l] * 4;
+          ctx.moveTo(particleScreen[a], particleScreen[a + 1]);
+          ctx.lineTo(particleScreen[c], particleScreen[c + 1]);
         }
         ctx.stroke();
-        ctx.restore();
       }
 
-      // Subtle ecliptic cardinal crosshair axes & 0°/90°/180°/270° ticks.
-      const outerRefR = 2.08;
-      const cardinalAxes: readonly { angle: number; label: string }[] = [
-        { angle: 0, label: "0°" },
-        { angle: Math.PI / 2, label: "90°" },
-        { angle: Math.PI, label: "180°" },
-        { angle: (Math.PI * 3) / 2, label: "270°" },
-      ];
-      ctx.save();
-      ctx.strokeStyle = pal.gridLine;
-      ctx.lineWidth = 0.75;
-      for (const pair of [
-        [0, Math.PI],
-        [Math.PI / 2, (Math.PI * 3) / 2],
-      ] as const) {
-        const pA = projectPoint3D({ x: Math.cos(pair[0]) * outerRefR, y: 0, z: Math.sin(pair[0]) * outerRefR }, cam, width, height);
-        const pB = projectPoint3D({ x: Math.cos(pair[1]) * outerRefR, y: 0, z: Math.sin(pair[1]) * outerRefR }, cam, width, height);
-        if (pA.visible && pB.visible) {
-          ctx.beginPath();
-          ctx.moveTo(pA.x, pA.y);
-          ctx.lineTo(pB.x, pB.y);
-          ctx.stroke();
-        }
-      }
-      ctx.strokeStyle = pal.gridTick;
-      ctx.fillStyle = pal.gridTick;
-      ctx.font = `500 8.5px ${pal.fontMono}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      for (const axis of cardinalAxes) {
-        const innerTick = projectPoint3D({ x: Math.cos(axis.angle) * (outerRefR - 0.08), y: 0, z: Math.sin(axis.angle) * (outerRefR - 0.08) }, cam, width, height);
-        const outerTick = projectPoint3D({ x: Math.cos(axis.angle) * (outerRefR + 0.08), y: 0, z: Math.sin(axis.angle) * (outerRefR + 0.08) }, cam, width, height);
-        if (innerTick.visible && outerTick.visible) {
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(innerTick.x, innerTick.y);
-          ctx.lineTo(outerTick.x, outerTick.y);
-          ctx.stroke();
-        }
-        if (!compactScreen) {
-          const lblPt = projectPoint3D({ x: Math.cos(axis.angle) * (outerRefR + 0.2), y: 0, z: Math.sin(axis.angle) * (outerRefR + 0.2) }, cam, width, height);
-          if (lblPt.visible && lblPt.x > 16 && lblPt.x < width - 16 && lblPt.y > 42 && lblPt.y < height - 14) {
-            ctx.fillText(axis.label, lblPt.x, lblPt.y);
-          }
-        }
-      }
-      ctx.restore();
-
-      // 2b. Draw each Identity's distinct 3D inclined elliptical orbital track:
-      // Active ("what I do") -> crisp SOLID track; Quiet ("what I don't") -> delicate DASHED track.
-      for (const node of currentNodes) {
-        if (!node.orbit) continue;
-        const bodyColors = pal.bodies.get(node.colorVar) ?? pal.bodies.get("var(--accent)")!;
-        const isDoing = node.activityStatus === "active";
-        const isActiveTrack = node.id === selectedRef.current || node.id === hoveredRef.current;
-        const isDimmedTrack = focusId !== null && !spotlightNodes.has(node.id);
-        const track3D = sampleOrbitTrack3D(node.orbit, 96);
-
-        ctx.save();
-        ctx.strokeStyle = isActiveTrack || isDoing ? bodyColors.mid : bodyColors.quietOrbitTrack;
-        ctx.lineWidth = isActiveTrack ? (isDoing ? 1.8 : 1.4) : isDoing ? 1.35 : 0.95;
-        ctx.globalAlpha = isDimmedTrack
-          ? 0.16
-          : isActiveTrack
-            ? 0.94
-            : isDoing
-              ? pal.isDark ? 0.84 : 0.8
-              : pal.isDark ? 0.56 : 0.62;
-        if (!isDoing) {
-          ctx.setLineDash([5, 5]);
-        }
-
+      // 2b. Fine monochrome points (near points slightly stronger than far ones).
+      ctx.fillStyle = pal.foreground;
+      for (let pass = 0; pass < 2; pass++) {
+        ctx.globalAlpha = pass === 0 ? 0.34 : 0.62;
         ctx.beginPath();
-        let started = false;
-        for (const p3 of track3D) {
-          const p2 = projectPoint3D(p3, cam, width, height);
-          if (!p2.visible) {
-            started = false;
-            continue;
-          }
-          if (started) ctx.lineTo(p2.x, p2.y);
-          else ctx.moveTo(p2.x, p2.y);
-          started = true;
+        for (let i = 0; i < count; i++) {
+          if (!particleVisible[i]) continue;
+          const s = particleScreen[i * 4 + 3];
+          if ((s >= 1) !== (pass === 1)) continue;
+          const px = particleScreen[i * 4];
+          const py = particleScreen[i * 4 + 1];
+          const r = clamp(1.05 * s, 0.6, 1.7);
+          ctx.moveTo(px + r, py);
+          ctx.arc(px, py, r, 0, Math.PI * 2);
         }
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Orbital apsis node ticks (periapsis 0 and apoapsis π): solid dot on Active orbits, open ring on Quiet orbits.
-        for (const nodeAngle of [0, Math.PI]) {
-          const np = projectPoint3D(orbitPointAtAngle(node.orbit, nodeAngle), cam, width, height);
-          if (!np.visible) continue;
-          ctx.beginPath();
-          ctx.arc(np.x, np.y, isActiveTrack ? 2.5 : isDoing ? 2.1 : 1.9, 0, Math.PI * 2);
-          if (isDoing) {
-            ctx.fillStyle = bodyColors.mid;
-            ctx.fill();
-          } else {
-            ctx.fillStyle = pal.background;
-            ctx.fill();
-            ctx.strokeStyle = isActiveTrack ? bodyColors.mid : bodyColors.quietRim;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
-        }
-
-        // Crisp directional chevron slightly ahead of the body along its track showing counter-orbiting motion (+1/-1).
-        const currentAnomaly = node.orbit.initialPhase + node.orbit.direction * node.orbit.angularSpeed * simTime;
-        const leadA = currentAnomaly + node.orbit.direction * 0.34;
-        const tailA = leadA - node.orbit.direction * 0.09;
-        const leadP = projectPoint3D(orbitPointAtAngle(node.orbit, leadA), cam, width, height);
-        const tailP = projectPoint3D(orbitPointAtAngle(node.orbit, tailA), cam, width, height);
-        if (leadP.visible && tailP.visible) {
-          const dirAngle = Math.atan2(leadP.y - tailP.y, leadP.x - tailP.x);
-          const chevLen = isActiveTrack ? 6.5 : isDoing ? 5.8 : 4.8;
-          ctx.strokeStyle = isActiveTrack || isDoing ? bodyColors.mid : bodyColors.quietRim;
-          ctx.lineWidth = isActiveTrack ? 1.55 : isDoing ? 1.3 : 1;
-          ctx.beginPath();
-          ctx.moveTo(
-            leadP.x - Math.cos(dirAngle - 0.55) * chevLen,
-            leadP.y - Math.sin(dirAngle - 0.55) * chevLen,
-          );
-          ctx.lineTo(leadP.x, leadP.y);
-          ctx.lineTo(
-            leadP.x - Math.cos(dirAngle + 0.55) * chevLen,
-            leadP.y - Math.sin(dirAngle + 0.55) * chevLen,
-          );
-          ctx.stroke();
-        }
-        ctx.restore();
+        ctx.fill();
       }
+      ctx.globalAlpha = 1;
 
-      // Project all bodies at their live counter-orbiting 3D positions.
+      // 3. Project constellation nodes at their live slow-orbit 3D positions.
       const projectedNodes = currentNodes
         .map((node) => {
           const livePos = node.orbit ? orbitPositionAt(node.orbit, simTime) : node.pos;
           const proj = projectPoint3D(livePos, cam, width, height);
-          const radius = clamp(
-            node.baseRadius * radiusFactor * clamp(proj.scale, 0.78, 1.24),
-            node.kind === "north-star" ? 34 : 24,
-            node.kind === "north-star" ? 58 : 48,
-          );
+          const isStar = node.kind === "north-star";
+          const isActiveRole = node.activityStatus === "active";
+          const radius = isStar
+            ? clamp(8 * proj.scale, 6.5, 9.5)
+            : isActiveRole
+              ? clamp(5.5 * proj.scale, 4.5, 7)
+              : clamp(4.5 * proj.scale, 3.8, 5.6);
           return { node, livePos, ...proj, radius };
         })
         .filter((item) => item.visible);
-
       const nodeById = new Map(projectedNodes.map((n) => [n.node.id, n]));
-      const bidirectionalPairs = new Set<string>();
-      for (const e of currentEdges) {
-        if (currentEdges.some((other) => other.fromId === e.toId && other.toId === e.fromId)) {
-          bidirectionalPairs.add(edgeKey(e.fromId, e.toId));
+
+      // 3a. Faint tethers stitching each node into the ambient mesh.
+      ctx.strokeStyle = pal.foreground;
+      ctx.lineWidth = 0.6;
+      ctx.globalAlpha = 0.08;
+      ctx.beginPath();
+      const tetherD2 = TETHER_DIST * TETHER_DIST;
+      for (const item of projectedNodes) {
+        let tethers = 0;
+        for (let i = 0; i < count && tethers < MAX_TETHERS_PER_NODE; i++) {
+          if (!particleVisible[i]) continue;
+          const dx = pos[i * 3] - item.livePos.x;
+          const dy = pos[i * 3 + 1] - item.livePos.y;
+          const dz = pos[i * 3 + 2] - item.livePos.z;
+          if (dx * dx + dy * dy + dz * dz >= tetherD2) continue;
+          const px = particleScreen[i * 4];
+          const py = particleScreen[i * 4 + 1];
+          const len = Math.hypot(px - item.x, py - item.y);
+          const trim = item.radius + (item.node.kind === "north-star" ? 9 : 3);
+          if (len <= trim) continue;
+          ctx.moveTo(item.x + ((px - item.x) / len) * trim, item.y + ((py - item.y) / len) * trim);
+          ctx.lineTo(px, py);
+          tethers++;
         }
       }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
 
-      // 3. Draw Dynamic 3D Curved Support Arcs + Flat Arrowheads + Clean Solid Traveling Pips (zero gradients, zero glow).
+      // 4. Razor-straight support edges trimmed at each dot (never curved).
       interface EdgeLabelCandidate {
-        edge: SupportEdge;
+        text: string;
         x: number;
         y: number;
-        depth: number;
-        color: string;
-        prefix: string;
-        highlighted: boolean;
       }
       const edgeLabels: EdgeLabelCandidate[] = [];
+      const drawableEdges = currentEdges.flatMap((edge) => {
+        const from = nodeById.get(edge.fromId);
+        const to = nodeById.get(edge.toId);
+        if (!from || !to) return [];
+        return [{ edge, from, to, depth: (from.depth + to.depth) / 2 }];
+      });
 
-      const drawableEdges = currentEdges
-        .flatMap((edge) => {
-          const from = nodeById.get(edge.fromId);
-          const to = nodeById.get(edge.toId);
-          if (!from || !to) return [];
-          const isBi = bidirectionalPairs.has(edgeKey(edge.fromId, edge.toId));
-          const bowSign = isBi ? (edge.fromId < edge.toId ? 1 : -1) : 1;
-          const control = computeArcControlPoint(from.livePos, to.livePos, edge.kind, bowSign);
-          const points3D = sampleBezier3D(from.livePos, control, to.livePos, 26);
-          const points2D = points3D
-            .map((p) => projectPoint3D(p, cam, width, height))
-            .filter((p) => p.visible);
-          if (points2D.length < 4) return [];
-          const midPt = points2D[Math.floor(points2D.length / 2)];
-          return [{ edge, from, to, points2D, midPt, depth: midPt.depth }];
-        });
+      for (const { edge, from, to } of sortByDepthDesc(drawableEdges)) {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const len = Math.hypot(dx, dy);
+        const startTrim = from.radius + 6;
+        const endTrim = to.radius + 6;
+        if (len <= startTrim + endTrim + 2) continue;
+        const ux = dx / len;
+        const uy = dy / len;
+        const sx = from.x + ux * startTrim;
+        const sy = from.y + uy * startTrim;
+        const ex = to.x - ux * endTrim;
+        const ey = to.y - uy * endTrim;
 
-      const sortedEdges = sortByDepthDesc(drawableEdges);
-      const shouldPulse = !reduceQuery.matches && !pausedRef.current;
-
-      for (const item of sortedEdges) {
-        const { edge, from, to, points2D, midPt } = item;
         const isOutgoing = focusId !== null && edge.fromId === focusId;
         const isIncoming = focusId !== null && edge.toId === focusId;
         const isHighlighted = isOutgoing || isIncoming;
         const isDimmed = focusId !== null && !isHighlighted;
-
-        const fromColors = pal.bodies.get(from.node.colorVar) ?? pal.bodies.get("var(--accent)")!;
-        const toColors = pal.bodies.get(to.node.colorVar) ?? pal.bodies.get("var(--accent)")!;
-        const fromDoing = from.node.activityStatus === "active";
-
-        // Trim curve cleanly to the outer edge of source and target celestial bodies.
-        const startTrim = from.radius + (from.node.kind === "north-star" ? 15 : 6);
-        const endTrim = to.radius + (to.node.kind === "north-star" ? 18 : 10);
-        let startIdx = 0;
-        while (
-          startIdx < points2D.length - 2 &&
-          Math.hypot(points2D[startIdx].x - from.x, points2D[startIdx].y - from.y) < startTrim
-        ) {
-          startIdx++;
-        }
-        let endIdx = points2D.length - 1;
-        while (
-          endIdx > startIdx + 1 &&
-          Math.hypot(points2D[endIdx].x - to.x, points2D[endIdx].y - to.y) < endTrim
-        ) {
-          endIdx--;
-        }
-        const trimmed = points2D.slice(startIdx, endIdx + 1);
-        if (trimmed.length < 2) continue;
-
-        const lastPt = trimmed[trimmed.length - 1];
-        const prevPt = trimmed[trimmed.length - 2];
+        const fromQuiet = from.node.kind === "identity" && from.node.activityStatus !== "active";
 
         ctx.save();
-        ctx.strokeStyle = fromDoing || isHighlighted ? fromColors.mid : fromColors.quietRim;
+        ctx.strokeStyle = pal.foreground;
+        ctx.fillStyle = pal.foreground;
         ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-
         if (isHighlighted) {
-          ctx.globalAlpha = 0.94;
-          ctx.lineWidth = edge.kind === "north-star" ? (fromDoing ? 2.6 : 2.0) : 2.4;
-          if (!fromDoing && edge.kind === "north-star") ctx.setLineDash([5, 4]);
-        } else if (isDimmed) {
-          ctx.globalAlpha = 0.12;
-          ctx.lineWidth = 1;
-        } else if (edge.kind === "north-star") {
-          // Clear visual distinction: Active ("what I do") pulls into the North Star with a crisp SOLID vector;
-          // Quiet ("what I don't") keeps a calm, dignified DASHED inward vector.
-          if (fromDoing) {
-            ctx.globalAlpha = pal.isDark ? 0.88 : 0.84;
-            ctx.lineWidth = 2.15;
-          } else {
-            ctx.globalAlpha = pal.isDark ? 0.42 : 0.38;
-            ctx.lineWidth = 1.15;
-            ctx.setLineDash([4, 5]);
-          }
+          ctx.globalAlpha = 0.84;
+          ctx.lineWidth = 1.25;
         } else {
-          // Peer support arcs
-          ctx.globalAlpha = fromDoing ? (pal.isDark ? 0.68 : 0.62) : (pal.isDark ? 0.36 : 0.34);
-          ctx.lineWidth = fromDoing ? 1.65 : 1.15;
-          if (!fromDoing) ctx.setLineDash([4, 4]);
+          ctx.globalAlpha = fromQuiet ? 0.1 : 0.18;
+          ctx.lineWidth = 0.85;
+          if (fromQuiet) ctx.setLineDash([3, 4]);
+          if (isDimmed) ctx.globalAlpha *= 0.45;
         }
-
         ctx.beginPath();
-        ctx.moveTo(trimmed[0].x, trimmed[0].y);
-        for (let i = 1; i < trimmed.length; i++) {
-          ctx.lineTo(trimmed[i].x, trimmed[i].y);
-        }
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Clean flat directional arrowhead pointing smoothly into the target body.
-        const angle = Math.atan2(lastPt.y - prevPt.y, lastPt.x - prevPt.x);
-        const headLen = isHighlighted
-          ? 10
-          : edge.kind === "north-star"
-            ? fromDoing ? 9 : 6.5
-            : fromDoing ? 8 : 6.5;
-        const headHalf = headLen * 0.54;
-        ctx.fillStyle = isHighlighted || fromDoing ? fromColors.mid : edge.kind === "north-star" ? fromColors.quietRim : toColors.quietRim;
-        ctx.globalAlpha = isDimmed
-          ? 0.14
-          : isHighlighted
-            ? 0.96
-            : fromDoing
-              ? 0.9
-              : 0.48;
-        ctx.beginPath();
-        ctx.moveTo(lastPt.x + Math.cos(angle) * 2, lastPt.y + Math.sin(angle) * 2);
-        ctx.lineTo(
-          lastPt.x - Math.cos(angle) * headLen - Math.sin(angle) * headHalf,
-          lastPt.y - Math.sin(angle) * headLen + Math.cos(angle) * headHalf,
-        );
-        ctx.lineTo(
-          lastPt.x - Math.cos(angle) * headLen + Math.sin(angle) * headHalf,
-          lastPt.y - Math.sin(angle) * headLen - Math.cos(angle) * headHalf,
-        );
-        ctx.closePath();
-        ctx.fill();
-
-        // Crisp flat solid traveling pips along active / highlighted support arcs (zero glow, zero halo!).
-        if (shouldPulse && !isDimmed && (fromDoing || isHighlighted)) {
-          const duration = edge.kind === "peer" ? 3200 : 3600;
-          const phase = hashPhase(edge.id);
-          const pipCount = isHighlighted ? 2 : 1;
-          for (let p = 0; p < pipCount; p++) {
-            const t = (now / duration + phase + p * 0.5) % 1;
-            const fIdx = t * (trimmed.length - 1);
-            const lo = Math.floor(fIdx);
-            const hi = Math.min(trimmed.length - 1, lo + 1);
-            const frac = fIdx - lo;
-            const px = trimmed[lo].x + (trimmed[hi].x - trimmed[lo].x) * frac;
-            const py = trimmed[lo].y + (trimmed[hi].y - trimmed[lo].y) * frac;
-            const envelope = Math.sin(Math.PI * t);
-            if (envelope < 0.08) continue;
-            const rPip = isHighlighted ? 3.2 : edge.kind === "north-star" ? 2.8 : 2.4;
-
-            ctx.globalAlpha = Math.min(1, envelope * 1.4) * (isHighlighted ? 0.98 : 0.88);
-            ctx.fillStyle = fromColors.mid;
-            ctx.strokeStyle = pal.background;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.arc(px, py, rPip, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-          }
-        }
-        ctx.restore();
-
-        if (isHighlighted || (!focusId && ((edge.kind === "north-star" && fromDoing) || (edge.kind === "peer" && fromDoing)))) {
+        if (isHighlighted) {
+          const head = 5.5;
+          const half = head * 0.55;
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - ux * head - uy * half, ey - uy * head + ux * half);
+          ctx.lineTo(ex - ux * head + uy * half, ey - uy * head - ux * half);
+          ctx.closePath();
+          ctx.fill();
           edgeLabels.push({
-            edge,
-            x: midPt.x,
-            y: midPt.y,
-            depth: midPt.depth,
-            color: fromColors.mid,
-            prefix: isOutgoing ? "→ " : isIncoming ? "← " : "→ ",
-            highlighted: isHighlighted,
+            text: `${isOutgoing ? "→ " : "← "}${edge.reason}`,
+            x: (sx + ex) / 2,
+            y: (sy + ey) / 2,
           });
         }
+        ctx.restore();
       }
 
-      // 4. Painter's-algorithm Flat Matte Planetary Bodies + Central North Star + Super Objective Pills.
+      // 5. Constellation dots (painter's order, far to near).
       const sortedNodes = sortByDepthDesc(projectedNodes);
-      const placedRects: LabelRect[] = [];
-      const nextHits: (HitTarget & { pillRect?: LabelRect })[] = [];
+      for (const item of sortedNodes) {
+        const { node, x, y, radius } = item;
+        const isFocus = node.id === selectedRef.current || node.id === hoveredRef.current;
+        const isDimmed = focusId !== null && !spotlightNodes.has(node.id);
+        ctx.save();
+        ctx.globalAlpha = isDimmed ? 0.32 : 1;
+        if (node.kind === "north-star") {
+          ctx.fillStyle = pal.foreground;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = pal.foreground;
+          ctx.globalAlpha *= isFocus ? 0.7 : 0.32;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.arc(x, y, radius + 7, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (node.activityStatus === "active") {
+          ctx.fillStyle = pal.foreground;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = pal.background;
+          ctx.strokeStyle = pal.foreground;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        if (isFocus && node.kind !== "north-star") {
+          ctx.strokeStyle = pal.foreground;
+          ctx.globalAlpha = 0.7;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.arc(x, y, radius + 5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
-      // Reserve celestial body bounding boxes + top controls bar + bottom legend strip so NO pill overlaps them.
-      const bodyRects: LabelRect[] = [
-        ...sortedNodes.map((n) => ({
-          x: n.x - n.radius - (n.node.kind === "north-star" ? 12 : 5),
-          y: n.y - n.radius - (n.node.kind === "north-star" ? 12 : 5),
-          w: (n.radius + (n.node.kind === "north-star" ? 12 : 5)) * 2,
-          h: (n.radius + (n.node.kind === "north-star" ? 12 : 5)) * 2,
-        })),
+      // 6. Clean outside editorial labels with collision avoidance (North Star, then focus, then near-to-far).
+      const chromeRects: LabelRect[] = [
         { x: 0, y: 0, w: width, h: 40 },
         { x: 0, y: Math.max(0, height - 34), w: width, h: 34 },
       ];
+      const dotRects: LabelRect[] = projectedNodes.map((n) => ({
+        x: n.x - n.radius - 4,
+        y: n.y - n.radius - 4,
+        w: (n.radius + 4) * 2,
+        h: (n.radius + 4) * 2,
+      }));
+      const placedRects: LabelRect[] = [];
+      const labelRectById = new Map<string, LabelRect>();
       const rectsOverlap = (a: LabelRect, b: LabelRect) =>
-        a.x < b.x + b.w + 4 &&
-        a.x + a.w + 4 > b.x &&
-        a.y < b.y + b.h + 4 &&
-        a.y + a.h + 4 > b.y;
-      interface DeferredPill {
-        node: GraphNode3D;
-        colors: BodyColors;
-        isActive: boolean;
-        alpha: number;
-        rect: LabelRect;
-        objFont: string;
-        objLines: string[];
-        lineHeight: number;
-        metaText: string;
-      }
-      const deferredPills: DeferredPill[] = [];
+        a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 3 && a.y + a.h + 3 > b.y;
 
-      for (const item of sortedNodes) {
-        const { node, x, y, radius, depth } = item;
-        const colors = pal.bodies.get(node.colorVar) ?? pal.bodies.get("var(--accent)")!;
-        const isDoing = node.kind === "north-star" || node.activityStatus === "active";
-        const isActive = node.id === selectedRef.current || node.id === hoveredRef.current;
-        const isDimmed = focusId !== null && !spotlightNodes.has(node.id);
-        const alpha = isDimmed ? 0.28 : 1;
-        const hasPlanetaryRing = node.kind === "identity" && (Boolean(node.streamLabel) || isActive);
-        const planetRingTilt = (node.orbit?.inclination ?? -0.24) * 0.9;
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        // Back half of tilted Saturn-like planetary hairline ring (drawn behind the disk).
-        if (hasPlanetaryRing) {
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(planetRingTilt);
-          ctx.strokeStyle = isActive || isDoing ? colors.mid : colors.saturnRing;
-          ctx.lineWidth = isActive ? 1.4 : isDoing ? 1.2 : 0.95;
-          if (!isDoing && !isActive) ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, radius * 1.48, radius * 0.34, 0, Math.PI, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Central North Star: refined double concentric astrolabe rings + 4-point compass ticks.
-        if (node.kind === "north-star") {
-          ctx.save();
-          ctx.strokeStyle = colors.rim;
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          ctx.arc(x, y, radius + 6, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.strokeStyle = pal.ringAccent;
-          ctx.lineWidth = 0.9;
-          ctx.beginPath();
-          ctx.arc(x, y, radius + 12.5, 0, Math.PI * 2);
-          ctx.stroke();
-
-          // Delicate 4-point astrolabe/compass ticks at 0°/90°/180°/270° + subtle 45° minor ticks.
-          ctx.strokeStyle = colors.rim;
-          for (let i = 0; i < 8; i++) {
-            const a = (i * Math.PI) / 4;
-            const isMajor = i % 2 === 0;
-            const r0 = radius + (isMajor ? 8 : 10);
-            const r1 = radius + (isMajor ? 18.5 : 15);
-            ctx.lineWidth = isMajor ? 1.25 : 0.85;
-            ctx.beginPath();
-            ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0);
-            ctx.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-
-        // Crisp circular quarter-goal progress arc around stream-linked identity bodies.
-        if (node.kind === "identity" && node.telemetry && node.telemetry.goalsTotal > 0) {
-          const progR = radius + 5.5;
-          ctx.save();
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle = pal.ringSoft;
-          ctx.beginPath();
-          ctx.arc(x, y, progR, 0, Math.PI * 2);
-          ctx.stroke();
-
-          const sweep = (clamp(node.telemetry.goalsPct, 0, 100) / 100) * Math.PI * 2;
-          if (sweep > 0.02) {
-            ctx.lineWidth = 2.6;
-            ctx.lineCap = "round";
-            ctx.strokeStyle = colors.mid;
-            ctx.beginPath();
-            ctx.arc(x, y, progR, -Math.PI / 2, -Math.PI / 2 + sweep);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-
-        // Active selection / hover crisp outer astrolabe reticle ring.
-        if (isActive) {
-          const selR =
-            node.kind === "north-star"
-              ? radius + 17.5
-              : radius + (node.telemetry?.goalsTotal ? 10.5 : 6.5);
-          ctx.save();
-          ctx.strokeStyle = pal.foreground;
-          ctx.lineWidth = 1.75;
-          ctx.beginPath();
-          ctx.arc(x, y, selR, 0, Math.PI * 2);
-          ctx.stroke();
-          for (let i = 0; i < 4; i++) {
-            const a = (i * Math.PI) / 2;
-            ctx.beginPath();
-            ctx.moveTo(x + Math.cos(a) * (selR - 2.5), y + Math.sin(a) * (selR - 2.5));
-            ctx.lineTo(x + Math.cos(a) * (selR + 3.5), y + Math.sin(a) * (selR + 3.5));
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-
-        // Crisp FLAT celestial disk (zero gradients, zero glossy speculars, zero shadows!):
-        // - North Star & Active ("what I do") -> full-saturation matte solid disk
-        // - Quiet ("what I don't") -> dignified hollow/outline matte disk
-        ctx.fillStyle = isDoing
-          ? colors.activeFill
-          : isActive
-            ? colors.quietFillActive
-            : colors.quietFill;
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Crisp outer hairline rim (solid bold rim for Active, calm lighter rim for Quiet).
-        ctx.strokeStyle = isDoing ? colors.rim : isActive ? colors.mid : colors.quietRim;
-        ctx.lineWidth = isActive ? 2 : isDoing ? 1.65 : 1.35;
-        ctx.stroke();
-
-        // Delicate inner concentric astronomical plate hairline (solid for Active/Star, subtle dashed for Quiet).
-        ctx.save();
-        ctx.strokeStyle = isDoing ? colors.activeInnerRing : colors.innerRing;
-        ctx.lineWidth = 0.75;
-        if (!isDoing) ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.arc(x, y, Math.max(8, radius - 4), 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-
-        // Front half of tilted Saturn-like planetary hairline ring (drawn OVER the disk for crisp 3D depth).
-        if (hasPlanetaryRing) {
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(planetRingTilt);
-          ctx.strokeStyle = isActive || isDoing ? colors.mid : colors.saturnRing;
-          ctx.lineWidth = isActive ? 1.5 : isDoing ? 1.3 : 1;
-          if (!isDoing && !isActive) ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, radius * 1.48, radius * 0.34, 0, 0, Math.PI);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // High-contrast crisp typography centered inside each celestial body.
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        let northStarTruncated = false;
-
-        if (node.kind === "north-star") {
-          const hasAr = Boolean(node.objectiveAr);
-          drawNorthStarEmblem(
-            ctx,
-            x,
-            y - radius * (hasAr ? 0.62 : 0.56),
-            clamp(radius * 0.14, 5, 7.5),
-            colors.activeInk,
-          );
-
-          ctx.save();
-          ctx.fillStyle = colors.activeInk;
-          ctx.globalAlpha = alpha * 0.78;
-          ctx.font = `600 ${compactScreen ? 6.8 : 7.8}px ${pal.fontMono}`;
-          ctx.fillText("NORTH STAR", x, y - radius * (hasAr ? 0.34 : 0.28));
-          ctx.restore();
-
-          const titleFontSize = compactScreen ? 9 : radius >= 50 ? 11.8 : 10.5;
-          ctx.fillStyle = colors.activeInk;
-          ctx.font = `600 ${titleFontSize}px ${pal.fontSerif}`;
-          const titleLines = wrapTextLines(ctx, node.objective, radius * 1.66, 2);
-          northStarTruncated = titleLines.some((line) => line.endsWith("…"));
-          const titleLh = titleFontSize * 1.18;
-          const titleCenterY = hasAr ? y + radius * 0.06 : y + radius * 0.14;
-          const titleStartY = titleCenterY - ((titleLines.length - 1) * titleLh) / 2;
-          titleLines.forEach((line, idx) => {
-            ctx.fillText(line, x, titleStartY + idx * titleLh);
-          });
-
-          if (hasAr && node.objectiveAr) {
-            ctx.save();
-            ctx.fillStyle = colors.activeInk;
-            ctx.globalAlpha = alpha * 0.88;
-            ctx.font = `500 ${compactScreen ? 8.5 : 10.5}px ${pal.fontSans}`;
-            ctx.fillText(node.objectiveAr, x, y + radius * 0.56);
-            ctx.restore();
-          }
-        } else {
-          // Step number near top + high-contrast Identity name centered inside the disk.
-          const stepY = y - radius * 0.42;
-          ctx.save();
-          ctx.fillStyle = isDoing ? colors.activeInk : colors.stepInk;
-          if (isDoing) ctx.globalAlpha = alpha * 0.84;
-          ctx.font = `600 ${compactScreen ? 8 : 9.5}px ${pal.fontMono}`;
-          ctx.fillText(node.stepNumber ?? "", x, stepY);
-          ctx.restore();
-
-          const nameFontSize = compactScreen ? 9.5 : radius >= 38 ? 12.5 : 11;
-          ctx.fillStyle = isDoing ? colors.activeInk : colors.ink;
-          ctx.font = `600 ${nameFontSize}px ${pal.fontSans}`;
-          const nameLines = wrapTextLines(ctx, node.label, radius * 1.66, 2);
-          const lh = nameFontSize * 1.18;
-          const startY = y + 4.5 - ((nameLines.length - 1) * lh) / 2;
-          nameLines.forEach((line, idx) => {
-            ctx.fillText(line, x, startY + idx * lh);
-          });
-
-          // Crisp bordered live goal fraction badge perched cleanly at the upper-right shoulder when linked.
-          if (node.telemetry && node.telemetry.goalsTotal > 0) {
-            const fracText = `${node.telemetry.goalsDone}/${node.telemetry.goalsTotal}`;
-            ctx.font = `600 9px ${pal.fontMono}`;
-            const fw = ctx.measureText(fracText).width + 10;
-            const fh = 16;
-            const fx = x + radius * 0.76 - fw / 2;
-            const fy = y - radius * 0.84 - fh / 2;
-            ctx.save();
-            ctx.fillStyle = pal.surface;
-            ctx.strokeStyle = isDoing ? colors.mid : colors.quietRim;
-            ctx.lineWidth = 1.25;
-            drawRoundedRect(ctx, fx, fy, fw, fh, 8);
-            ctx.fill();
-            ctx.stroke();
-            ctx.fillStyle = pal.foreground;
-            ctx.fillText(fracText, fx + fw / 2, fy + fh / 2 + 0.5);
-            ctx.restore();
-          }
-        }
-
-        // Compute Super Objective pill placement (North Star already displays its full focal title inside the star;
-        // only attach a floating North Star pill if the title was truncated inside the disk).
-        const showPill = node.kind !== "north-star" || northStarTruncated;
-        let hitPillRect: LabelRect | undefined;
-        if (showPill) {
-          const maxPillW = node.kind === "north-star"
-            ? compactScreen ? 184 : 268
-            : compactScreen ? 114 : 182;
-          const objFont = node.kind === "north-star"
-            ? `600 ${compactScreen ? 11 : 13}px ${pal.fontSerif}`
-            : `500 ${compactScreen ? 10 : 12}px ${pal.fontSerif}`;
-          ctx.font = objFont;
-          const objLines = wrapTextLines(ctx, node.objective, maxPillW - 18, compactScreen ? 1 : 2);
-          const textW = objLines.reduce((m, l) => Math.max(m, ctx.measureText(l).width), 0);
-
-          const metaText = !compactScreen && node.kind === "identity"
-            ? node.activityStatus === "active"
-              ? node.activitySummary?.toUpperCase() ?? ""
-              : node.streamLabel
-                ? `${node.streamLabel.toUpperCase()} · QUIET`
-                : "QUIET ORBIT"
-            : "";
-          let metaW = 0;
-          if (metaText) {
-            ctx.font = `600 8px ${pal.fontMono}`;
-            metaW = ctx.measureText(metaText).width;
-          }
-
-          const pillW = Math.min(maxPillW, Math.max(textW, metaW) + 20);
-          const lineHeight = node.kind === "north-star" ? (compactScreen ? 14 : 16) : compactScreen ? 13 : 14.5;
-          const pillH = (compactScreen ? 9 : 11) + objLines.length * lineHeight + (metaText ? 12 : 0);
-
-          const gap = node.kind === "north-star" ? (compactScreen ? 14 : 18) : compactScreen ? 7 : 10;
-          const candidates: LabelRect[] = [
-            { x: x - pillW / 2, y: y + radius + gap, w: pillW, h: pillH },
-            { x: x - pillW / 2, y: y - radius - gap - pillH, w: pillW, h: pillH },
-            { x: x + radius + 12, y: y - pillH / 2, w: pillW, h: pillH },
-            { x: x - radius - 12 - pillW, y: y - pillH / 2, w: pillW, h: pillH },
-          ];
-          const rect = placeLabelRect(candidates, [...placedRects, ...bodyRects], width, height, 8);
-          const pillClear = ![...placedRects, ...bodyRects].some((r) => rectsOverlap(rect, r));
-          if (!compactScreen || pillClear || node.kind === "north-star" || isActive) {
-            placedRects.push(rect);
-            deferredPills.push({ node, colors, isActive, alpha, rect, objFont, objLines, lineHeight, metaText });
-            hitPillRect = rect;
-          }
-        }
-
-        ctx.restore();
-
-        nextHits.push({ id: node.id, x, y, radius, depth, pillRect: hitPillRect });
-      }
-
-      // 4b. Draw crisp bordered Super Objective pills cleanly above all celestial bodies.
-      for (const pill of deferredPills) {
-        ctx.save();
-        ctx.globalAlpha = pill.alpha;
-        ctx.fillStyle = pal.pillBg;
-        ctx.strokeStyle = pill.isActive ? pill.colors.mid : pill.colors.pillBorder;
-        ctx.lineWidth = pill.isActive ? 1.75 : 1.15;
-        drawRoundedRect(ctx, pill.rect.x, pill.rect.y, pill.rect.w, pill.rect.h, 7);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = pill.colors.mid;
-        drawRoundedRect(ctx, pill.rect.x + 1, pill.rect.y + 4, 2.5, pill.rect.h - 8, 1.5);
-        ctx.fill();
-
-        ctx.fillStyle = pal.foreground;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "top";
-        ctx.font = pill.objFont;
-        pill.objLines.forEach((line, idx) => {
-          ctx.fillText(line, pill.rect.x + 10, pill.rect.y + (compactScreen ? 4.5 : 6) + idx * pill.lineHeight);
-        });
-        if (pill.metaText) {
-          ctx.fillStyle = pill.node.activityStatus === "active" ? pill.colors.stepInk : pal.mutedForeground;
-          ctx.font = `600 8px ${pal.fontMono}`;
-          ctx.fillText(pill.metaText, pill.rect.x + 10, pill.rect.y + 7 + pill.objLines.length * pill.lineHeight);
-        }
-        ctx.restore();
-      }
-
-      hitsRef.current = nextHits;
-
-      // 5. Directed Support Reason Labels along active or primary peer-to-peer arcs (zero overlap!).
-      const sortedLabels = [...edgeLabels].sort((a, b) => {
-        if (a.highlighted !== b.highlighted) return a.highlighted ? -1 : 1;
-        return a.depth - b.depth;
+      const labelOrder = [...projectedNodes].sort((a, b) => {
+        const rank = (n: (typeof projectedNodes)[number]) =>
+          n.node.kind === "north-star" ? 0 : n.node.id === focusId ? 1 : 2;
+        return rank(a) - rank(b) || a.depth - b.depth;
       });
-      const maxEdgeLabels = focusId ? 8 : compactScreen ? 2 : 3;
-      let drawnEdgeLabels = 0;
 
-      for (const lbl of sortedLabels) {
-        if (drawnEdgeLabels >= maxEdgeLabels) break;
-        const text = `${lbl.prefix}${lbl.edge.reason}`;
-        ctx.font = `${lbl.highlighted ? 600 : 500} ${compactScreen ? 9.5 : 10.5}px ${pal.fontSans}`;
-        const maxW = compactScreen ? 132 : 176;
-        const lines = wrapTextLines(ctx, text, maxW - 14, 1);
-        const shown = lines[0] ?? text;
-        const tw = ctx.measureText(shown).width;
-        const pwRect = Math.min(maxW, tw + 16);
-        const phRect = 20;
-        const candidate: LabelRect = {
-          x: clamp(lbl.x - pwRect / 2, 8, Math.max(8, width - pwRect - 8)),
-          y: clamp(lbl.y - phRect / 2, 8, Math.max(8, height - phRect - 8)),
-          w: pwRect,
-          h: phRect,
-        };
-        const blockers = [...placedRects, ...bodyRects];
-        const collides = blockers.some((r) => rectsOverlap(candidate, r));
-        let finalRect: LabelRect | null = collides ? null : candidate;
-        if (collides && lbl.highlighted) {
-          const tries: LabelRect[] = [
-            { ...candidate, y: candidate.y - 26 },
-            { ...candidate, y: candidate.y + 26 },
-            { ...candidate, y: candidate.y - 46 },
-            { ...candidate, y: candidate.y + 46 },
-            { ...candidate, x: candidate.x + 48 },
-            { ...candidate, x: candidate.x - 48 },
-            { ...candidate, x: candidate.x + 56, y: candidate.y - 26 },
-            { ...candidate, x: candidate.x - 56, y: candidate.y + 26 },
-          ];
-          const picked = placeLabelRect(tries, blockers, width, height, 8);
-          if (!blockers.some((r) => rectsOverlap(picked, r))) {
-            finalRect = picked;
-          }
-        }
-        if (!finalRect) continue;
-        placedRects.push(finalRect);
-        drawnEdgeLabels++;
-
+      for (const item of labelOrder) {
+        const { node, x, y, radius } = item;
+        const isFocus = node.id === focusId;
+        const isDimmed = focusId !== null && !spotlightNodes.has(node.id);
+        const blockers = [...placedRects, ...dotRects, ...chromeRects];
         ctx.save();
-        ctx.fillStyle = pal.edgePillBg;
-        ctx.strokeStyle = lbl.highlighted ? lbl.color : pal.border;
-        ctx.lineWidth = lbl.highlighted ? 1.35 : 1;
-        drawRoundedRect(ctx, finalRect.x, finalRect.y, finalRect.w, finalRect.h, 10);
-        ctx.fill();
-        ctx.stroke();
+        ctx.globalAlpha = isDimmed ? 0.4 : 1;
+        ctx.lineJoin = "round";
+        ctx.textBaseline = "top";
 
-        ctx.fillStyle = lbl.highlighted ? pal.foreground : pal.mutedForeground;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(shown, finalRect.x + finalRect.w / 2, finalRect.y + finalRect.h / 2 + 0.5);
+        if (node.kind === "north-star") {
+          const titleSize = compactScreen ? 13 : 15;
+          ctx.font = `600 ${titleSize}px ${pal.fontSerif}`;
+          const lines = wrapTextLines(ctx, node.objective, compactScreen ? 190 : 280, 2);
+          const lh = titleSize * 1.22;
+          const arFont = `500 ${compactScreen ? 11 : 12}px ${pal.fontSans}`;
+          let w = lines.reduce((m, l) => Math.max(m, ctx.measureText(l).width), 0);
+          let arW = 0;
+          if (node.objectiveAr) {
+            ctx.font = arFont;
+            arW = ctx.measureText(node.objectiveAr).width;
+            w = Math.max(w, arW);
+          }
+          const h = lines.length * lh + (node.objectiveAr ? 16 : 0);
+          const gap = radius + 14;
+          const rect = placeLabelRect(
+            [
+              { x: x - w / 2, y: y + gap, w, h },
+              { x: x - w / 2, y: y - gap - h, w, h },
+              { x: x + gap, y: y - h / 2, w, h },
+              { x: x - gap - w, y: y - h / 2, w, h },
+            ],
+            blockers,
+            width,
+            height,
+            8,
+          );
+          ctx.textAlign = "center";
+          const cx = rect.x + rect.w / 2;
+          ctx.font = `600 ${titleSize}px ${pal.fontSerif}`;
+          lines.forEach((line, idx) => drawHaloText(ctx, line, cx, rect.y + idx * lh, pal.foreground, pal.background));
+          if (node.objectiveAr) {
+            ctx.font = arFont;
+            drawHaloText(ctx, node.objectiveAr, cx, rect.y + lines.length * lh + 3, pal.mutedForeground, pal.background);
+          }
+          placedRects.push(rect);
+          labelRectById.set(node.id, rect);
+          ctx.restore();
+          continue;
+        }
+
+        const isActiveRole = node.activityStatus === "active";
+        const nameFont = `${isActiveRole ? 600 : 500} ${compactScreen ? 10.5 : 12}px ${pal.fontSans}`;
+        ctx.font = nameFont;
+        const name = wrapTextLines(ctx, node.label, compactScreen ? 104 : 156, 1)[0] ?? node.label;
+        let w = ctx.measureText(name).width;
+        const objFont = `400 ${compactScreen ? 10 : 11}px ${pal.fontSerif}`;
+        let objective = "";
+        if (isFocus && node.objective) {
+          ctx.font = objFont;
+          objective = wrapTextLines(ctx, node.objective, compactScreen ? 170 : 230, 1)[0] ?? "";
+          w = Math.max(w, ctx.measureText(objective).width);
+        }
+        const h = (compactScreen ? 13 : 15) + (objective ? 14 : 0);
+        const off = radius + 8;
+        const candidates: LabelRect[] = [
+          { x: x + off, y: y - 8, w, h },
+          { x: x - off - w, y: y - 8, w, h },
+          { x: x - w / 2, y: y + radius + 6, w, h },
+          { x: x - w / 2, y: y - radius - 6 - h, w, h },
+          { x: x + off, y: y - h - 4, w, h },
+          { x: x - off - w, y: y + 4, w, h },
+        ];
+        const rect = placeLabelRect(candidates, blockers, width, height, 8);
+        const clear = !blockers.some((r) => rectsOverlap(rect, r));
+        if (clear || isFocus || !compactScreen) {
+          ctx.textAlign = "left";
+          ctx.font = nameFont;
+          drawHaloText(
+            ctx,
+            name,
+            rect.x,
+            rect.y,
+            isActiveRole || isFocus ? pal.foreground : pal.mutedForeground,
+            pal.background,
+          );
+          if (objective) {
+            ctx.font = objFont;
+            drawHaloText(ctx, objective, rect.x, rect.y + (compactScreen ? 14 : 16), pal.mutedForeground, pal.background);
+          }
+          placedRects.push(rect);
+          labelRectById.set(node.id, rect);
+        }
         ctx.restore();
       }
+
+      // 6b. Borderless midpoint reason labels on highlighted support edges.
+      const maxEdgeLabels = compactScreen ? 3 : 6;
+      let drawnEdgeLabels = 0;
+      for (const lbl of edgeLabels) {
+        if (drawnEdgeLabels >= maxEdgeLabels) break;
+        ctx.save();
+        ctx.font = `500 ${compactScreen ? 9.5 : 10.5}px ${pal.fontSans}`;
+        const shown = wrapTextLines(ctx, lbl.text, compactScreen ? 130 : 180, 1)[0] ?? lbl.text;
+        const w = ctx.measureText(shown).width;
+        const h = 13;
+        const base: LabelRect = { x: lbl.x - w / 2, y: lbl.y - h / 2, w, h };
+        const blockers = [...placedRects, ...dotRects, ...chromeRects];
+        const rect = placeLabelRect(
+          [base, { ...base, y: base.y - 14 }, { ...base, y: base.y + 14 }, { ...base, y: base.y - 28 }, { ...base, y: base.y + 28 }],
+          blockers,
+          width,
+          height,
+          8,
+        );
+        if (!blockers.some((r) => rectsOverlap(rect, r))) {
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.lineJoin = "round";
+          ctx.globalAlpha = 0.92;
+          drawHaloText(ctx, shown, rect.x, rect.y, pal.foreground, pal.background);
+          placedRects.push(rect);
+          drawnEdgeLabels++;
+        }
+        ctx.restore();
+      }
+
+      // Generous hit targets: small dots stay effortless to click/tap.
+      hitsRef.current = sortedNodes.map((n) => ({
+        id: n.node.id,
+        x: n.x,
+        y: n.y,
+        radius: Math.max(20, n.radius + 14),
+        depth: n.depth,
+        pillRect: labelRectById.get(n.node.id),
+      }));
 
       frameCountRef.current += 1;
       canvas.dataset.frames = String(frameCountRef.current);
-      canvas.dataset.yaw = cam.yaw.toFixed(3);
-      canvas.dataset.pitch = cam.pitch.toFixed(3);
-      canvas.dataset.zoom = cam.zoom.toFixed(2);
+      canvas.dataset.yaw = baseCam.yaw.toFixed(3);
+      canvas.dataset.pitch = baseCam.pitch.toFixed(3);
+      canvas.dataset.zoom = baseCam.zoom.toFixed(2);
       canvas.dataset.simTime = simTime.toFixed(2);
       canvas.dataset.nodeCount = String(currentNodes.length);
       canvas.dataset.edgeCount = String(currentEdges.length);
@@ -1362,6 +802,25 @@ export function IdentityGraph3D({
         simTimeRef.current += dt * orbitSpeedScaleRef.current;
       }
 
+      // Gentle ambient drift (frozen when paused or reduced motion).
+      if (!reduced && !pausedRef.current) {
+        stepParticleField(particles, dt * 60);
+      }
+
+      // Smooth pointer parallax layered atop the orbit camera.
+      const par = parallaxRef.current;
+      const parTgt = parallaxTargetRef.current;
+      if (reduced) {
+        par.yaw = 0;
+        par.pitch = 0;
+      } else {
+        const parBlend = 1 - Math.exp(-3.2 * dt);
+        par.yaw += (parTgt.yaw - par.yaw) * parBlend;
+        par.pitch += (parTgt.pitch - par.pitch) * parBlend;
+      }
+      const parallaxSettling =
+        !reduced && (Math.abs(parTgt.yaw - par.yaw) > 0.0005 || Math.abs(parTgt.pitch - par.pitch) > 0.0005);
+
       const blend = reduced ? 1 : 1 - Math.exp(-12 * dt);
       cam.yaw += (tgt.yaw - cam.yaw) * blend;
       cam.pitch += (tgt.pitch - cam.pitch) * blend;
@@ -1373,10 +832,11 @@ export function IdentityGraph3D({
         Math.abs(tgt.zoom - cam.zoom) > 0.001 ||
         Math.abs(vel.yaw) + Math.abs(vel.pitch) > 0.003;
 
-      paint(now);
+      paint();
 
       const keepAnimating =
-        !reduced && (!pausedRef.current || cameraSettling || dragging || orbitSpeedScaleRef.current > 0);
+        !reduced &&
+        (!pausedRef.current || cameraSettling || dragging || orbitSpeedScaleRef.current > 0 || parallaxSettling);
       if (keepAnimating) {
         canvas.dataset.animating = "true";
         raf = requestAnimationFrame(tick);
@@ -1403,7 +863,7 @@ export function IdentityGraph3D({
       const box = canvas.getBoundingClientRect();
       const x = clientX - box.left;
       const y = clientY - box.top;
-      const sphereHit = hitTestNode(hitsRef.current, x, y, 6);
+      const sphereHit = hitTestNode(hitsRef.current, x, y, 0);
       if (sphereHit) return sphereHit.id;
       const pillHit = [...hitsRef.current]
         .sort((a, b) => a.depth - b.depth)
@@ -1451,6 +911,13 @@ export function IdentityGraph3D({
       (e) => {
         if (!dragging || e.pointerId !== activePointerId) {
           if (e.pointerType === "mouse") {
+            const box = canvas.getBoundingClientRect();
+            if (box.width > 0 && box.height > 0) {
+              const nx = ((e.clientX - box.left) / box.width) * 2 - 1;
+              const ny = -(((e.clientY - box.top) / box.height) * 2 - 1);
+              parallaxTargetRef.current = { yaw: nx * 0.22, pitch: -ny * 0.14 };
+              if (!raf) invalidate();
+            }
             const hit = findHit(e.clientX, e.clientY);
             canvas.style.cursor = hit ? "pointer" : "grab";
             if (hit !== hoveredRef.current) {
@@ -1517,6 +984,7 @@ export function IdentityGraph3D({
       "pointerleave",
       () => {
         canvasHoveredRef.current = false;
+        parallaxTargetRef.current = { yaw: 0, pitch: 0 };
         if (!dragging && hoveredRef.current !== null) setHoveredId(null);
         invalidate();
       },
@@ -1688,10 +1156,10 @@ export function IdentityGraph3D({
 
         {/* Top-left subtle orientation caption */}
         <div className="pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-10.5rem)] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] px-2.5 py-1 backdrop-blur-[2px]">
-          <Sparkles size={11} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          <Sparkles size={11} className="shrink-0 text-[var(--muted-foreground)]" aria-hidden="true" />
           <span className="mono truncate text-[10px] text-[var(--muted-foreground)]">
-            <span className="hidden sm:inline">Drag to orbit 3D · Click a body to trace support flows</span>
-            <span className="sm:hidden">3D · Tap body</span>
+            <span className="hidden sm:inline">Click a dot to trace support flows</span>
+            <span className="sm:hidden">Tap a dot</span>
           </span>
         </div>
 
@@ -1744,23 +1212,16 @@ export function IdentityGraph3D({
         {/* Bottom-left compact astronomical legend (Active vs Quiet orbit · Feeds North Star) */}
         <div
           data-testid="orrery-legend"
-          aria-label="Orrery orbit legend"
-          className="pointer-events-none absolute bottom-2.5 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-2.5 py-1"
+          aria-label="Constellation legend"
+          className="mono pointer-events-none absolute bottom-2.5 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 whitespace-nowrap text-[9.5px] text-[var(--muted-foreground)]"
         >
-          <span className="mono inline-flex items-center gap-1 text-[9.5px] text-[var(--foreground)]">
-            <span className="h-2 w-2 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-            <span>Active work</span>
-          </span>
-          <span className="text-[10px] text-[var(--muted-foreground)]" aria-hidden="true">·</span>
-          <span className="mono inline-flex items-center gap-1 text-[9.5px] text-[var(--muted-foreground)]">
-            <span className="h-2 w-2 rounded-full border border-dashed border-[var(--muted-foreground)]" aria-hidden="true" />
-            <span>Quiet orbit</span>
-          </span>
-          <span className="hidden text-[10px] text-[var(--muted-foreground)] sm:inline" aria-hidden="true">·</span>
-          <span className="mono hidden items-center gap-1 text-[9.5px] text-[var(--muted-foreground)] sm:inline-flex">
-            <span aria-hidden="true">→</span>
-            <span>Feeds North Star</span>
-          </span>
+          <span className="text-[var(--foreground)]">● Active</span>
+          <span aria-hidden="true">·</span>
+          <span>○ Quiet</span>
+          <span aria-hidden="true">·</span>
+          <span>— Support</span>
+          <span className="hidden sm:inline" aria-hidden="true">·</span>
+          <span className="hidden sm:inline">Drag to orbit</span>
         </div>
       </div>
 

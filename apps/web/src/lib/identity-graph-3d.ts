@@ -231,6 +231,99 @@ export function projectPoint3D(
   };
 }
 
+/** Ambient particle field half-extents (world units) for the minimal monochrome particle constellation backdrop. */
+export const PARTICLE_BOUNDS = { x: 4.4, y: 2.5, z: 3.2 } as const;
+export const PARTICLE_COUNT_DESKTOP = 140;
+export const PARTICLE_COUNT_MOBILE = 70;
+/** Max 3D distance between two ambient particles that still draws a hairline proximity link. */
+export const PARTICLE_LINK_DIST = 1.55;
+/** Max per-frame (60fps) drift speed per axis. */
+export const PARTICLE_DRIFT = 0.003;
+
+export interface ParticleField {
+  count: number;
+  /** Interleaved xyz positions (length = count * 3). */
+  positions: Float32Array;
+  /** Interleaved xyz per-frame velocities (length = count * 3). */
+  velocities: Float32Array;
+}
+
+/** Deterministic (seeded LCG) particle field so renders and screenshots are reproducible. */
+export function createParticleField(count: number, seed = 0x2f6b1d): ParticleField {
+  const n = Math.max(0, Math.floor(count));
+  const positions = new Float32Array(n * 3);
+  const velocities = new Float32Array(n * 3);
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const bounds = [PARTICLE_BOUNDS.x, PARTICLE_BOUNDS.y, PARTICLE_BOUNDS.z];
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) {
+      positions[i * 3 + k] = (next() * 2 - 1) * bounds[k];
+      velocities[i * 3 + k] = (next() * 2 - 1) * PARTICLE_DRIFT;
+    }
+  }
+  return { count: n, positions, velocities };
+}
+
+/** Advance the field in place by `frames` (60fps-equivalent) steps, bouncing smoothly off the bounds. Zero allocations. */
+export function stepParticleField(field: ParticleField, frames = 1): void {
+  const { positions, velocities } = field;
+  const len = field.count * 3;
+  for (let i = 0; i < len; i++) {
+    const k = i % 3;
+    const bound = k === 0 ? PARTICLE_BOUNDS.x : k === 1 ? PARTICLE_BOUNDS.y : PARTICLE_BOUNDS.z;
+    let p = positions[i] + velocities[i] * frames;
+    if (p > bound) {
+      p = bound;
+      velocities[i] = -Math.abs(velocities[i]);
+    } else if (p < -bound) {
+      p = -bound;
+      velocities[i] = Math.abs(velocities[i]);
+    }
+    positions[i] = p;
+  }
+}
+
+/**
+ * Allocation-free twin of `projectPoint3D`: writes `[x, y, depth, scale]` into `out` at `offset`.
+ * Returns false (and leaves `out` untouched) when the point sits behind the camera near plane.
+ */
+export function projectXYZInto(
+  out: Float32Array,
+  offset: number,
+  px: number,
+  py: number,
+  pz: number,
+  camera: Camera3D,
+  width: number,
+  height: number,
+): boolean {
+  if (width <= 0 || height <= 0) return false;
+  const cyaw = Math.cos(camera.yaw);
+  const syaw = Math.sin(camera.yaw);
+  const x1 = px * cyaw - pz * syaw;
+  const z1 = px * syaw + pz * cyaw;
+  const cp = Math.cos(camera.pitch);
+  const sp = Math.sin(camera.pitch);
+  const y2 = py * cp + z1 * sp;
+  const z2 = -py * sp + z1 * cp;
+  const depth = camera.distance - z2;
+  if (depth < 0.6) return false;
+  const persp = camera.distance / depth;
+  const compact = width < 560;
+  const baseScale = Math.min(width / (compact ? 4.0 : 4.55), height / 2.85) * camera.zoom;
+  const xStretch = compact ? 1.0 : clamp(width / Math.max(height, 1) / 1.95, 1.0, 1.38);
+  const yStretch = compact ? 1.24 : 1.0;
+  out[offset] = width / 2 + x1 * baseScale * xStretch * persp;
+  out[offset + 1] = height * 0.49 + y2 * baseScale * yStretch * persp;
+  out[offset + 2] = depth;
+  out[offset + 3] = persp * clamp(camera.zoom, 0.78, 1.45);
+  return true;
+}
+
 /**
  * Evaluate a 3D point on a tilted Keplerian elliptical orbit at a given orbital anomaly (radians).
  * The central North Star sits at the ellipse's focal region `(0, 0, 0)`, and the orbital plane is
