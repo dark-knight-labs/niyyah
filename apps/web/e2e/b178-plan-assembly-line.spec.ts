@@ -100,7 +100,11 @@ test("B-178 assembly line: 3-horizon capture, one goal per quarter + Later pull,
     }
     expect((await itemOf(request, cNext))!.label_month).toBe(thisMonth);
     for (const text of [cSome, cNext, cNow]) expect((await itemOf(request, text))!.products.map((p) => p.toLowerCase())).toEqual([slug]);
-    await expect(row.locator('[data-station="someday"]')).toContainText(cSome);
+    // B-191: a loose Someday task is never exposed above the Backlog tray; it waits collapsed inside Backlog (1)
+    await expect(row.locator('[data-station="someday"]')).toHaveCount(0);
+    const somedayTray = row.locator('[data-backlog="someday"]');
+    await expect(somedayTray.getByRole("button", { name: "Backlog (1)" })).toHaveAttribute("aria-expanded", "false");
+    await expect(row.getByText(cSome)).toHaveCount(0);
     await expect(row.locator('[data-col="next"] [data-station="next"]')).toContainText(cNext);
     await expect(row.locator('[data-col="now"] [data-station="now"]')).toContainText(cNow);
 
@@ -116,12 +120,15 @@ test("B-178 assembly line: 3-horizon capture, one goal per quarter + Later pull,
     const slot = row.locator(`[data-quarter="${quarter}"]`);
     await expect(slot.locator("[data-goal]")).toHaveCount(1);
     const backlogTray = row.locator('[data-backlog="someday"]');
-    const backlogBtn = backlogTray.getByRole("button", { name: "Backlog (1)" });
+    const backlogBtn = backlogTray.getByRole("button", { name: "Backlog (2)" }); // queued goal g2 + loose Someday task cSome
     await expect(backlogBtn).toHaveAttribute("aria-expanded", "false");
     await expect(backlogTray.getByText(g2)).toHaveCount(0);
+    await expect(backlogTray.getByText(cSome)).toHaveCount(0);
     await backlogBtn.click();
+    await expect(backlogTray.locator("[data-task]").filter({ hasText: cSome })).toHaveCount(1);
     await expect(backlogTray.getByRole("button", { name: `Pull into ${qTag(quarter)}: ${g2}` })).toBeDisabled();
-    await expect(row.locator('[data-station="someday"]')).not.toContainText(g2);   // a queued goal is not a loose Someday task
+    await expect(row.locator('[data-station="someday"]')).toHaveCount(0);
+    await expect(backlogTray.locator("[data-task]").filter({ hasText: g2 })).toHaveCount(0);   // a queued goal is not a loose Someday task
 
     // ---- 5. 12 books nested under the goal, pasted at once ----
     await row.getByRole("button", { name: new RegExp(`^Nested work of ${g1}`) }).click();
@@ -133,8 +140,9 @@ test("B-178 assembly line: 3-horizon capture, one goal per quarter + Later pull,
     await expect.poll(async () => (await studio(request)).items.filter((i) => i.goal_ref === g1Id && i.lane === "backlog").length, { timeout: 30_000 }).toBe(12);
     await expect(drawer.locator('[data-stage="someday"]')).toHaveCount(12);
     await expect(row.getByRole("button", { name: `Nested work of ${g1}: 0 of 12 done` })).toBeVisible();
-    await expect(backlogTray.getByRole("button", { name: "Backlog (1)" })).toBeVisible(); // only g2; nested books are not loose Someday work
-    await expect(backlogTray.locator("[data-task]")).toHaveCount(0);
+    await expect(backlogTray.getByRole("button", { name: "Backlog (2)" })).toBeVisible(); // g2 + cSome; nested books are not loose Someday work
+    await expect(backlogTray.locator("[data-task]")).toHaveCount(1);
+    await expect(backlogTray.locator("[data-task]")).toContainText(cSome);
 
     // ---- 6. WIP=1: → Next closed while Next is busy, → Now closed while Now is busy ----
     await expect(drawer.getByRole("button", { name: `To Next: ${books[0]}` })).toBeDisabled();
