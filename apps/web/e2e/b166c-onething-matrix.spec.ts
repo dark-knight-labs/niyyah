@@ -30,6 +30,7 @@ test.beforeEach(async ({ context, page, request }) => {
   await context.addInitScript((t) => {
     localStorage.setItem("access_token", t.access_token);
     localStorage.setItem("refresh_token", t.refresh_token);
+    localStorage.setItem("niy-plan-matrix-density-v1", "full");
   }, tokens!);
 });
 test.afterEach(() => expect(errors, "browser console errors").toEqual([]));
