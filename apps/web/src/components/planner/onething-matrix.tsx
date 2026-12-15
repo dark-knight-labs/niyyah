@@ -386,20 +386,20 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     );
   }
 
-  /** A loose Someday task: clickable LATER badge to promote to a quarter, tick, open, → Next (WIP-gated), convert to blocker, and ↑ / ↓ inside the Pipeline. */
-  function somedayLine(s: StreamMeta, row: MatrixRow, x: PipelineItemData, list: PipelineItemData[], active: boolean) {
+  /** A loose Someday task: clickable LATER badge to promote to a quarter, tick, open, → Next (WIP-gated), convert to blocker, and ↑ / ↓ across the whole Backlog tray (B-191: every loose Someday task lives in the tray). */
+  function somedayLine(s: StreamMeta, row: MatrixRow, x: PipelineItemData, list: PipelineItemData[]) {
     const on = isPicked(s, x.line);
     const hint = gate(s.id, row, "next");
-    const at = list.indexOf(x), up = active ? undefined : list[at - 1], down = active ? undefined : list[at + 1];
+    const at = list.indexOf(x), up = list[at - 1], down = list[at + 1];
     const demotedId = demotedGoalId(x);
     const n = demotedId ? nestedCount(itemsOf(s.id), demotedId) : { done: 0, total: 0 };
     const drawer = demotedId && n.total > 0 ? shouldAutoExpandNested(n.total - n.done, nest[demotedId]) : false;
     return (
       <div key={x.line}>
-        <div data-task={x.line} data-stream={s.id} data-check-row data-stage={active ? "active" : "queued"} data-picked={on || undefined}
+        <div data-task={x.line} data-stream={s.id} data-check-row data-stage="queued" data-picked={on || undefined}
           className={`${row1} hover:bg-[var(--surface)] ${on ? picked1 : ""}`}>
           <QuarterBadgePicker value={LATER} currentQuarter={current} label="Backlog" ariaLabel={`Change quarter for ${x.text}: Backlog`}
-            disabled={busy} className={`${lab} text-[var(--muted-foreground)] ${active ? "" : "opacity-60"}`}
+            disabled={busy} className={`${lab} text-[var(--muted-foreground)] opacity-60`}
             onSelect={(target) => switchLaterItem(s.id, row, x, target)} />
           <Checkbox checked={false} disabled={busy} label={`Done: ${x.text}`} onChange={() => onDone(s.id, x)} />
           {title(s, row, x, "text-xs")}
@@ -432,7 +432,6 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     const open = !row.name || !collapsed[rowKey];
     const c = rowCounts(row);
     const addKey = `someday:${s.id}:${row.slug ?? ""}`;
-    const stage = splitStage(row.someday);
     const done = doneGoals(row, quarters);
     const firstGoal = quarters.map((q) => (row.goals[q] ?? []).find((g) => !g.done)).find(Boolean);
     const openAdd = (q: string) => { setChoice(q); setAdding(addKey); };
@@ -448,7 +447,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
       return { q, goals, lines, slot };
     });
     const queuedGoalCount = qSlots.reduce((n, x) => n + x.slot.queue.length, 0);
-    const backlogCount = queuedGoalCount + stage.pipeline.length + row.notes.length;
+    const backlogCount = queuedGoalCount + row.someday.length + row.notes.length;
     return (
       <td data-col="someday" className="group/cell relative min-w-0 border-r border-[var(--rule)] px-2 py-1.5 align-top max-md:border-r-0">
         {row.name && (
@@ -518,7 +517,6 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
                 )} />
             ))}
             {row.blockers.map((e) => noteLine(s, e))}
-            {stage.active && <div data-station="someday">{somedayLine(s, row, stage.active, row.someday, true)}</div>}
             {backlogCount > 0 && (
               <div data-backlog="someday" data-pipeline="someday">
                 <AssemblyTray label="Backlog" count={backlogCount} name={`Backlog of ${where(s, row)}`} flush>
@@ -527,7 +525,7 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
                       active={!!slot.active} queue={slot.queue} busy={busy} run={run}
                       currentQuarter={current} onSwitchQueued={(g, target) => switchQueued(s.id, row, q, g, target)} />
                   ))}
-                  {stage.pipeline.map((x) => somedayLine(s, row, x, stage.pipeline, false))}
+                  {row.someday.map((x) => somedayLine(s, row, x, row.someday))}
                   {row.notes.map((e) => noteLine(s, e))}
                 </AssemblyTray>
               </div>

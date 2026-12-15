@@ -133,16 +133,20 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     const row = page.locator(`[data-matrix-stream="studio"] [data-matrix-row="${slug}"]`);
     await expect(row.locator(`[data-goal="${gActiveId}"]`)).toBeVisible();
     const goalBadgeBox = (await row.locator(`[data-goal="${gActiveId}"] [data-quarter-trigger]`).boundingBox())!;
-    const laterBadgeBox = (await row.locator('[data-station="someday"] [data-quarter-trigger]').boundingBox())!;
-    const pipeBtn = row.locator('[data-backlog="someday"]').getByRole("button", { name: "Backlog (2)" });
+    // B-191: NO loose Someday item sits above the Backlog tray; all 3 collapse into the single Backlog (3) tray
+    await expect(row.locator('[data-station="someday"]')).toHaveCount(0);
+    await expect(row.locator('[data-backlog="someday"] [data-task]')).toHaveCount(0);
+    const pipeBtn = row.locator('[data-backlog="someday"]').getByRole("button", { name: "Backlog (3)" });
     const doneBtn = row.locator("[data-done-goals]").getByRole("button", { name: "Done (1)" });
     const pipeBtnBox = (await pipeBtn.boundingBox())!;
     const doneBtnBox = (await doneBtn.boundingBox())!;
-    expect(Math.abs(pipeBtnBox.x - laterBadgeBox.x), "Backlog header flush with BACKLOG badge").toBeLessThanOrEqual(4);
+    expect(Math.abs(pipeBtnBox.x - goalBadgeBox.x), "Backlog header flush with quarter tag").toBeLessThanOrEqual(4);
     expect(Math.abs(doneBtnBox.x - goalBadgeBox.x), "Done header flush with quarter tag").toBeLessThanOrEqual(4);
     await pipeBtn.click();
+    await expect(row.locator('[data-backlog="someday"] [data-task]')).toHaveCount(3);
     const pipeChildBadgeBox = (await row.locator('[data-backlog="someday"] [data-task]').first().locator("[data-quarter-trigger]").boundingBox())!;
-    expect(Math.abs(pipeChildBadgeBox.x - laterBadgeBox.x), "Backlog child row flush with active BACKLOG row").toBeLessThanOrEqual(4);
+    expect(Math.abs(pipeChildBadgeBox.x - pipeBtnBox.x), "Backlog child row flush with Backlog header").toBeLessThanOrEqual(4);
+    expect(Math.abs(pipeChildBadgeBox.x - goalBadgeBox.x), "Backlog child badge flush with quarter tag").toBeLessThanOrEqual(4);
 
     // ---- Req 3: Quiet inline "+ nested" on 0-item goal, then visibly expanded nested items on table by default ----
     const nestBtn = row.locator(`[data-goal="${gActiveId}"]`).getByRole("button", { name: `Nested work of ${gActive}: 0 of 0 done` });
@@ -167,7 +171,7 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     await expect(drawerAfterReload.locator("[data-nested-item]")).toHaveCount(3);
     await expect(drawerAfterReload).toContainText(books[0]);
     // Open Someday Backlog too for crisp screenshot showing flush-left Backlog + visible nested items + spacious CaptureBar
-    await rowAfterReload.locator('[data-backlog="someday"]').getByRole("button", { name: "Backlog (2)" }).click();
+    await rowAfterReload.locator('[data-backlog="someday"]').getByRole("button", { name: "Backlog (3)" }).click();
 
     if (shots) {
       await page.evaluate(() => scrollTo(0, 0));
@@ -226,10 +230,10 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     const q2Slot = rowAfterReload.locator(`[data-quarter="${q2}"]`);
     await expect(q2Slot.locator("[data-goal]")).toHaveCount(1);
     await expect(q2Slot.locator("[data-goal]")).toContainText(gOccupied);
-    // B-181: ONE single consolidated Backlog tray per Someday cell (1 queued q2 goal + 2 queued Someday tasks = Backlog (3))
+    // B-181: ONE single consolidated Backlog tray per Someday cell (1 queued q2 goal + 3 loose Someday tasks = Backlog (4))
     await expect(rowAfterReload.locator('[data-col="someday"] [data-tray="Backlog"]')).toHaveCount(1);
     const backlogTray = rowAfterReload.locator('[data-backlog="someday"]');
-    const backlogTrayBtn = backlogTray.getByRole("button", { name: "Backlog (3)" });
+    const backlogTrayBtn = backlogTray.getByRole("button", { name: "Backlog (4)" });
     const q2BadgeBox = (await q2Slot.locator("[data-goal] [data-quarter-trigger]").boundingBox())!;
     const backlogTrayBox = (await backlogTrayBtn.boundingBox())!;
     expect(Math.abs(backlogTrayBox.x - q2BadgeBox.x), "Backlog tray flush with quarter tag").toBeLessThanOrEqual(4);
@@ -274,7 +278,7 @@ test("B-180 reqs 1, 2, 3, 5: flush trays, Quarter/Later picker (3 next + Later),
     await page.locator("[data-quarter-menu]").getByRole("menuitemradio", { name: qTag(q1), exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "queued in Backlog" })).toContainText(qTag(q1));
     await expect(rowAfterReload.locator('[data-col="someday"] [data-tray="Backlog"]')).toHaveCount(1);
-    await expect(backlogTray.getByRole("button", { name: "Backlog (2)" })).toBeVisible();
+    await expect(backlogTray.getByRole("button", { name: "Backlog (3)" })).toBeVisible();
     await expect(backlogTray.locator("[data-later-goal]").filter({ hasText: lActive })).toBeVisible();
 
     if (shots) {

@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { CompassData, RoleData } from "./compass-api";
 import {
   DEFAULT_CAMERA,
+  PARTICLE_BOUNDS,
+  PARTICLE_COUNT_DESKTOP,
+  PARTICLE_COUNT_MOBILE,
+  createParticleField,
+  projectXYZInto,
+  stepParticleField,
   EMPTY_SUPPORT_PREFS,
   NORTH_STAR_ID,
   applySupportOverrides,
@@ -394,5 +400,52 @@ describe("B-184 3D Perspective Engine & Support Flow Graph", () => {
     expect(
       deriveIdentityActivity({ goalsDone: 1, goalsTotal: 3, goalsPct: 33, nowCount: 0, nextCount: 0, openCount: 0 }),
     ).toEqual({ status: "active", summary: "Active · 1/3 Goals" });
+  });
+});
+
+describe("B-187 ambient monochrome particle field", () => {
+  it("is deterministic, sized per viewport, and starts inside bounds", () => {
+    const a = createParticleField(PARTICLE_COUNT_DESKTOP);
+    const b = createParticleField(PARTICLE_COUNT_DESKTOP);
+    expect(a.positions).toEqual(b.positions);
+    expect(a.positions.length).toBe(140 * 3);
+    expect(createParticleField(PARTICLE_COUNT_MOBILE).count).toBe(70);
+    for (let i = 0; i < a.positions.length; i++) {
+      const bound = [PARTICLE_BOUNDS.x, PARTICLE_BOUNDS.y, PARTICLE_BOUNDS.z][i % 3];
+      expect(Math.abs(a.positions[i])).toBeLessThanOrEqual(bound);
+      expect(Math.abs(a.velocities[i])).toBeLessThanOrEqual(0.003);
+    }
+  });
+
+  it("drifts in place and bounces off bounds without escaping or reallocating", () => {
+    const f = createParticleField(10, 7);
+    const positionsRef = f.positions;
+    f.positions[0] = PARTICLE_BOUNDS.x - 0.001;
+    f.velocities[0] = 0.003;
+    stepParticleField(f, 1);
+    expect(f.positions[0]).toBe(Math.fround(PARTICLE_BOUNDS.x));
+    expect(f.velocities[0]).toBeLessThan(0);
+    for (let s = 0; s < 5000; s++) stepParticleField(f, 1.5);
+    expect(f.positions).toBe(positionsRef);
+    for (let i = 0; i < f.positions.length; i++) {
+      const bound = [PARTICLE_BOUNDS.x, PARTICLE_BOUNDS.y, PARTICLE_BOUNDS.z][i % 3];
+      expect(Math.abs(f.positions[i])).toBeLessThanOrEqual(bound + 1e-6);
+    }
+  });
+
+  it("projectXYZInto matches projectPoint3D exactly", () => {
+    const out = new Float32Array(4);
+    const cam = { ...DEFAULT_CAMERA, yaw: 0.7, pitch: 0.3, zoom: 1.2 };
+    for (const [w, h] of [[1280, 470], [390, 390]] as const) {
+      for (const p of [{ x: 1.2, y: -0.4, z: 0.8 }, { x: -3.1, y: 2, z: -2.5 }]) {
+        const ref = projectPoint3D(p, cam, w, h);
+        expect(projectXYZInto(out, 0, p.x, p.y, p.z, cam, w, h)).toBe(ref.visible);
+        expect(out[0]).toBeCloseTo(ref.x, 2);
+        expect(out[1]).toBeCloseTo(ref.y, 2);
+        expect(out[2]).toBeCloseTo(ref.depth, 4);
+        expect(out[3]).toBeCloseTo(ref.scale, 4);
+      }
+    }
+    expect(projectXYZInto(out, 0, 0, 0, 9, DEFAULT_CAMERA, 800, 400)).toBe(false);
   });
 });

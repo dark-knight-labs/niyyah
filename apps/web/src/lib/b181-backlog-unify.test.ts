@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LATER, matrixRows, quarterWindow, somedayChoices } from "./onething-matrix";
-import { demotedGoalDescription, demotedGoalId, laterDescription, laterGoal, quarterSlot, splitStage } from "./plan-assembly";
+import { demotedGoalDescription, demotedGoalId, laterDescription, laterGoal, quarterSlot } from "./plan-assembly";
 import type { ChecklistItemData, PipelineItemData } from "./vault-types";
 
 const SRC = join(__dirname, "..");
@@ -90,17 +90,34 @@ describe("B-181: backward-compatible data parsing & consolidated Someday Backlog
     const q4Queued = item(10, { text: "Q4 Overflow", description: laterDescription("2026-Q4", "g2222", "Q4 Overflow") });
     const q1Active = goal("g3333");
     const q1Queued = item(11, { text: "Q1 Overflow", description: laterDescription("2027-Q1", "g4444", "Q1 Overflow") });
-    const loose = [item(20, { text: "Active loose" }), item(21, { text: "Queued loose 1" }), item(22, { text: "Queued loose 2" })];
+    const loose = [item(20, { text: "Loose 1" }), item(21, { text: "Loose 2" }), item(22, { text: "Loose 3" })];
 
     const slotQ4 = quarterSlot([q4Active], [q4Queued, q1Queued], "2026-Q4");
     const slotQ1 = quarterSlot([q1Active], [q4Queued, q1Queued], "2027-Q1");
-    const stage = splitStage(loose);
-    const totalBacklog = slotQ4.queue.length + slotQ1.queue.length + stage.pipeline.length;
+    // B-191: every loose Someday task waits in the one Backlog tray (none is exposed above it)
+    const totalBacklog = slotQ4.queue.length + slotQ1.queue.length + loose.length;
 
     expect(slotQ4.queue).toHaveLength(1);
     expect(slotQ1.queue).toHaveLength(1);
-    expect(stage.pipeline).toHaveLength(2);
-    expect(totalBacklog).toBe(4);
+    expect(totalBacklog).toBe(5);
+  });
+
+  it("B-191: Full /plan Someday cell collapses ALL loose Someday items into the single Backlog tray", () => {
+    const matrix = stripComments(readFileSync(join(SRC, "components", "planner", "onething-matrix.tsx"), "utf8"));
+    const cell = matrix.slice(matrix.indexOf("function somedayCell("), matrix.indexOf("function nextCell("));
+    expect(cell).not.toContain('data-station="someday"');
+    expect(cell).not.toContain("splitStage(row.someday)");
+    expect(cell).toContain("queuedGoalCount + row.someday.length + row.notes.length");
+    expect(cell).toContain("row.someday.map((x) => somedayLine(s, row, x, row.someday))");
+    // the loose list renders inside the Backlog AssemblyTray, after it opens and before it closes
+    const trayOpen = cell.indexOf('<AssemblyTray label="Backlog"');
+    const trayClose = cell.indexOf("</AssemblyTray>", trayOpen);
+    const someday = cell.indexOf("row.someday.map(");
+    expect(trayOpen).toBeGreaterThan(-1);
+    expect(someday).toBeGreaterThan(trayOpen);
+    expect(someday).toBeLessThan(trayClose);
+    // open blockers stay visible, directly in the cell
+    expect(cell.indexOf("row.blockers.map(")).toBeLessThan(trayOpen);
   });
 
   it("keeps nested items of a queued quarter goal out of loose Someday Backlog", () => {
