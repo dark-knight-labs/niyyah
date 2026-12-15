@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Checkbox } from "@/components/routine/checkbox";
 import { CaptureLine, Sel, noteKey } from "@/components/planner/lane-board";
 import { AssemblyTray } from "@/components/planner/assembly-tray";
+import { CompactAccordionLedger } from "@/components/planner/matrix-accordion";
+import { CompactStreamLedger } from "@/components/planner/matrix-compact";
 import { NestedWork } from "@/components/planner/nested-work";
 import { QuarterBadgePicker } from "@/components/planner/quarter-picker";
 import { QuarterSlot, QueuedGoalList } from "@/components/planner/quarter-slot";
+import { usePref } from "@/hooks/use-pref";
 import { asLines } from "@/lib/goal-ops";
 import { extraTags, splitTags } from "@/lib/inline-tags";
 import { ordered } from "@/lib/onething";
@@ -17,8 +21,10 @@ import {
   addQuarterGoal, demoteGoalToLater, moveQuarterGoal, promoteLaterToQuarter, saveWithout, shiftTask, switchQueuedGoal, tickGoal as tickGoalWrite,
 } from "@/lib/plan-assembly-writes";
 import {
-  LATER, MatrixRow, doneGoals, groupByMonth, matrixQuarters, matrixRows, monthTag, parseMonthPrefix, quarterTag, quarterWindow,
-  reorderProductIds, rowCounts, rowProducts, shownQuarters, somedayChoices,
+  DEFAULT_MATRIX_VARIANT, LATER, MATRIX_DENSITY_KEY, MATRIX_VARIANTS, MATRIX_VARIANT_KEY, MatrixDensity, MatrixRow,
+  MatrixVariant, doneGoals, groupByMonth, matrixQuarters, matrixRows, monthTag, parseMatrixDensity, parseMonthPrefix,
+  pickRowKey, quarterTag, quarterWindow, reorderProductIds, resolveMatrixVariant, revealRowKey, rowCounts, rowProducts,
+  shownQuarters, somedayChoices,
 } from "@/lib/onething-matrix";
 import { StreamMeta } from "@/lib/streams";
 import { vaultApi } from "@/lib/vault-api";
@@ -106,6 +112,8 @@ interface Props {
   busy: boolean;
   run: Run;
   sel: Sel;
+  reveal?: { stream: string; column: "now" | "next" | "someday"; product?: string | null; seq: number } | null;
+  pick?: { stream: string; line: number; seq: number } | null;
   onSelect: (sel: Sel) => void;
   onEdit: (id: string) => void;
   /** Tick (or reopen) an item. */
@@ -121,9 +129,17 @@ interface Props {
  * Next ("DEC ☐ step #tag") | Now (★ the small domino on top). Empty quarters are hidden; each cell has one quiet + that opens a
  * single-line input. A title opens the item in the side inspector.
  */
-export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, tz, label, busy, run, sel, onSelect, onEdit, onDone, onBlockerToTask, onTaskToBlocker }: Props) {
+export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, tz, label, busy, run, sel, reveal = null, pick = null, onSelect, onEdit, onDone, onBlockerToTask, onTaskToBlocker }: Props) {
+  const [storedVariant] = usePref<MatrixVariant>(MATRIX_VARIANT_KEY, DEFAULT_MATRIX_VARIANT, MATRIX_VARIANTS);
+  const urlVariant = useSearchParams().get("variant");
+  const variant = resolveMatrixVariant(storedVariant, urlVariant);
+  const [density, setDensity] = useState<MatrixDensity>("compact");
   const [allQ, setAllQ] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [railTab, setRailTab] = useState<Record<string, string>>({});
+  const [seenReveal, setSeenReveal] = useState(0);
+  const [seenPick, setSeenPick] = useState(0);
   const [focus, setFocus] = useState<Record<string, string | null>>({});
   const [loose, setLoose] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState<string | null>(null);     // "<col>:<stream>:<row>" cell input, "prod:<stream>"
@@ -135,11 +151,18 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
   const [deletingProd, setDeletingProd] = useState<ProductData | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Show empty quarters survives a reload; the default hides them.
+  // Persisted Matrix preferences survive a reload; defaults: compact 1-line density + empty quarters hidden.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from storage after mount (no SSR mismatch)
-    try { if (localStorage.getItem(QUARTERS_KEY) === "all") setAllQ(true); } catch { /* default: active quarters only */ }
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from storage after mount (no SSR mismatch)
+      if (localStorage.getItem(QUARTERS_KEY) === "all") setAllQ(true);
+      setDensity(parseMatrixDensity(localStorage.getItem(MATRIX_DENSITY_KEY)));
+    } catch { /* defaults: compact + active quarters only */ }
   }, []);
+  function chooseDensity(next: MatrixDensity) {
+    setDensity(next);
+    try { localStorage.setItem(MATRIX_DENSITY_KEY, next); } catch { /* still applies for this visit */ }
+  }
   function toggleQuarters() {
     setAllQ(!allQ);
     try { localStorage.setItem(QUARTERS_KEY, allQ ? "active" : "all"); } catch { /* still applies for this visit */ }
@@ -686,7 +709,70 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
     );
   }
 
+  const streamGroups = streams.map((s) => {
+    const products = productsOf(s.id);
+    const items = itemsOf(s.id);
+    const rows = matrixRows({
+      products, items, entries: entriesOf(s.id), quarters, linesOf: (q) => linesOf(s.id, q), week, today, label, keepUnassigned: !!loose[s.id],
+    });
+    return { stream: s, products, items, rows };
+  });
+
+  // Smart auto-open in compact mode: newly captured hidden items or picked dominoes inside a collapsed row open their workspace drawer.
+  if (reveal && reveal.seq !== seenReveal) {
+    setSeenReveal(reveal.seq);
+    if (density === "compact") {
+      const g = streamGroups.find((x) => x.stream.id === reveal.stream);
+      const key = g ? revealRowKey(reveal.stream, reveal.column, reveal.product, g.rows) : null;
+      if (key && !expandedRows[key]) setExpandedRows((prev) => ({ ...prev, [key]: true }));
+    }
+  }
+  if (pick && pick.seq !== seenPick) {
+    setSeenPick(pick.seq);
+    if (density === "compact") {
+      const g = streamGroups.find((x) => x.stream.id === pick.stream);
+      const key = g ? pickRowKey(pick.stream, pick.line, g.products, g.items, g.rows) : null;
+      if (key) {
+        if (!expandedRows[key]) setExpandedRows((prev) => ({ ...prev, [key]: true }));
+        const pickedItem = g?.items.find((i) => i.line === pick.line);
+        if (pickedItem?.goal_ref) {
+          const goalId = pickedItem.goal_ref;
+          const qMatch = quarters.find((q) => linesOf(pick.stream, q).some((l) => l.id === goalId));
+          if (qMatch) setRailTab((prev) => ({ ...prev, [key]: qMatch }));
+          setNest((prev) => ({ ...prev, [goalId]: true }));
+        }
+      }
+    }
+  }
+
+  const compactProps = {
+    groups: streamGroups, current, week, today, thisMonth, tz, label,
+    quarters, pickerQs, allQ, busy, run, sel,
+    expandedRows,
+    onToggleRow: (k: string, next?: boolean) => setExpandedRows((prev) => ({ ...prev, [k]: next ?? !prev[k] })),
+    railTab,
+    onRailTab: (k: string, tabId: string) => setRailTab((prev) => ({ ...prev, [k]: tabId })),
+    focus,
+    onFocus: (k: string, goalId: string | null) => setFocus((prev) => ({ ...prev, [k]: goalId })),
+    adding, onAdding: setAdding,
+    choice, onChoice: setChoice,
+    editing, onEditing: setEditing,
+    nest, onNest: (goalId: string, open: boolean) => setNest((prev) => ({ ...prev, [goalId]: open })),
+    renamingProd, onRenamingProd: setRenamingProd,
+    deletingProd, onDeletingProd: setDeletingProd,
+    onAskDeleteProduct: (s: string, prod: ProductData) => { void askDeleteProduct(s, prod); },
+    onMoveProduct: moveProduct,
+    onShowStreamLevel: (s: string) => setLoose((prev) => ({ ...prev, [s]: true })),
+    linesOf, rowSlug, gate,
+    onSelect, onEditStream: onEdit, onDone,
+    onTickGoal: tickGoal, onAddGoal: addGoal, onRenameGoal: renameGoal, onRemoveGoal: removeGoal,
+    onSwitchGoal: switchGoal, onSwitchLaterItem: switchLaterItem, onSwitchQueued: switchQueued,
+    onAddTo: addTo, onMove: move, onToNext: toNext, onReorder: reorder,
+    onBlockerToTask, onTaskToBlocker,
+  };
+
   const th = "mono sticky top-11 z-10 border-r border-[var(--rule)] bg-[var(--surface)] px-2 py-1.5 text-left font-semibold";
+  const seg = "mono inline-flex min-h-7 items-center border-r border-[var(--rule)] px-2.5 text-[10px] tracking-[0.05em] text-[var(--muted-foreground)] last:border-r-0 hover:bg-[var(--surface)] hover:text-[var(--foreground)] aria-pressed:bg-[var(--foreground)] aria-pressed:font-semibold aria-pressed:text-[var(--background)]";
   return (
     <div data-testid="plan-matrix">
       <div role="group" aria-label="Matrix options" className="flex flex-wrap items-center justify-end gap-1.5 border-b border-[var(--border)] px-3 py-1.5">
@@ -695,32 +781,35 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
             {notice}<button type="button" aria-label="Dismiss" className="hover:text-[var(--foreground)]" onClick={() => setNotice(null)}>×</button>
           </p>
         )}
+        <div role="group" aria-label="Matrix density" className="inline-flex border border-[var(--rule)] bg-[var(--background)]">
+          <button type="button" aria-pressed={density === "compact"} onClick={() => chooseDensity("compact")} className={seg}>Compact 1-line</button>
+          <button type="button" aria-pressed={density === "full"} onClick={() => chooseDensity("full")} className={seg}>Full expanded</button>
+        </div>
         <button type="button" aria-pressed={allQ} onClick={toggleQuarters} className={tool}
           title={allQ ? "Hide the quarters with no goals" : `Show every quarter of the stack (${quarterTag(quarters[0])}–${quarterTag(quarters[quarters.length - 1])})`}>
           {allQ ? "Active quarters only" : "Show empty quarters"}
         </button>
-        {anyProducts && (
+        {density === "full" && anyProducts && (
           <button type="button" onClick={() => setCollapsed(anyCollapsed ? {} : Object.fromEntries(productKeys.map((k) => [k, true])))} className={tool}>
             {anyCollapsed ? "Expand products" : "Collapse products"}
           </button>
         )}
       </div>
-      <table aria-label="ONE Thing Matrix" className="w-full table-fixed border-collapse text-small max-md:block">
-        <colgroup className="max-md:hidden"><col className="w-[6.5rem]" /><col className="w-[38%]" /><col /><col /></colgroup>
-        <thead className="max-md:hidden">
-          <tr className="border-b border-[var(--foreground)]/30 align-bottom">
-            <th scope="col" className={`${th} font-medium text-[var(--muted-foreground)]`}>Stream</th>
-            <th scope="col" className={th}>Someday <span className="font-normal text-[var(--muted-foreground)]">· {quarterTag(quarters[0])} → {quarterTag(quarters[quarters.length - 1])}</span></th>
-            <th scope="col" className={th}>Next <span className="font-normal text-[var(--muted-foreground)]">· month</span></th>
-            <th scope="col" className={`${th} border-r-0 bg-[var(--accent-light)] text-[var(--accent)]`}>Now <span className="font-normal">· ★ {weekText(week)}</span></th>
-          </tr>
-        </thead>
-        {streams.map((s) => {
-          const products = productsOf(s.id);
-          const rows = matrixRows({
-            products, items: pipeOf(s.id)?.items ?? [], entries: entriesOf(s.id), quarters, linesOf: (q) => linesOf(s.id, q), week, today, label, keepUnassigned: !!loose[s.id],
-          });
-          return (
+
+      {density === "compact" ? (
+        variant === "accordion" ? <CompactAccordionLedger {...compactProps} /> : <CompactStreamLedger {...compactProps} />
+      ) : (
+        <table aria-label="ONE Thing Matrix" data-matrix-density="full" className="w-full table-fixed border-collapse text-small max-md:block">
+          <colgroup className="max-md:hidden"><col className="w-[6.5rem]" /><col className="w-[38%]" /><col /><col /></colgroup>
+          <thead className="max-md:hidden">
+            <tr className="border-b border-[var(--foreground)]/30 align-bottom">
+              <th scope="col" className={`${th} font-medium text-[var(--muted-foreground)]`}>Stream</th>
+              <th scope="col" className={th}>Someday <span className="font-normal text-[var(--muted-foreground)]">· {quarterTag(quarters[0])} → {quarterTag(quarters[quarters.length - 1])}</span></th>
+              <th scope="col" className={th}>Next <span className="font-normal text-[var(--muted-foreground)]">· month</span></th>
+              <th scope="col" className={`${th} border-r-0 bg-[var(--accent-light)] text-[var(--accent)]`}>Now <span className="font-normal">· ★ {weekText(week)}</span></th>
+            </tr>
+          </thead>
+          {streamGroups.map(({ stream: s, products, rows }) => (
             <tbody key={s.id} data-matrix-stream={s.id} aria-label={s.label} className="border-t border-[var(--foreground)]/30 max-md:block max-md:border-t-2">
               {rows.map((row, n) => (
                 <tr key={row.slug ?? "stream"} data-matrix-row={row.slug ?? "stream"}
@@ -732,9 +821,9 @@ export function OneThingMatrix({ streams, quarter, pipelines, notebooks, today, 
                 </tr>
               ))}
             </tbody>
-          );
-        })}
-      </table>
+          ))}
+        </table>
+      )}
     </div>
   );
 }

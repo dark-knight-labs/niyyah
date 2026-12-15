@@ -26,7 +26,7 @@ import { NotebookEntryData, NotebooksData, PipelineItemData, PipelinesData, Prod
 type Run = (action: () => Promise<unknown>) => Promise<boolean>;
 
 /** A task that was just added from the capture line: its column opens in that stream so the new row is not behind "+N more". */
-export interface Reveal { stream: string; column: Column; seq: number }
+export interface Reveal { stream: string; column: Column; product?: string | null; seq: number }
 
 const LAYOUT_KEY = "niyyah-plan-layout";
 /** The detail panel: sticky beside the sections from lg up, a right sheet over them below. */
@@ -378,7 +378,7 @@ export function PlanBoard({ streams, quarter, pipelines, notebooks, today, tz, b
         <div className="min-w-0" data-testid="plan-scroll">
           {view === "plan" && mode === "matrix" ? (
             <OneThingMatrix streams={visible} quarter={quarter} pipelines={pipelines} notebooks={notebooks} today={today} tz={tz} label={label} busy={busy} run={run}
-              sel={sel} onSelect={setSel} onDone={(stream, item) => void setDone(stream, item)}
+              sel={sel} reveal={reveal} pick={pick} onSelect={setSel} onDone={(stream, item) => void setDone(stream, item)}
               onBlockerToTask={(stream, entry, lane = "next") => {
                 void blockerToTask(stream, entry, lane).then((itemId) => {
                   if (itemId !== null && sel?.kind === "note" && sel.stream === stream && sel.key === noteKey(entry)) {
