@@ -62,8 +62,8 @@ interface Props {
   stream: string | null;
   busy: boolean;
   run: (action: () => Promise<unknown>) => Promise<boolean>;
-  /** Called after a save, with the tab the new entry lives on, how many were added and the block they went to. */
-  onAdded: (tab: Tab, count: number, stream: string) => void;
+  /** Called after a save, with the tab the new entry lives on, how many were added, the block and optional product slug. */
+  onAdded: (tab: Tab, count: number, stream: string, product?: string | null) => void;
   /** Set by a "+" in the Plan table: switches to Task, picks the column and focuses the line. */
   intent?: AddIntent | null;
   /** Saves a habit; resolves true when it was saved. */
@@ -120,7 +120,7 @@ export function CaptureBar({ streams, stream, busy, run, onAdded, onHabit, inten
     });
     if (ok) {
       setText("");
-      onAdded(kind === "task" ? column : "notes", kind === "task" ? items.length : 1, to);
+      onAdded(kind === "task" ? column : "notes", kind === "task" ? items.length : 1, to, kind === "task" ? product : null);
     }
   }
 

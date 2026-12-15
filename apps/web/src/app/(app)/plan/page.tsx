@@ -236,9 +236,11 @@ function PlanSheet() {
           return ok && added > 0;
         }}
         intent={intent}
-        onAdded={(tab, count, to) => {
+        onAdded={(tab, count, to, prod) => {
           setMessage(count > 1 ? `${count} items added` : "Added");
-          if (tab === "now" || tab === "next" || tab === "someday") setReveal({ stream: to, column: tab, seq: (reveal?.seq ?? 0) + 1 });
+          if (tab === "now" || tab === "next" || tab === "someday" || tab === "notes") {
+            setReveal({ stream: to, column: tab === "notes" ? "someday" : tab, product: prod ?? null, seq: (reveal?.seq ?? 0) + 1 });
+          }
         }} />
 
       {streams.length === 0 ? (

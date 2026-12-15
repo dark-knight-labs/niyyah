@@ -3,9 +3,9 @@
  * One row per stream (no products) or per product of the stream (plus Unassigned when stream-level work exists), read left to right:
  * Someday (quarter goals, this quarter and the next four) -> Next (month milestones) -> Now (work on this, the small domino first).
  */
-import { ProductFilter, boardColumns, dominoFirst, goalProduct, matchesProduct, ordered, somedayNotes } from "@/lib/onething";
-import { demotedGoalId, quarterSlot, laterGoal } from "@/lib/plan-assembly";
-import { type LabelFilter } from "@/lib/plan-v2";
+import { ProductFilter, boardColumns, dominoFirst, goalProduct, matchesProduct, ordered, productOf, somedayNotes } from "@/lib/onething";
+import { demotedGoalId, laterGoal, quarterSlot, splitStage } from "@/lib/plan-assembly";
+import { type LabelFilter, columnOf, nestedCount } from "@/lib/plan-v2";
 import { nextQuarter } from "@/lib/plan-v3";
 import type { ChecklistItemData, NotebookEntryData, PipelineItemData, ProductData } from "@/lib/vault-types";
 
@@ -160,4 +160,284 @@ export function reorderProductIds(products: readonly ProductData[], id: number, 
   if (at < 0 || to < 0 || to >= list.length) return null;
   [list[at], list[to]] = [list[to], list[at]];
   return list;
+}
+
+/** B-190: persisted density preference for the /plan Matrix ("compact" 1-line default vs "full" expanded classic table). */
+export const MATRIX_DENSITY_KEY = "niy-plan-matrix-density-v1";
+export type MatrixDensity = "compact" | "full";
+
+/** Parse stored matrix density safely; any missing or unknown value falls back to "compact". */
+export function parseMatrixDensity(raw: string | null | undefined): MatrixDensity {
+  return raw === "full" ? "full" : "compact";
+}
+
+/** Stable key identifying a single row within the Matrix (product slug, "none" for stream-level, or "stream" for productless). */
+export const matrixRowKey = (streamId: string, slug: string | null): string => `${streamId}:${slug ?? "stream"}`;
+
+export interface PrimaryRowGoal {
+  quarter: string | null;
+  goal: ChecklistItemData | null;
+  /** True when the current quarter has no active goal and we fall back to the earliest future active goal. */
+  isFallback: boolean;
+}
+
+/**
+ * The single headline goal shown on a collapsed 1-line product row:
+ * 1. The active goal of `current` quarter, if one exists.
+ * 2. Otherwise the earliest non-empty future quarter's active goal (marked `isFallback: true`).
+ * 3. Otherwise empty (`goal: null`).
+ */
+export function primaryRowGoal(row: Pick<MatrixRow, "goals" | "queued">, quarters: string[], current: string): PrimaryRowGoal {
+  const cur = quarterSlot(row.goals[current] ?? [], row.queued, current).active;
+  if (cur) return { quarter: current, goal: cur, isFallback: false };
+  for (const q of quarters) {
+    if (q === current) continue;
+    const active = quarterSlot(row.goals[q] ?? [], row.queued, q).active;
+    if (active) return { quarter: q, goal: active, isFallback: true };
+  }
+  return { quarter: null, goal: null, isFallback: false };
+}
+
+/** Every distinct goal id attached to a row (active, queued, done, or demoted into Someday). */
+export function rowGoalIds(row: Pick<MatrixRow, "goals" | "queued" | "someday">, quarters: string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const q of quarters) {
+    for (const g of row.goals[q] ?? []) ids.add(g.id);
+    for (const qg of quarterSlot(row.goals[q] ?? [], row.queued, q).queue) ids.add(qg.id);
+  }
+  for (const i of row.someday) {
+    const id = demotedGoalId(i);
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+/** Total nested items across all goals belonging to a row (all lanes, open and done). */
+export function rowTotalNested(
+  row: Pick<MatrixRow, "goals" | "queued" | "someday">,
+  quarters: string[],
+  items: Pick<PipelineItemData, "goal_ref" | "lane" | "done">[],
+): number {
+  const ids = rowGoalIds(row, quarters);
+  if (!ids.size) return 0;
+  let total = 0;
+  for (const i of items) if (i.goal_ref && ids.has(i.goal_ref)) total++;
+  return total;
+}
+
+export interface RowDepthBreakdown {
+  otherActiveGoals: number;
+  queuedGoals: number;
+  nested: number;
+  blockers: number;
+  notes: number;
+  someday: number;
+  doneGoals: number;
+  queuedNext: number;
+  queuedNow: number;
+  total: number;
+}
+
+/**
+ * Count every item tucked inside a collapsed row's workspace drawer without double-counting items already shown on the 1-line row
+ * or counted in another bucket (nested items currently in Next/Now are already accounted for in active Next/Now or queuedNext/Now).
+ */
+export function rowHiddenDepth(
+  row: MatrixRow,
+  quarters: string[],
+  current: string,
+  items: PipelineItemData[],
+): RowDepthBreakdown {
+  const primary = primaryRowGoal(row, quarters, current);
+  let otherActiveGoals = 0;
+  let queuedGoals = 0;
+  for (const q of quarters) {
+    const slot = quarterSlot(row.goals[q] ?? [], row.queued, q);
+    if (slot.active && slot.active.id !== primary.goal?.id) otherActiveGoals++;
+    queuedGoals += slot.queue.length;
+  }
+  const ids = rowGoalIds(row, quarters);
+  const inNextOrNow = new Set([...row.next.map((i) => i.line), ...row.now.map((i) => i.line)]);
+  let nested = 0;
+  if (ids.size) {
+    for (const i of items) {
+      if (i.goal_ref && ids.has(i.goal_ref) && !inNextOrNow.has(i.line)) nested++;
+    }
+  }
+  const blockers = row.blockers.length;
+  const notes = row.notes.length;
+  const someday = row.someday.length;
+  const done = doneGoals(row, quarters).length;
+  const queuedNext = splitStage(row.next).pipeline.length;
+  const queuedNow = splitStage(row.now).pipeline.length;
+  const total = otherActiveGoals + queuedGoals + nested + blockers + notes + someday + done + queuedNext + queuedNow;
+  return { otherActiveGoals, queuedGoals, nested, blockers, notes, someday, doneGoals: done, queuedNext, queuedNow, total };
+}
+
+export type QuarterRailTab =
+  | {
+      kind: "quarter";
+      id: string;
+      quarter: string;
+      label: string;
+      countText: string;
+      isCurrent: boolean;
+      hasActive: boolean;
+      nestedDone: number;
+      nestedTotal: number;
+      queuedCount: number;
+    }
+  | {
+      kind: "queued";
+      id: "queued";
+      label: "Queued";
+      countText: string;
+      count: number;
+    }
+  | {
+      kind: "done";
+      id: "done";
+      label: "Done";
+      countText: string;
+      count: number;
+    };
+
+/**
+ * Build the horizontal Quarter Timeline Rail tabs for a row's expanded workspace:
+ * one tab per shown quarter (honoring `showEmptyQuarters`, always keeping `current` if no quarters have open goals),
+ * plus a `Queued (N)` tab whenever queued goals exist across quarters, and a `Done (N)` tab when completed goals exist.
+ */
+export function rowQuarterTabs(
+  row: Pick<MatrixRow, "goals" | "queued">,
+  quarters: string[],
+  current: string,
+  items: Pick<PipelineItemData, "goal_ref" | "lane" | "done">[],
+  showEmptyQuarters: boolean,
+): QuarterRailTab[] {
+  const visible = shownQuarters(row, quarters, showEmptyQuarters);
+  const tabQuarters = visible.length ? visible : [current];
+  const tabs: QuarterRailTab[] = tabQuarters.map((q) => {
+    const slot = quarterSlot(row.goals[q] ?? [], row.queued, q);
+    const isCurrent = q === current;
+    const n = slot.active ? nestedCount(items, slot.active.id) : { done: 0, total: 0 };
+    const queuedCount = slot.queue.length;
+    let countText: string;
+    if (slot.active) {
+      countText = n.total > 0 ? `${n.done}/${n.total}` : "0";
+      if (!isCurrent && queuedCount > 0) countText += ` · +${queuedCount}`;
+    } else if (queuedCount > 0) {
+      countText = `+${queuedCount}`;
+    } else {
+      countText = "empty";
+    }
+    const tag = quarterTag(q);
+    return {
+      kind: "quarter",
+      id: q,
+      quarter: q,
+      label: isCurrent && slot.active ? `${tag} · Active` : tag,
+      countText,
+      isCurrent,
+      hasActive: !!slot.active,
+      nestedDone: n.done,
+      nestedTotal: n.total,
+      queuedCount,
+    };
+  });
+  const totalQueued = quarters.reduce((sum, q) => sum + quarterSlot(row.goals[q] ?? [], row.queued, q).queue.length, 0);
+  if (totalQueued > 0) {
+    tabs.push({ kind: "queued", id: "queued", label: "Queued", countText: String(totalQueued), count: totalQueued });
+  }
+  const doneCount = doneGoals(row, quarters).length;
+  if (doneCount > 0) {
+    tabs.push({ kind: "done", id: "done", label: "Done", countText: String(doneCount), count: doneCount });
+  }
+  return tabs;
+}
+
+/** Pick the active tab id for a row's quarter rail: explicit selection if still valid, else primary goal's quarter, else first tab. */
+export function defaultRailTab(
+  tabs: readonly QuarterRailTab[],
+  primaryQuarter: string | null,
+  current: string,
+  preferred?: string | null,
+): string {
+  if (preferred && tabs.some((t) => t.id === preferred)) return preferred;
+  if (primaryQuarter && tabs.some((t) => t.id === primaryQuarter)) return primaryQuarter;
+  if (tabs.some((t) => t.id === current)) return current;
+  return tabs[0]?.id ?? current;
+}
+
+export interface StreamMatrixSummary {
+  productCount: number;
+  rowCount: number;
+  openGoals: number;
+  openBlockers: number;
+  totalNested: number;
+}
+
+/** Aggregate summary counts for a stream group header (and overall ledger stats strip). */
+export function streamMatrixSummary(
+  rows: readonly MatrixRow[],
+  products: readonly ProductData[],
+  quarters: string[],
+  items: Pick<PipelineItemData, "goal_ref" | "lane" | "done">[],
+): StreamMatrixSummary {
+  let openGoals = 0;
+  let openBlockers = 0;
+  let totalNested = 0;
+  for (const r of rows) {
+    openGoals += rowCounts(r).goals;
+    openBlockers += r.blockers.length;
+    totalNested += rowTotalNested(r, quarters, items);
+  }
+  return { productCount: products.length, rowCount: rows.length, openGoals, openBlockers, totalNested };
+}
+
+/**
+ * Determine which compact row should auto-open when CaptureBar reveals a newly added item:
+ * opens only when the item lands inside the workspace drawer (Someday/notes, or behind WIP=1 in Next/Now).
+ */
+export function revealRowKey(
+  streamId: string,
+  column: "now" | "next" | "someday",
+  product: string | null | undefined,
+  rows: readonly MatrixRow[],
+): string | null {
+  const hiddenIn = (r: MatrixRow) => {
+    if (column === "someday") return r.someday.length > 0 || r.blockers.length > 0 || r.notes.length > 0;
+    if (column === "next") return r.next.length > 1;
+    return r.now.length > 1;
+  };
+  const direct = product
+    ? rows.find((r) => r.slug === product)
+    : rows.find((r) => r.slug === "none" || r.slug === null);
+  if (direct && hiddenIn(direct)) return matrixRowKey(streamId, direct.slug);
+  if (!product) {
+    const any = rows.find(hiddenIn);
+    if (any) return matrixRowKey(streamId, any.slug);
+  }
+  return null;
+}
+
+/**
+ * Determine which compact row should auto-open when a domino/item is picked (e.g. from the top banner):
+ * returns its row key if the picked item is hidden inside the collapsed row's drawer (not the active Next or Now station).
+ */
+export function pickRowKey(
+  streamId: string,
+  line: number,
+  products: ProductData[],
+  items: PipelineItemData[],
+  rows: readonly MatrixRow[],
+): string | null {
+  const found = items.find((i) => i.line === line);
+  if (!found || columnOf(found) === null) return null;
+  const slug = products.length ? (productOf(found, products) ?? "none") : null;
+  const row = rows.find((r) => r.slug === slug);
+  if (!row) return null;
+  const activeNext = splitStage(row.next).active;
+  const activeNow = splitStage(row.now).active;
+  if (activeNext?.line === line || activeNow?.line === line) return null;
+  return matrixRowKey(streamId, row.slug);
 }
