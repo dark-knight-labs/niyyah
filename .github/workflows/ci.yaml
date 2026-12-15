@@ -143,7 +143,7 @@ jobs:
       - run: apps/web/e2e/run.sh
         env:
           E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-out-${{ matrix.shard }}
